@@ -13,7 +13,11 @@ while IFS= read -r v; do
   env_args+=(-e "$v=${!v}")
 done < <(compgen -e | grep '^MOOSE_' || true)
 
+# Keep stdin attached when the caller has one, and add a TTY when both ends are
+# terminals, so interactive tools (the device code prompt of moose-graph-spike)
+# behave as they would on the host.
 tty_args=()
+if [[ -t 0 ]]; then tty_args=(-i); fi
 if [[ -t 0 && -t 1 ]]; then tty_args=(-it); fi
 
 # The bind-mounted repo is owned by the host user, so git (and VCS stamping)
