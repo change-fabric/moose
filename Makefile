@@ -12,7 +12,9 @@ LDFLAGS_DRIVE := -s -w -X main.version=$(VERSION_DRIVE)
 LDFLAGS_EMAIL := -s -w -X main.version=$(VERSION_EMAIL)
 # Server binaries get their own version; everything else under cmd/ uses LDFLAGS.
 SERVER_CMDS := moose-drive moose-drive-lambda moose-email moose-email-lambda moose-approver moose-attach-sweeper
-OTHER_CMDS := $(filter-out $(addprefix cmd/,$(SERVER_CMDS)),$(wildcard cmd/*))
+# Spike tools build only with -tags spike, so make build skips them.
+SPIKE_CMDS := moose-graph-spike
+OTHER_CMDS := $(filter-out $(addprefix cmd/,$(SERVER_CMDS) $(SPIKE_CMDS)),$(wildcard cmd/*))
 GOLANGCI_IMAGE ?= golangci/golangci-lint:v2.15.0
 ALLOWED_LICENSES := MIT,BSD-2-Clause,BSD-3-Clause,Apache-2.0,ISC,MPL-2.0
 
