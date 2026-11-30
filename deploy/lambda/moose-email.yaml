@@ -15,10 +15,10 @@ email:
     # tools (provider_disabled) with their credentials kept, and /connect/microsoft is not found.
     enabled: false
   calendar:
-    # Stays false until the calendar acceptance run (docs/acceptance/calendar.md) shows every step
-    # passed. While false the authorization server issues tokens for /email/mcp only and the connect
-    # page has no Grant calendar button.
-    enabled: false
+    # On for Google (owner decision 2026-11-30, ahead of the acceptance run in
+    # docs/acceptance/calendar.md). Microsoft stays off via microsoft.enabled, and invites to
+    # other people stay dry via calendar.invite.live in moose-calendar.yaml.
+    enabled: true
   send:
     live: true               # every send still needs a passkey approval and the hourly cap
   # Set by Terraform in the Lambda environment, not here, because they are per tenant:
