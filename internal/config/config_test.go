@@ -291,10 +291,10 @@ func TestShippedLambdaCalendarFlags(t *testing.T) {
 		}
 		return cfg
 	}
-	// The email Lambda keeps calendar off in committed config: no calendar token
-	// can be issued and no Grant calendar button shows until acceptance.
-	if load("../../deploy/lambda/moose-email.yaml").Email.Calendar.Enabled {
-		t.Fatal("deploy/lambda/moose-email.yaml turns calendar on; it stays false until docs/acceptance/calendar.md is complete")
+	// Calendar is on in the email Lambda (owner decision 2026-11-30, Google only). It must
+	// stay on while the calendar Lambda is deployed, or calendar tokens stop being issued.
+	if !load("../../deploy/lambda/moose-email.yaml").Email.Calendar.Enabled {
+		t.Fatal("deploy/lambda/moose-email.yaml turns calendar off while moose-calendar is deployed")
 	}
 	// The calendar Lambda's own config serves, and keeps the providers aligned with email's.
 	cal := load("../../deploy/lambda/moose-calendar.yaml")
