@@ -1,0 +1,602 @@
+{
+  "accounts": [
+    {
+      "actions": [
+        {
+          "id": "reconnect",
+          "label": "Reconnect"
+        }
+      ],
+      "address": "bookings@whitfield.example",
+      "attention": true,
+      "can_disconnect": true,
+      "capabilities": [
+        {
+          "actions": [],
+          "id": "read",
+          "note": "moose lost access to this account. Reconnect with Google to restore it.",
+          "state": "needs_reconnect",
+          "summary": "Needs reconnect"
+        },
+        {
+          "actions": [],
+          "id": "send",
+          "state": "off",
+          "summary": "Off"
+        },
+        {
+          "actions": [],
+          "id": "calendar",
+          "state": "not_granted",
+          "summary": "Not granted"
+        }
+      ],
+      "color": {
+        "border": "#ce8591",
+        "hex": "#b34456",
+        "ink": "#ffffff",
+        "name": "Crimson",
+        "overlay": "#000000",
+        "pattern": "diagonal",
+        "preset": true,
+        "ring": "#b95364",
+        "tint": "#f6e9eb",
+        "tint_dark": "#2b1e24"
+      },
+      "id": "acct-reauth",
+      "is_default": false,
+      "last_error": "invalid_grant",
+      "last_used": "Not used by Claude yet",
+      "nickname": "bookings",
+      "problem": "moose lost access to this account. Reconnect with Google to restore it.",
+      "provider": "google",
+      "states": [
+        "needs_reauth"
+      ],
+      "status": "needs_reauth",
+      "status_label": "Needs reconnect"
+    },
+    {
+      "actions": [
+        {
+          "id": "refresh-consent",
+          "label": "Reconnect with Google"
+        }
+      ],
+      "address": "dana@gmail.example",
+      "attention": false,
+      "can_disconnect": true,
+      "capabilities": [
+        {
+          "actions": [],
+          "id": "read",
+          "state": "ok",
+          "summary": "Working"
+        },
+        {
+          "actions": [
+            {
+              "id": "disable-send",
+              "label": "Turn off sending"
+            }
+          ],
+          "id": "send",
+          "state": "on",
+          "summary": "On"
+        },
+        {
+          "actions": [],
+          "id": "calendar",
+          "state": "granted",
+          "summary": "Granted"
+        }
+      ],
+      "color": {
+        "border": "#849ecc",
+        "hex": "#4269b1",
+        "ink": "#ffffff",
+        "name": "Blue",
+        "overlay": "#000000",
+        "pattern": "solid",
+        "preset": true,
+        "ring": "#5175b7",
+        "tint": "#e8edf6",
+        "tint_dark": "#1d232f"
+      },
+      "display_name": "Dana Whitfield",
+      "id": "acct-sending",
+      "is_default": true,
+      "last_used": "Last used by Claude Dec 2, 11:00 UTC",
+      "nickname": "dana",
+      "provider": "google",
+      "states": [],
+      "status": "ok",
+      "status_label": "Working"
+    },
+    {
+      "actions": [
+        {
+          "id": "refresh-consent",
+          "label": "Reconnect with Google"
+        }
+      ],
+      "address": "studio@whitfield.example",
+      "attention": false,
+      "can_disconnect": true,
+      "capabilities": [
+        {
+          "actions": [],
+          "id": "read",
+          "state": "ok",
+          "summary": "Working"
+        },
+        {
+          "actions": [
+            {
+              "id": "enable-send",
+              "label": "Enable sending"
+            }
+          ],
+          "id": "send",
+          "state": "off",
+          "summary": "Off"
+        },
+        {
+          "actions": [
+            {
+              "id": "grant-calendar",
+              "label": "Grant calendar"
+            }
+          ],
+          "id": "calendar",
+          "state": "not_granted",
+          "summary": "Not granted"
+        }
+      ],
+      "color": {
+        "border": "#7fa1c5",
+        "hex": "#3a6ea5",
+        "ink": "#ffffff",
+        "name": "Custom",
+        "overlay": "#000000",
+        "pattern": "dots",
+        "preset": false,
+        "ring": "#4a7aac",
+        "tint": "#e7eef4",
+        "tint_dark": "#1c232d"
+      },
+      "id": "acct-custom",
+      "is_default": false,
+      "last_used": "Not used by Claude yet",
+      "nickname": "studio",
+      "provider": "google",
+      "states": [],
+      "status": "ok",
+      "status_label": "Working"
+    },
+    {
+      "actions": [
+        {
+          "id": "reconnect",
+          "label": "Reconnect"
+        }
+      ],
+      "address": "old@whitfield.example",
+      "attention": false,
+      "can_disconnect": true,
+      "capabilities": [
+        {
+          "actions": [],
+          "id": "read",
+          "state": "ok",
+          "summary": "Working"
+        },
+        {
+          "actions": [],
+          "id": "send",
+          "note": "Reconnect to grant send permission",
+          "state": "off",
+          "summary": "Off"
+        },
+        {
+          "actions": [
+            {
+              "id": "grant-calendar",
+              "label": "Grant calendar"
+            }
+          ],
+          "id": "calendar",
+          "state": "not_granted",
+          "summary": "Not granted"
+        }
+      ],
+      "color": {
+        "border": "#73aca8",
+        "hex": "#287f79",
+        "ink": "#ffffff",
+        "name": "Teal",
+        "overlay": "#000000",
+        "pattern": "crosshatch",
+        "preset": true,
+        "ring": "#287f79",
+        "tint": "#e5f0ef",
+        "tint_dark": "#1a2528"
+      },
+      "id": "acct-nocompose",
+      "is_default": false,
+      "last_used": "Not used by Claude yet",
+      "nickname": "old",
+      "provider": "google",
+      "states": [],
+      "status": "ok",
+      "status_label": "Working"
+    },
+    {
+      "actions": [
+        {
+          "id": "refresh-consent",
+          "label": "Reconnect with Google"
+        }
+      ],
+      "address": "cal@whitfield.example",
+      "attention": false,
+      "can_disconnect": true,
+      "capabilities": [
+        {
+          "actions": [],
+          "id": "read",
+          "state": "ok",
+          "summary": "Working"
+        },
+        {
+          "actions": [
+            {
+              "id": "enable-send",
+              "label": "Enable sending"
+            }
+          ],
+          "id": "send",
+          "state": "off",
+          "summary": "Off"
+        },
+        {
+          "actions": [
+            {
+              "id": "grant-calendar",
+              "label": "Grant missing calendar access"
+            }
+          ],
+          "id": "calendar",
+          "note": "Calendar is partly granted, missing calendar.readonly.",
+          "state": "partial",
+          "summary": "Partly granted"
+        }
+      ],
+      "color": {
+        "border": "#6d511a",
+        "hex": "#a77c28",
+        "ink": "#000000",
+        "name": "Amber",
+        "overlay": "#ffffff",
+        "pattern": "solid",
+        "preset": true,
+        "ring": "#a77c28",
+        "tint": "#f4efe5",
+        "tint_dark": "#29251e"
+      },
+      "id": "acct-partial-cal",
+      "is_default": false,
+      "last_used": "Not used by Claude yet",
+      "nickname": "cal",
+      "provider": "google",
+      "states": [],
+      "status": "ok",
+      "status_label": "Working"
+    },
+    {
+      "actions": [
+        {
+          "id": "reconnect",
+          "label": "Reconnect"
+        }
+      ],
+      "address": "hello@old-shop.example",
+      "attention": false,
+      "can_disconnect": false,
+      "capabilities": [
+        {
+          "actions": [],
+          "id": "read",
+          "state": "off",
+          "summary": "Disconnected"
+        },
+        {
+          "actions": [],
+          "id": "send",
+          "state": "off",
+          "summary": "Off"
+        },
+        {
+          "actions": [],
+          "id": "calendar",
+          "state": "unavailable",
+          "summary": "Disconnected"
+        }
+      ],
+      "color": {
+        "border": "#9aa5b4",
+        "hex": "#64748b",
+        "ink": "#ffffff",
+        "name": "Slate",
+        "overlay": "#000000",
+        "pattern": "dots",
+        "preset": true,
+        "ring": "#64748b",
+        "tint": "#eceef1",
+        "tint_dark": "#21242a"
+      },
+      "id": "acct-gone",
+      "is_default": false,
+      "last_used": "Not used by Claude yet",
+      "nickname": "shop",
+      "provider": "google",
+      "states": [],
+      "status": "disconnected",
+      "status_label": "Disconnected"
+    },
+    {
+      "actions": [
+        {
+          "id": "refresh-consent",
+          "label": "Reconnect with Microsoft"
+        }
+      ],
+      "address": "pat@contoso.example",
+      "attention": false,
+      "can_disconnect": true,
+      "capabilities": [
+        {
+          "actions": [],
+          "id": "read",
+          "state": "ok",
+          "summary": "Working"
+        },
+        {
+          "actions": [],
+          "id": "send",
+          "note": "Read-only: sending is not available for Microsoft accounts yet.",
+          "state": "read_only",
+          "summary": "Read only"
+        },
+        {
+          "actions": [
+            {
+              "id": "grant-calendar",
+              "label": "Grant calendar"
+            }
+          ],
+          "id": "calendar",
+          "state": "not_granted",
+          "summary": "Not granted"
+        }
+      ],
+      "color": {
+        "border": "#ae8fc5",
+        "hex": "#8253a6",
+        "ink": "#ffffff",
+        "name": "Violet",
+        "overlay": "#000000",
+        "pattern": "diagonal",
+        "preset": true,
+        "ring": "#8c61ad",
+        "tint": "#f0eaf4",
+        "tint_dark": "#25202d"
+      },
+      "id": "acct-ms-work",
+      "is_default": false,
+      "last_used": "Not used by Claude yet",
+      "nickname": "contoso",
+      "provider": "microsoft",
+      "states": [
+        "work_tenant",
+        "send_read_only"
+      ],
+      "status": "ok",
+      "status_label": "Working"
+    },
+    {
+      "actions": [
+        {
+          "id": "refresh-consent",
+          "label": "Reconnect with Microsoft"
+        }
+      ],
+      "address": "pat@outlook.example",
+      "attention": false,
+      "can_disconnect": true,
+      "capabilities": [
+        {
+          "actions": [],
+          "id": "read",
+          "state": "ok",
+          "summary": "Working"
+        },
+        {
+          "actions": [
+            {
+              "id": "enable-send",
+              "label": "Enable sending"
+            }
+          ],
+          "id": "send",
+          "state": "off",
+          "summary": "Off"
+        },
+        {
+          "actions": [
+            {
+              "id": "grant-calendar",
+              "label": "Grant calendar"
+            }
+          ],
+          "id": "calendar",
+          "state": "not_granted",
+          "summary": "Not granted"
+        }
+      ],
+      "color": {
+        "border": "#78405c",
+        "hex": "#b8638d",
+        "ink": "#000000",
+        "name": "Rose",
+        "overlay": "#ffffff",
+        "pattern": "crosshatch",
+        "preset": true,
+        "ring": "#b8638d",
+        "tint": "#f6ecf1",
+        "tint_dark": "#2b222a"
+      },
+      "id": "acct-ms-personal",
+      "is_default": false,
+      "last_used": "Not used by Claude yet",
+      "nickname": "outlook",
+      "provider": "microsoft",
+      "states": [
+        "personal_tenant"
+      ],
+      "status": "ok",
+      "status_label": "Working"
+    }
+  ],
+  "approver_ready": true,
+  "calendar_enabled": true,
+  "catalog": [
+    {
+      "availability": "active",
+      "capabilities": {
+        "calendar": true,
+        "read": true,
+        "send": "approval"
+      },
+      "help": "Google asks for permission to read mail and manage drafts. Because this is your own private app, it first shows an unverified-app warning: click Advanced, then Go to moose.changefabric.org (unsafe), then allow both permissions.",
+      "id": "google",
+      "label": "Google",
+      "mark": "google-g.svg",
+      "states": [
+        {
+          "help": "Google shows an unverified-app warning for a private app. Click Advanced, then Go to the app, then allow the permissions.",
+          "id": "unverified_app",
+          "kind": "auth",
+          "title": "Unverified app warning"
+        },
+        {
+          "help": "Google revoked or expired the grant. Reconnect the same mailbox to restore it.",
+          "id": "needs_reauth",
+          "kind": "reconnect",
+          "title": "Reconnect Google"
+        }
+      ]
+    },
+    {
+      "availability": "active",
+      "capabilities": {
+        "calendar": true,
+        "read": true,
+        "send": "approval"
+      },
+      "help": "Microsoft asks for permission to read and manage mail, and to send mail. moose can only read for now. Work and school accounts may need an administrator to approve moose first; personal Outlook.com accounts approve it themselves.",
+      "id": "microsoft",
+      "label": "Microsoft",
+      "mark": "microsoft-mssymbol.svg",
+      "states": [
+        {
+          "help": "A Microsoft 365 administrator has to approve moose before anyone in the organization can connect. Open the admin consent link yourself if you are the administrator, or send it to them.",
+          "id": "admin_consent",
+          "kind": "auth",
+          "title": "Your organization needs to approve moose"
+        },
+        {
+          "help": "Work and school accounts may need an administrator to approve moose first.",
+          "id": "work_tenant",
+          "kind": "auth",
+          "title": "Work or school account"
+        },
+        {
+          "help": "Personal Outlook.com accounts approve moose themselves; no administrator is involved.",
+          "id": "personal_tenant",
+          "kind": "auth",
+          "title": "Personal account"
+        },
+        {
+          "help": "Microsoft revoked or expired the grant, or the tenant withdrew its approval. Reconnect the same mailbox to restore it.",
+          "id": "needs_reauth",
+          "kind": "reconnect",
+          "title": "Reconnect Microsoft"
+        },
+        {
+          "help": "This account can be read, but drafts and sending are not available on it. Reconnect it to ask for send permission.",
+          "id": "send_read_only",
+          "kind": "capability",
+          "title": "Send is read only"
+        }
+      ]
+    },
+    {
+      "availability": "coming_soon",
+      "capabilities": {
+        "calendar": false,
+        "read": false,
+        "send": "unsupported"
+      },
+      "help": "Proton Mail is coming soon.",
+      "id": "proton",
+      "label": "Proton Mail",
+      "mark": "",
+      "states": []
+    }
+  ],
+  "csrf": "CSRF",
+  "presets": [
+    {
+      "hex": "#4269b1",
+      "ink": "#ffffff",
+      "name": "Blue"
+    },
+    {
+      "hex": "#8253a6",
+      "ink": "#ffffff",
+      "name": "Violet"
+    },
+    {
+      "hex": "#b34456",
+      "ink": "#ffffff",
+      "name": "Crimson"
+    },
+    {
+      "hex": "#a77c28",
+      "ink": "#000000",
+      "name": "Amber"
+    },
+    {
+      "hex": "#287f79",
+      "ink": "#ffffff",
+      "name": "Teal"
+    },
+    {
+      "hex": "#4c7950",
+      "ink": "#ffffff",
+      "name": "Green"
+    },
+    {
+      "hex": "#64748b",
+      "ink": "#ffffff",
+      "name": "Slate"
+    },
+    {
+      "hex": "#b8638d",
+      "ink": "#000000",
+      "name": "Rose"
+    }
+  ],
+  "summary": "8 accounts, 1 can send, 1 needs attention."
+}

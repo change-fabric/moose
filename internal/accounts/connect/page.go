@@ -295,16 +295,17 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	csrf := s.csrfToken(w, r)
+	if s.shell != nil {
+		// The workspace loads its data from the JSON API.
+		s.shell.ServeHTTP(w, r)
+		return
+	}
 	accts, err := s.d.Store.ListAccounts(r.Context(), owner)
 	if err != nil {
 		s.internal(w, "list accounts", err)
 		return
 	}
-	csrf := randomToken(24)
-	if c, err := r.Cookie(csrfCookie); err == nil && c.Value != "" {
-		csrf = c.Value
-	}
-	s.setCSRF(w, csrf)
 	v := pageView{CSRF: csrf, Rows: rows(accts, s.d.Approver != nil, s.d.CalendarEnabled, s.adapters)}
 	v.Summary = summary(v.Rows)
 	for _, name := range s.order {
@@ -315,24 +316,7 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	if s.d.Approver == nil {
 		v.SendNote = "Every account is read-only for now. Turning on send with your passkey comes in a later update."
 	}
-	q := r.URL.Query()
-	for key, tmpl := range map[string]string{
-		"connected": "Connected %s.", "reconnected": "Reconnected %s.", "sendoff": "Send is off for %s.",
-		"disconnected": "Disconnected %s. Its tokens were deleted.",
-		"granted":      "Calendar access granted for %s.",
-	} {
-		if id := q.Get(key); id != "" {
-			if a, ok := findByID(accts, id); ok {
-				v.Notice = strings.Replace(tmpl, "%s", a.Address, 1)
-				if key == "connected" || key == "reconnected" {
-					v.Notice += " " + sendingSentence(a)
-				}
-				if key == "granted" && q.Get("partial") == "1" {
-					v.Notice = "Only part of the calendar access was granted for " + a.Address + ". Use Grant missing calendar access to finish."
-				}
-			}
-		}
-	}
+	v.Notice = notice(r.URL.Query(), accts)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := pageTmpl.Execute(w, v); err != nil {
 		s.d.Log.Warn("connect: render page", "err", err.Error())

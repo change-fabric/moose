@@ -20,6 +20,13 @@ gid="$(id -g)"
 # to the host user once before the real run.
 docker run --rm -u 0 -v moose-npm:/npm-cache --entrypoint chown "$NODE_IMAGE" "$uid:$gid" /npm-cache >/dev/null
 
+# MOOSE_* variables pass through, as in scripts/go (MOOSE_PROVIDERS picks the
+# provider set the vitest matrix runs against).
+env_args=()
+while IFS= read -r v; do
+  env_args+=(-e "$v=${!v}")
+done < <(compgen -e | grep '^MOOSE_' | grep -v '^MOOSE_NODE_' || true)
+
 net=(--network none)
 if [[ "${MOOSE_NODE_NETWORK:-}" == "1" ]]; then net=(); fi
 
@@ -41,5 +48,6 @@ exec docker run --rm ${tty_args[@]+"${tty_args[@]}"} \
   -e npm_config_update_notifier=false \
   -e npm_config_fund=false \
   -e npm_config_audit=false \
+  ${env_args[@]+"${env_args[@]}"} \
   ${net[@]+"${net[@]}"} \
   "$NODE_IMAGE" "${cmd[@]}"

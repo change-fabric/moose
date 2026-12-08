@@ -1,11 +1,18 @@
 {
   "index.html": {
-    "file": "assets/index-XWuovQ3z.js",
+    "file": "assets/index-BRcVuIqB.js",
     "name": "index",
     "src": "index.html",
     "isEntry": true,
     "css": [
-      "assets/index-CiQL3Pv_.css"
+      "assets/index-DiEytNNi.css"
+    ],
+    "assets": [
+      "assets/google-g-BjDmu-lX.svg"
     ]
+  },
+  "src/assets/providers/google-g.svg": {
+    "file": "assets/google-g-BjDmu-lX.svg",
+    "src": "src/assets/providers/google-g.svg"
   }
 }

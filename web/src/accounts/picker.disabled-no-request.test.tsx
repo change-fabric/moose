@@ -1,0 +1,92 @@
+import { describe, expect, it, vi } from "vitest";
+import { fireEvent, screen, within } from "@testing-library/react";
+import { navigate } from "./nav";
+import { activeFixture, activeSet } from "./__fixtures__";
+import { renderAccounts } from "./harness";
+
+const fix = activeFixture();
+
+async function openPicker() {
+  const api = await renderAccounts(fix);
+  const connect = screen.getByRole("button", { name: "Connect" });
+  connect.focus();
+  fireEvent.click(connect);
+  return { api, connect, dialog: screen.getByRole("dialog", { name: "Connect an account" }) };
+}
+
+describe("provider picker", () => {
+  it("lists providers from the catalog in order, with focus on the title", async () => {
+    const { dialog } = await openPicker();
+    expect(document.activeElement).toBe(within(dialog).getByRole("heading", { name: "Connect an account" }));
+    const names = Array.from(dialog.querySelectorAll(".provider-name")).map((e) => e.textContent);
+    expect(names).toEqual(fix.catalog.map((e) => e.label));
+    expect(names).toEqual(["Google", "Microsoft", "Proton Mail"]);
+    // Tab order: the providers, then Close.
+    const stops = Array.from(dialog.querySelectorAll<HTMLElement>("button, a[href]")).map((b) => b.textContent);
+    expect(stops[stops.length - 1]).toBe("Close");
+  });
+
+  it("makes no request and goes nowhere when a coming-soon row is clicked", async () => {
+    const { api, dialog } = await openPicker();
+    const before = api.fetch.mock.calls.length;
+    const submit = vi.fn();
+    document.addEventListener("submit", submit);
+    const disabled = within(dialog)
+      .getAllByRole("button")
+      .filter((b) => b.getAttribute("aria-disabled") === "true");
+    // Proton is always coming soon; Microsoft only on a Google-only deployment.
+    expect(disabled.length).toBe(activeSet() === "google" ? 2 : 1);
+    for (const b of disabled) {
+      expect(b.textContent).toContain("Coming soon");
+      expect(b.closest("form")).toBeNull();
+      fireEvent.click(b);
+      fireEvent.keyDown(b, { key: "Enter" });
+    }
+    expect(api.fetch.mock.calls.length).toBe(before);
+    expect(submit).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+    document.removeEventListener("submit", submit);
+  });
+
+  it("posts an active provider as a top-level form with the CSRF token", async () => {
+    const { dialog } = await openPicker();
+    const google = within(dialog).getByRole("button", { name: /Google/ });
+    const form = google.closest("form") as HTMLFormElement;
+    expect(form.method).toBe("post");
+    expect(form.getAttribute("action")).toBe("/connect/google/start");
+    expect((form.elements.namedItem("csrf") as HTMLInputElement).value).toBe(fix.csrf);
+    expect(google.textContent).toContain("Mail and calendar");
+  });
+
+  it("follows the catalog for Microsoft and never for Proton", async () => {
+    const { dialog } = await openPicker();
+    const ms = within(dialog).getByRole("button", { name: /Microsoft/ });
+    if (activeSet() === "google") {
+      expect(ms.getAttribute("aria-disabled")).toBe("true");
+    } else {
+      expect(ms.getAttribute("aria-disabled")).toBeNull();
+      expect(ms.closest("form")?.getAttribute("action")).toBe("/connect/microsoft/start");
+    }
+    const proton = within(dialog).getByRole("button", { name: /Proton Mail/ });
+    expect(proton.getAttribute("aria-disabled")).toBe("true");
+    expect(proton.closest("form")).toBeNull();
+    // Proton ships as a text-only row: no artwork was cleared for it.
+    expect(proton.querySelector("img")).toBeNull();
+    // Vendor marks are plain images in their own colors, never dimmed by a class.
+    for (const img of Array.from(dialog.querySelectorAll("img"))) expect(img.className).toBe("mark");
+  });
+
+  it("closes on Escape and returns focus to Connect", async () => {
+    const { connect, dialog } = await openPicker();
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(connect);
+  });
+
+  it("closes from the Close button", async () => {
+    const { connect, dialog } = await openPicker();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(connect);
+  });
+});

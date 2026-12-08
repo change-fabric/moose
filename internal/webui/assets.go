@@ -32,6 +32,17 @@ var appFS embed.FS
 // only (no inline anything), data: images, same-origin fetches.
 const ShellCSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
+// ShellCSPWithFormActions is ShellCSP with form-action widened from 'self' to
+// 'self' plus the given origins. A page whose forms post to itself and are
+// answered with a redirect to another origin needs this: Chrome applies
+// form-action to the redirect.
+func ShellCSPWithFormActions(origins ...string) string {
+	if len(origins) == 0 {
+		return ShellCSP
+	}
+	return strings.Replace(ShellCSP, "form-action 'self'", "form-action 'self' "+strings.Join(origins, " "), 1)
+}
+
 // Manifest is the part of a Vite manifest the server reads.
 type Manifest map[string]ManifestEntry
 
@@ -256,9 +267,11 @@ func (b *Bundle) Assets() http.Handler {
 }
 
 // Shell serves the HTML page that loads the bundle. It is built from the
-// manifest, never cached, and sent under ShellCSP. Not routed anywhere yet:
-// the workspace pages switch to it in later phases.
-func (b *Bundle) Shell() (http.Handler, error) {
+// manifest, never cached, and sent under ShellCSP.
+func (b *Bundle) Shell() (http.Handler, error) { return b.ShellWithCSP(ShellCSP) }
+
+// ShellWithCSP is Shell under a policy the caller built from ShellCSP.
+func (b *Bundle) ShellWithCSP(csp string) (http.Handler, error) {
 	script, css, preload, err := b.Current.entry()
 	if err != nil {
 		return nil, err
@@ -283,7 +296,7 @@ func (b *Bundle) Shell() (http.Handler, error) {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "same-origin")
 		h.Set("X-Frame-Options", "DENY")
-		h.Set("Content-Security-Policy", ShellCSP)
+		h.Set("Content-Security-Policy", csp)
 		_, _ = w.Write(page)
 	}), nil
 }

@@ -1,7 +1,13 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Shell } from "./Shell";
 import { routeFor } from "./router";
+
+// The accounts tab loads from the API; these tests are about the shell, so the
+// load never answers.
+beforeEach(() => {
+  vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+});
 
 afterEach(() => {
   cleanup();
@@ -28,13 +34,14 @@ describe("Shell", () => {
     expect(tabs[1]?.getAttribute("aria-current")).toBe("page");
   });
 
-  it("navigates client side and updates the path", () => {
+  it("leaves Approvals to the server until its workspace lands", () => {
     window.history.replaceState(null, "", "/connect/google");
     render(<Shell />);
-    fireEvent.click(screen.getByRole("link", { name: "Approvals" }));
-    expect(window.location.pathname).toBe("/approve/queue");
-    expect(screen.getByRole("link", { name: "Approvals" }).getAttribute("aria-current")).toBe("page");
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Approvals");
+    // Not intercepted: the browser follows the link to the existing queue.
+    const notPrevented = fireEvent.click(screen.getByRole("link", { name: "Approvals" }));
+    expect(notPrevented).toBe(true);
+    expect(window.location.pathname).toBe("/connect/google");
+    expect(screen.getByRole("link", { name: "Approvals" }).getAttribute("href")).toBe("/approve/queue");
   });
 
   it("uses no inline style attributes", () => {
