@@ -82,3 +82,13 @@ func TestRedesignInputsCommitted(t *testing.T) {
 		t.Error("docs/redesign/README.md lacks the handoff sha256")
 	}
 }
+
+// The visible shifts from the old sheet: 14px body text and flat cards.
+func TestBaseIsFlatAtFourteenPixels(t *testing.T) {
+	if !strings.Contains(Tokens, "--text-base:14px") || !strings.Contains(Base, "font:var(--text-base)/20px") {
+		t.Error("body text is not 14px via --text-base")
+	}
+	if strings.Contains(Base, "box-shadow") {
+		t.Error("the shared sheet still draws a shadow; surfaces are flat")
+	}
+}
