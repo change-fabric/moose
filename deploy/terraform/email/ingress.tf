@@ -135,6 +135,7 @@ locals {
     "ANY /approve/api/{proxy+}",
     "ANY /approve/queue",
     "ANY /approve/queue/{proxy+}",
+    "GET /assets/{proxy+}",
   ]
 }
 
