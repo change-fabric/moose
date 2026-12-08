@@ -46,8 +46,12 @@ func readProvenance(t *testing.T) provenance {
 // terms, and hashes to the recorded SHA-256; no unlisted file hides beside them.
 func TestProviderArtworkMatchesProvenance(t *testing.T) {
 	p := readProvenance(t)
-	if len(p.Marks) < 2 {
-		t.Fatalf("want google and microsoft marks, got %d", len(p.Marks))
+	have := map[string]bool{}
+	for _, m := range p.Marks {
+		have[m.Provider] = true
+	}
+	if len(p.Marks) != 2 || !have["google"] || !have["microsoft"] {
+		t.Fatalf("want exactly the google and microsoft marks, got %+v", have)
 	}
 	listed := map[string]bool{"PROVENANCE.json": true}
 	for _, m := range p.Marks {

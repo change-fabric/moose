@@ -2,12 +2,14 @@ package connect_test
 
 import (
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/change-fabric/moose/internal/accounts/connect"
 	"github.com/change-fabric/moose/internal/accounts/connect/connecttest"
 	"github.com/change-fabric/moose/internal/accounts/scopes"
+	"github.com/change-fabric/moose/internal/config"
 )
 
 func entry(t *testing.T, r *connect.Registry, id string) connect.Entry {
@@ -140,5 +142,28 @@ func TestProtonCatalogOnlyNoRoute(t *testing.T) {
 	m := newMSRig(t)
 	if res, _ := m.post("/connect/proton/start", nil); res.StatusCode != http.StatusNotFound {
 		t.Errorf("with microsoft enabled, POST /connect/proton/start = %d, want 404", res.StatusCode)
+	}
+}
+
+// TestProdConfigKeepsMicrosoftComingSoon: the committed production Lambda config
+// leaves Microsoft off, so the catalog built from it shows Microsoft coming soon.
+func TestProdConfigKeepsMicrosoftComingSoon(t *testing.T) {
+	b, err := os.ReadFile("../../../deploy/lambda/moose-email.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg config.Config
+	if err := config.Parse(b, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Email.MicrosoftEnabled() {
+		t.Fatal("production config enables Microsoft")
+	}
+	reg := connect.NewRegistry()
+	if cfg.Email.HasProvider(config.MailProviderGoogle) {
+		reg.Register(connecttest.Google("pat@example.com"))
+	}
+	if got := entry(t, reg, "microsoft").Availability; got != connect.ComingSoon {
+		t.Errorf("microsoft availability from prod config = %q", got)
 	}
 }
