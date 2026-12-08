@@ -45,7 +45,7 @@ func TestSystemFontsOnly(t *testing.T) {
 func TestNoLegacyTokenNames(t *testing.T) {
 	legacy := regexp.MustCompile(`--(bg|card|fg|line|field|ok|bad|warn-fg|warn-bg|accent-ink|blue|blue-soft|paper)\b[^-]`)
 	files := []string{
-		"../approver/pages/views.go", "../approver/pages/invite.go",
+		"../approver/pages/views.go", "../approver/view/calendar.go",
 		"../accounts/connect/page.go", "../oauthas/authorize.go",
 	}
 	srcs := map[string]string{"tokens.css": Tokens, "tokens.go Base": Base}

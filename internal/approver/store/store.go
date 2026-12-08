@@ -101,13 +101,23 @@ func (r Request) Open() bool { return r.Status == StatusPending || r.Status == S
 type Challenge struct {
 	Hash string `json:"hash"`
 	// Purpose is "approve", "deny", "register" or "queue-login".
-	Purpose       string          `json:"purpose"`
-	Owner         string          `json:"owner"`
-	RequestID     string          `json:"request_id"`
-	PayloadSHA256 string          `json:"payload_sha256"`
-	Drops         []string        `json:"drops,omitempty"`
-	Session       json.RawMessage `json:"session"`
-	Expires       time.Time       `json:"expires"`
+	Purpose       string   `json:"purpose"`
+	Owner         string   `json:"owner"`
+	RequestID     string   `json:"request_id"`
+	PayloadSHA256 string   `json:"payload_sha256"`
+	Drops         []string `json:"drops,omitempty"`
+	// Items are the requests and payload hashes the client said it rendered
+	// when it began (P0-1). Finish recomputes them from the live rows and
+	// refuses on any difference.
+	Items   []BoundItem     `json:"items,omitempty"`
+	Session json.RawMessage `json:"session"`
+	Expires time.Time       `json:"expires"`
+}
+
+// BoundItem is one request id with the payload hash the client rendered for it.
+type BoundItem struct {
+	ID            string `json:"id"`
+	PayloadSHA256 string `json:"payload_sha256"`
 }
 
 // Credential is a stored passkey. Data is the go-webauthn credential as JSON.
@@ -387,22 +397,7 @@ func pendingOnly(r Request, now time.Time) error {
 	return nil
 }
 
-// ConfirmFrom records the "Send from this account" tap with a conditional
-// write. The first tap wins; a repeat returns the stored request unchanged.
-func (s *Store) ConfirmFrom(ctx context.Context, id string, now time.Time) (Request, error) {
-	return s.mutate(ctx, id, func(r Request) (Request, []estore.Op, error) {
-		if err := pendingOnly(r, now); err != nil {
-			return r, nil, err
-		}
-		if r.FromConfirmedAt == nil {
-			t := now.UTC()
-			r.FromConfirmedAt = &t
-		}
-		return r, nil, nil
-	})
-}
-
-// Approve moves pending to approved. needFrom requires the recorded FROM tap
+// Approve moves pending to approved. needFrom requires the recorded FROM confirmation
 // (checked inside the same conditional write that approves). sign builds the
 // receipt for the request as it will be stored.
 func (s *Store) Approve(ctx context.Context, id string, now time.Time, needFrom bool, sign func(Request) (receipt.Receipt, error)) (Request, error) {
@@ -595,6 +590,31 @@ func (s *Store) Sweep(ctx context.Context, owner string, now time.Time) (SweepRe
 }
 
 // ---- challenges ----
+
+// PutChallengeConfirmingFrom stores an approve challenge and records the FROM
+// confirmation of the request it is for in one Transact (D7): both happen or
+// neither does. check runs against the request as it is inside that write and
+// aborts it with its own error, so a request that changed since it was shown
+// is never confirmed. The first confirmation wins; a repeat keeps its time.
+func (s *Store) PutChallengeConfirmingFrom(ctx context.Context, c Challenge, now time.Time, check func(Request) error) (Request, error) {
+	return s.mutate(ctx, c.RequestID, func(r Request) (Request, []estore.Op, error) {
+		if err := pendingOnly(r, now); err != nil {
+			return r, nil, err
+		}
+		if err := check(r); err != nil {
+			return r, nil, err
+		}
+		if r.FromConfirmedAt == nil {
+			t := now.UTC()
+			r.FromConfirmedAt = &t
+		}
+		put := estore.Op{
+			Kind: estore.OpPut, Item: estore.Item{PK: chalPK(c.Hash), SK: metaSK, Data: encode(c), TTL: c.Expires.Add(time.Minute)},
+			Cond: estore.Cond{Kind: estore.CondAbsent},
+		}
+		return r, []estore.Op{put}, nil
+	})
+}
 
 func chalPK(hash string) string { return "CHAL#" + hash }
 

@@ -42,9 +42,6 @@ func TestStateReportsDeniedAndExpired(t *testing.T) {
 	h := newHarness(t)
 	h.enroll()
 	denied := h.create(enableBody(work, "k-deny"))
-	if r := h.tap(denied.RequestID); r.Code != http.StatusOK {
-		t.Fatalf("tap: %d %s", r.Code, r.Body)
-	}
 	if r := h.decide(denied.RequestID, "deny"); r.Code != http.StatusOK {
 		t.Fatalf("deny: %d %s", r.Code, r.Body)
 	}

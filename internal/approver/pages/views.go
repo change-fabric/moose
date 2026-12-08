@@ -5,10 +5,9 @@ import (
 	"fmt"
 	"html/template"
 	"strings"
-	"time"
 
 	"github.com/change-fabric/moose/internal/accounts/palette"
-	"github.com/change-fabric/moose/internal/approver/api"
+	"github.com/change-fabric/moose/internal/approver/view"
 	"github.com/change-fabric/moose/internal/webui"
 )
 
@@ -72,98 +71,11 @@ ul.plain li .note{display:block}
 @media (max-width:30rem){.banner-body{flex-direction:column;align-items:flex-start}}
 `
 
-// bannerView is the FROM banner of one account.
-type bannerView struct {
-	// Class is the per-response class (accountClass) carrying the account's
-	// derived colours; Rule is its CSS.
-	Class        string
-	Rule         template.CSS
-	ColorName    string
-	PatternClass string
-	Nickname     string
-	Local        string
-	Domain       string
-	DisplayName  string
-	Monogram     string
-	Region       string
-	LastSent     string
-	// ShowNick is false when the nickname is only the address fallback, so the
-	// address is shown once.
-	ShowNick     bool
-	Warnings     []Warning
-	ConfirmLabel string
-	// Eyebrow is the line above the account: what the account is doing.
-	Eyebrow string
-}
-
-// newBanner builds the FROM banner. The confirm label names the account and
-// the action the kind asks for.
-func newBanner(pv api.Preview, address, kind string, now time.Time) bannerView {
-	col := palette.Resolve(pv.Color, pv.Pattern, pv.ColorIndex)
-	local, domain := address, ""
-	if i := strings.LastIndex(address, "@"); i >= 0 {
-		local, domain = address[:i], address[i+1:]
-	}
-	nick := pv.Nickname
-	mono := "?"
-	if r := []rune(strings.TrimSpace(nick)); len(r) > 0 {
-		mono = strings.ToUpper(string(r[0]))
-	}
-	v := bannerView{
-		Class: "acct ab", Rule: accountRule("ab", col), ColorName: col.Name, PatternClass: "pat-" + col.Pattern,
-		Nickname: nick, Local: local, Domain: domain, DisplayName: pv.DisplayName, Monogram: mono,
-		Region:       fmt.Sprintf("Sending account: %s, %s, colour %s", nick, address, col.Name),
-		Warnings:     LookAlikes(Account{Nickname: nick, Address: address, DisplayName: pv.DisplayName}, pv.Siblings),
-		ShowNick:     !sameAddress(nick, address),
-		ConfirmLabel: confirmLabel(kind, nick, address),
-		Eyebrow:      eyebrow(kind),
-	}
-	if pv.LastSent != nil && !pv.LastSent.At.IsZero() {
-		who := "recipients"
-		if pv.LastSent.Recipients == 1 {
-			who = "recipient"
-		}
-		v.LastSent = fmt.Sprintf("Last sent from this account %s ago to %d %s", since(now, pv.LastSent.At), pv.LastSent.Recipients, who)
-	}
-	return v
-}
-
-func sameAddress(a, b string) bool {
-	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
-}
-
-func confirmLabel(kind, nick, address string) string {
-	who := address
-	if nick != "" && !sameAddress(nick, address) {
-		who = fmt.Sprintf("%s (%s)", nick, address)
-	}
-	switch kind {
-	case api.KindAccountSendEnable:
-		return "Enable sending from " + who
-	case api.KindAccountInviteEnable:
-		return "Enable invitations from " + who
-	case api.KindCalendarInvite:
-		return "Send invitations from " + who
-	}
-	return "Send from " + who
-}
-
-// eyebrow is the banner's lead-in: the organizer account for the calendar
-// kinds, the sending account for the rest.
-func eyebrow(kind string) string {
-	switch kind {
-	case api.KindCalendarInvite, api.KindAccountInviteEnable:
-		return "Organizer account"
-	}
-	return "Sending from"
-}
-
 // accountRule is the CSS for one account's class. Every value is a derived,
 // validated #rrggbb: a stored colour never reaches CSS as a raw string.
-func accountRule(class string, l palette.Look) template.CSS {
-	d := l.D
+func accountRule(class, hex string, t view.Tokens) template.CSS {
 	return template.CSS(fmt.Sprintf(".%s{--acct:%s;--acct-ink:%s;--acct-tint:%s;--acct-tint-dark:%s;--acct-border:%s;--acct-ring:%s;--acct-pat:%s}\n",
-		class, l.Hex, l.Ink, d.Tint, d.TintDark, d.Border, d.Ring, d.Overlay))
+		class, hex, t.Ink, t.Tint, t.TintDark, t.Border, t.Ring, t.Overlay))
 }
 
 // count is "1 recipient", "2 recipients"; "address" takes "es".
@@ -177,46 +89,36 @@ func count(n int, noun string) string {
 	return fmt.Sprintf("%d %ss", n, noun)
 }
 
-func since(now, then time.Time) string {
-	d := now.Sub(then)
-	switch {
-	case d < time.Minute:
-		return "under a minute"
-	case d < time.Hour:
-		return fmt.Sprintf("%dm", int(d.Minutes()))
-	case d < 48*time.Hour:
-		return fmt.Sprintf("%dh", int(d.Hours()))
-	}
-	return fmt.Sprintf("%dd", int(d.Hours()/24))
-}
-
-// pageView is everything a page template reads.
+// pageView is everything a page template reads. An approval page reads its
+// content only from V: the Go pages are one renderer of the ApprovalView.
 type pageView struct {
 	Title   string
 	Nonce   string
 	CSS     template.CSS
 	Kind    string
 	Heading string
-	Banner  *bannerView
-	// Needs the FROM tap before approving.
-	NeedsFrom bool
-	Confirmed bool
-	Pending   bool
-	Message   string // state message for non-pending requests
-	Body      string // which body template: send, enable, trust, dashboard, batch, state
-	Send      *sendView
-	Invite    *inviteView
-	Trust     []api.TrustChange
-	Dashboard *api.DashboardSessionPayload
-	Items     []batchItemView
-	Account   string
-	Expires   string
-	Notice    string
-	Groups    []queueGroup
+	// V is the approval being shown; nil on the pages that are not approvals.
+	V       *view.ApprovalView
+	Pending bool
+	Message string // state message for non-approval pages and settled requests
+	Body    string // which body template: register, login, queue
+	Account string
+	Expires string
+	Notice  string
+	Groups  []queueGroup
 	// SignOutPending shows "Sign-out not finished" with Retry on the sign-in.
 	SignOutPending bool
 	// Continue is where a sign-in approval forwards once approved.
 	Continue string
+}
+
+// approvalPage lays an ApprovalView out as a page.
+func approvalPage(v *view.ApprovalView) pageView {
+	pv := pageView{Title: v.Title, Heading: v.Heading, Kind: v.Kind, V: v, Message: v.Message, Pending: v.State == view.StatePending}
+	if v.ExpiresAt != nil {
+		pv.Expires = v.ExpiresAt.UTC().Format("15:04:05 UTC")
+	}
+	return pv
 }
 
 // queueGroup is one account's pending requests on the queue page.
@@ -235,27 +137,17 @@ type queueGroup struct {
 
 type queueRow struct{ Label, Detail, URL, Age string }
 
-type sendView struct {
-	From, Subject, Body, SHA string
-	// Semantic is true for providers that re-serialise a message on send:
-	// the approval is for these fields, not for exact bytes.
-	Semantic    bool
-	To, Cc, Bcc []string
-	Flags       []string
-	Trust       []api.TrustChange
-	RequestID   string
-}
-
-type batchItemView struct {
-	ID   string
-	Send *sendView
-}
-
-var funcs = template.FuncMap{"join": strings.Join}
+var funcs = template.FuncMap{"join": strings.Join, "addrs": func(rs []view.Recipient) string {
+	out := make([]string, len(rs))
+	for i, r := range rs {
+		out[i] = r.Address
+	}
+	return strings.Join(out, ", ")
+}}
 
 var pageTmpl = template.Must(template.New("page").Funcs(funcs).Parse(`{{define "banner"}}
-<div class="banner {{.Class}}" role="region" aria-label="{{.Region}}">
-  <div class="strip {{.PatternClass}}" aria-hidden="true"></div>
+{{with .From}}<div class="banner acct ab" role="region" aria-label="{{.Region}}">
+  <div class="strip pat-{{.Pattern}}" aria-hidden="true"></div>
   <div class="banner-body">
     <div class="monogram" aria-hidden="true">{{.Monogram}}</div>
     <div>
@@ -266,7 +158,7 @@ var pageTmpl = template.Must(template.New("page").Funcs(funcs).Parse(`{{define "
       {{if .LastSent}}<p class="ctx">{{.LastSent}}</p>{{end}}
     </div>
   </div>
-</div>
+</div>{{end}}
 {{if .Warnings}}
 <div class="lookalike" role="alert">
   <h2>Similar accounts found</h2>
@@ -282,18 +174,18 @@ var pageTmpl = template.Must(template.New("page").Funcs(funcs).Parse(`{{define "
 {{end}}
 {{define "send"}}
 <dl>
-  <dt>From</dt><dd>{{.From}}</dd>
-  <dt>To</dt><dd>{{join .To ", "}}</dd>
-  {{if .Cc}}<dt>Cc</dt><dd>{{join .Cc ", "}}</dd>{{end}}
-  {{if .Bcc}}<dt>Bcc</dt><dd>{{join .Bcc ", "}}</dd>{{end}}
+  <dt>From</dt><dd>{{.Header}}</dd>
+  <dt>To</dt><dd>{{addrs .To}}</dd>
+  {{if .Cc}}<dt>Cc</dt><dd>{{addrs .Cc}}</dd>{{end}}
+  {{if .Bcc}}<dt>Bcc</dt><dd>{{addrs .Bcc}}</dd>{{end}}
   <dt>Subject</dt><dd>{{.Subject}}</dd>
-  {{if .Flags}}<dt>Check</dt><dd>{{range .Flags}}<span class="chip">{{.}}</span>{{end}}</dd>{{end}}
-  {{if .Trust}}<dt>Trusted after this</dt><dd>{{range .Trust}}<span class="chip">{{.Address}}</span>{{end}}<span class="note"> Approving also marks these as trusted contacts, so they are no longer flagged as new. Every send still needs your approval.</span></dd>{{end}}
+  {{if .Flags}}<dt>Check</dt><dd>{{range .Flags}}<span class="chip">{{.Text}}</span>{{end}}</dd>{{end}}
+  {{if .TrustChanges}}<dt>Trusted after this</dt><dd>{{range .TrustChanges}}<span class="chip">{{.Address}}</span>{{end}}<span class="note"> Approving also marks these as trusted contacts, so they are no longer flagged as new. Every send still needs your approval.</span></dd>{{end}}
 </dl>
 <pre class="body" tabindex="0" aria-label="Message body, plain text">{{.Body}}</pre>
 <details class="tech"><summary>Technical details</summary><dl>
   {{if .Semantic}}<dt>Guarantee</dt><dd class="guarantee">Sent content will match these fields. This mailbox re-formats the message when it sends it, so the exact bytes can differ; the sender, recipients, subject and text are checked against this approval after sending.</dd>{{end}}
-  <dt>{{if .Semantic}}Approved snapshot sha256{{else}}RFC822 sha256{{end}}</dt><dd class="sha">{{.SHA}}</dd>
+  <dt>{{if .Semantic}}Approved snapshot sha256{{else}}RFC822 sha256{{end}}</dt><dd class="sha">{{.RFC822SHA256}}</dd>
 </dl></details>
 {{end}}
 {{define "invite"}}
@@ -326,33 +218,32 @@ var pageTmpl = template.Must(template.New("page").Funcs(funcs).Parse(`{{define "
 <style nonce="{{.Nonce}}">{{.CSS}}</style>
 </head>
 <body>
-<main id="main" data-kind="{{.Kind}}" data-needs-from="{{.NeedsFrom}}" data-confirmed="{{.Confirmed}}"{{if .Continue}} data-continue="{{.Continue}}"{{end}}>
+<main id="main" data-kind="{{.Kind}}"{{if .Pending}} data-id="{{.V.ID}}" data-sha="{{.V.PayloadSHA256}}"{{if .V.NeedsFrom}} data-from="{{.V.From.AccountID}}"{{end}}{{end}}{{if .Continue}} data-continue="{{.Continue}}"{{end}}>
 <h1>{{.Heading}}</h1>
 {{if .Notice}}<p class="note">{{.Notice}}</p>{{end}}
-{{if .Banner}}{{template "banner" .Banner}}{{end}}
+{{if .V}}{{if .Pending}}{{template "banner" .V}}{{end}}{{end}}
 {{if .Message}}<div class="card"><p>{{.Message}}</p></div>{{end}}
-{{if eq .Body "send"}}<div class="card">{{template "send" .Send}}</div>{{end}}
-{{if eq .Body "enable"}}<div class="card"><p>Approving lets moose send email from the account above, after a separate approval for each message. You can turn sending off again at any time without a passkey.</p></div>{{end}}
-{{if eq .Body "invite"}}<div class="card">{{template "invite" .Invite}}</div>{{end}}
-{{if eq .Body "inviteenable"}}<div class="card"><p>Approving lets moose create, change and cancel events with other people on the account above, and so email them, after a separate approval for each change. Answering an invitation never needs one. You can turn this off again at any time without a passkey.</p></div>{{end}}
-{{if eq .Body "trust"}}<div class="card"><h2>Addresses to trust{{if .Account}} for {{.Account}}{{end}}</h2><ul class="plain">{{range .Trust}}<li>{{.Address}}</li>{{end}}</ul></div>{{end}}
-{{if eq .Body "dashboard"}}<div class="card"><p>An application is asking to sign in to your moose dashboard.</p><dl>
-<dt>Application</dt><dd>{{.Dashboard.ClientName}}</dd>
-<dt>Client ID</dt><dd class="sha">{{.Dashboard.ClientID}}</dd>
-<dt>Redirects to</dt><dd class="sha">{{.Dashboard.RedirectURIHost}}</dd></dl>
+{{if .Pending}}{{if .V.Mail}}<div class="card">{{template "send" .V.Mail}}</div>{{end}}
+{{if eq .V.Kind "account-send-enable"}}<div class="card"><p>Approving lets moose send email from the account above, after a separate approval for each message. You can turn sending off again at any time without a passkey.</p></div>{{end}}
+{{if .V.Calendar}}<div class="card">{{template "invite" .V.Calendar}}</div>{{end}}
+{{if eq .V.Kind "account-invite-enable"}}<div class="card"><p>Approving lets moose create, change and cancel events with other people on the account above, and so email them, after a separate approval for each change. Answering an invitation never needs one. You can turn this off again at any time without a passkey.</p></div>{{end}}
+{{with .V.Trust}}<div class="card"><h2>Addresses to trust{{if .Account}} for {{.Account}}{{end}}</h2><ul class="plain">{{range .Changes}}<li>{{.Address}}</li>{{end}}</ul></div>{{end}}
+{{with .V.Dashboard}}<div class="card"><p>An application is asking to sign in to your moose dashboard.</p><dl>
+<dt>Application</dt><dd>{{.ClientName}}</dd>
+<dt>Client ID</dt><dd class="sha">{{.ClientID}}</dd>
+<dt>Redirects to</dt><dd class="sha">{{.RedirectHost}}</dd></dl>
 <p class="note">Approve only if you just started this sign-in.</p></div>{{end}}
-{{if eq .Body "batch"}}<div class="card"><h2>Messages in this batch</h2><p class="note">Untick a message to leave it out. Each message is sent on its own, within the account's hourly limit.</p>
-{{range .Items}}<div class="batch-item"><label class="item"><input type="checkbox" name="drop-item" value="{{.ID}}" checked><span>Include this message</span></label>{{template "send" .Send}}</div>{{end}}</div>{{end}}
+{{if .V.Items}}<div class="card"><h2>Messages in this batch</h2><p class="note">Untick a message to leave it out. Each message is sent on its own, within the account's hourly limit.</p>
+{{range .V.Items}}<div class="batch-item" data-id="{{.ID}}" data-sha="{{.PayloadSHA256}}"><label class="item"><input type="checkbox" name="drop-item" value="{{.ID}}" checked><span>Include this message</span></label>{{template "send" .Mail}}</div>{{end}}</div>{{end}}{{end}}
 {{if eq .Body "register"}}<div class="card"><p>Create the passkey that approves requests for {{.Account}}. This link works once and expires soon.</p><div class="actions"><button id="register" type="button" class="primary">Create passkey</button></div><p id="status" class="status" role="status" aria-live="polite"></p></div>{{end}}
 {{if eq .Body "login"}}{{if .SignOutPending}}<div class="card"><h2>Sign-out not finished</h2><p role="alert">moose could not record your sign-out, so it is not complete. This browser is already treated as signed out, and moose will keep retrying. Press Retry to try now.</p><div class="actions"><button id="signout-retry" type="button">Retry sign out</button></div></div>{{end}}<div class="card"><p>Sign in with your passkey to see pending approvals.</p><div class="actions"><button id="login" type="button" class="primary">Sign in with passkey</button></div><p id="status" class="status" role="status" aria-live="polite"></p></div>{{end}}
 {{if eq .Body "queue"}}{{range .Groups}}<section class="card group" aria-labelledby="g{{.N}}"><h2 id="g{{.N}}">{{if .HasAccount}}<span class="swatch acct {{.Class}} {{.PatternClass}}" aria-hidden="true"></span>{{end}}{{.Title}}</h2>{{if .Address}}<p class="note">{{.Address}} &middot; {{.ColorName}}</p>{{end}}<ul class="plain">{{range .Rows}}<li><a href="{{.URL}}">{{.Label}}</a> <span class="note">{{if .Detail}}{{.Detail}} &middot; {{end}}{{.Age}}</span></li>{{end}}</ul></section>{{else}}<div class="card"><p>Nothing is waiting for approval.</p></div>{{end}}<div class="actions"><button id="signout" type="button">Sign out</button></div><p id="status" class="status" role="status" aria-live="polite"></p>{{end}}
 {{if .Pending}}
 <p class="note">This request expires at {{.Expires}}.</p>
 <p id="status" class="status" role="status" aria-live="polite"></p>
-{{if .NeedsFrom}}<div id="from-step"{{if .Confirmed}} hidden{{end}}><div class="actions confirm"><button id="confirm-from" type="button" class="primary">{{.Banner.ConfirmLabel}}</button></div>
-<p class="note">Next you approve with your passkey.</p></div>{{end}}
-<div class="actions" id="decide"{{if .NeedsFrom}}{{if not .Confirmed}} hidden{{end}}{{end}}>
-  <button id="approve" type="button" class="primary">Approve with passkey</button>
+{{if .V.NeedsFrom}}<p class="note" id="from-note">Approving confirms: {{.V.From.ConfirmLabel}}. Next you approve with your passkey.</p>{{end}}
+<div class="actions" id="decide">
+  <button id="approve" type="button" class="primary">{{.V.Verb}} with passkey</button>
   <button id="deny" type="button" class="danger">Deny</button>
 </div>
 {{end}}

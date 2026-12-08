@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "workspace": false,
+  "state": "not_found",
+  "title": "Approval not found",
+  "heading": "Not found",
+  "message": "This approval link is not valid.",
+  "needs_from": false,
+  "requires_ack": false
+}

@@ -1,0 +1,139 @@
+package pages
+
+import (
+	"encoding/json"
+	"html"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/change-fabric/moose/internal/approver/view"
+)
+
+func fixtures(t *testing.T) map[string]*view.ApprovalView {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join("..", "testdata", "views", "*.json"))
+	if err != nil || len(paths) == 0 {
+		t.Fatalf("no view fixtures: %v", err)
+	}
+	out := map[string]*view.ApprovalView{}
+	for _, p := range paths {
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var v view.ApprovalView
+		if err := json.Unmarshal(raw, &v); err != nil {
+			t.Fatalf("%s: %v", p, err)
+		}
+		out[strings.TrimSuffix(filepath.Base(p), ".json")] = &v
+	}
+	return out
+}
+
+func page(t *testing.T, v *view.ApprovalView) string {
+	t.Helper()
+	pv := approvalPage(v)
+	pv.CSS = rules(pv)
+	b, err := render(pv, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// The approval page is a function of the ApprovalView alone: it renders what
+// the shared fixture says, including fields no request could produce.
+func TestTemplatesRenderFromView(t *testing.T) {
+	for name, v := range fixtures(t) {
+		body := page(t, v)
+		if !strings.Contains(body, html.EscapeString(v.Heading)) {
+			t.Errorf("%s: the page lacks the view's heading %q", name, v.Heading)
+		}
+		if v.Message != "" && !strings.Contains(body, html.EscapeString(v.Message)) {
+			t.Errorf("%s: the page lacks the view's message", name)
+		}
+		if v.State != view.StatePending {
+			if strings.Contains(body, `id="approve"`) || strings.Contains(body, `data-sha=`) {
+				t.Errorf("%s: a %s view is decidable", name, v.State)
+			}
+			continue
+		}
+		for _, want := range []string{`data-id="` + v.ID + `"`, `data-sha="` + v.PayloadSHA256 + `"`, html.EscapeString(v.Verb) + ` with passkey`} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s: the page lacks %q", name, want)
+			}
+		}
+		if v.From != nil {
+			for _, want := range []string{`data-from="` + v.From.AccountID + `"`, html.EscapeString(v.From.Address[:strings.Index(v.From.Address, "@")]), "--acct:" + v.From.Color, html.EscapeString(v.From.ConfirmLabel)} {
+				if !strings.Contains(body, want) {
+					t.Errorf("%s: the page lacks %q", name, want)
+				}
+			}
+		}
+		if v.Mail != nil && !strings.Contains(body, html.EscapeString(v.Mail.Subject)) {
+			t.Errorf("%s: the page lacks the subject", name)
+		}
+		for _, it := range v.Items {
+			if !strings.Contains(body, `data-id="`+it.ID+`" data-sha="`+it.PayloadSHA256+`"`) {
+				t.Errorf("%s: batch item %s lacks its id and hash", name, it.ID)
+			}
+		}
+		for _, w := range v.Warnings {
+			if !strings.Contains(body, "Similar accounts found") || !strings.Contains(body, html.EscapeString(w.Nickname)) {
+				t.Errorf("%s: the look-alike warning is not rendered", name)
+			}
+		}
+		if (name == "mail-semantic") != strings.Contains(body, "re-formats the message") {
+			t.Errorf("%s: the semantic-match guarantee is shown wrongly", name)
+		}
+	}
+
+	// A view edited after the fact renders as edited: nothing else feeds the page.
+	v := fixtures(t)["mail-single"]
+	v.Mail.Subject = "Subject only the view knows"
+	v.Mail.To = []view.Recipient{{Address: "only-in-view@view.example"}}
+	v.From.Nickname = "ViewNick"
+	body := page(t, v)
+	for _, want := range []string{"Subject only the view knows", "only-in-view@view.example", "ViewNick"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("an edited view did not reach the page: lacks %q", want)
+		}
+	}
+}
+
+// Message text is data. Whatever a message says reaches the page as text.
+func TestUntrustedBodyEscaped(t *testing.T) {
+	v := fixtures(t)["mail-script-body"]
+	body := page(t, v)
+	for _, bad := range []string{"<script>alert(1)", "<img src=x", "<b>Invoice</b>"} {
+		if strings.Contains(body, bad) {
+			t.Errorf("untrusted text reached the page as markup: %q", bad)
+		}
+	}
+	for _, want := range []string{"&lt;script&gt;alert(1)&lt;/script&gt;", "&lt;img src=x onerror=alert(2)&gt;", "&lt;b&gt;Invoice&lt;/b&gt;"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the page lacks the escaped text %q", want)
+		}
+	}
+}
+
+// The inline script reads the attributes the template writes and sends them
+// on begin under the names the server reads.
+func TestScriptEchoesRenderedAttributesOnBegin(t *testing.T) {
+	for _, want := range []string{
+		"main.dataset.id", "main.dataset.sha", `.batch-item[data-id]`, "el.dataset.sha",
+		"payload_sha256: ", "items: rendered()", "body.confirm_from = [main.dataset.from]",
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("the page script lacks %q", want)
+		}
+	}
+	body := page(t, fixtures(t)["batch"])
+	for _, want := range []string{`id="main"`, `data-id="apr_batch"`, `data-from="acc_work"`, `class="batch-item" data-id="apr_batch_one"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the page lacks %q, which the script reads", want)
+		}
+	}
+}

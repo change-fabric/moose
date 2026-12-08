@@ -1,0 +1,110 @@
+{
+  "version": 1,
+  "id": "apr_cal",
+  "kind": "calendar-invite",
+  "workspace": true,
+  "state": "pending",
+  "title": "Approve invitation",
+  "heading": "Approve this invitation",
+  "verb": "Approve event",
+  "payload_sha256": "ebb55433af819842e7a23c1c0f600238ec52af331b6fe3bda7e13d1842b0a1ac",
+  "expires_at": "2026-03-01T13:00:00Z",
+  "needs_from": true,
+  "requires_ack": false,
+  "from": {
+    "account_id": "acc_work",
+    "nickname": "Work",
+    "address": "alice@example.com",
+    "local": "alice",
+    "domain": "example.com",
+    "display_name": "Alice Doe",
+    "monogram": "W",
+    "color": "#4269b1",
+    "color_name": "Blue",
+    "pattern": "solid",
+    "tokens": {
+      "ink": "#ffffff",
+      "tint": "#e8edf6",
+      "tint_dark": "#1d232f",
+      "border": "#849ecc",
+      "ring": "#5175b7",
+      "overlay": "#000000"
+    },
+    "show_nick": true,
+    "eyebrow": "Organizer account",
+    "region": "Sending account: Work, alice@example.com, colour Blue",
+    "confirm_label": "Send invitations from Work (alice@example.com)"
+  },
+  "calendar": {
+    "op": "create",
+    "headline": "Create this event and invite the people below. They will be emailed an invitation.",
+    "role": "You organize this event.",
+    "target": "A new event",
+    "title": "Kickoff",
+    "start": "Wed 4 Mar 2026 09:00 Europe/Berlin (UTC+01:00)",
+    "end": "Wed 4 Mar 2026 10:00 Europe/Berlin (UTC+01:00)",
+    "timezone": "Europe/Berlin",
+    "location": "Room 4",
+    "attendees": [
+      {
+        "email": "alice@example.com"
+      },
+      {
+        "email": "bob@elsewhere.example"
+      }
+    ],
+    "rows": [
+      {
+        "label": "Title",
+        "value": "Kickoff",
+        "untrusted": true
+      },
+      {
+        "label": "Starts",
+        "value": "Wed 4 Mar 2026 09:00 Europe/Berlin (UTC+01:00)"
+      },
+      {
+        "label": "Ends",
+        "value": "Wed 4 Mar 2026 10:00 Europe/Berlin (UTC+01:00)"
+      },
+      {
+        "label": "Repeats",
+        "value": "",
+        "empty": true
+      },
+      {
+        "label": "Location",
+        "value": "Room 4",
+        "untrusted": true
+      },
+      {
+        "label": "Online meeting",
+        "value": "No"
+      },
+      {
+        "label": "Reminder",
+        "value": "",
+        "empty": true
+      },
+      {
+        "label": "Attendees",
+        "value": "alice@example.com; bob@elsewhere.example",
+        "untrusted": true
+      },
+      {
+        "label": "Description",
+        "value": "Agenda:\n- scope\n- dates",
+        "untrusted": true,
+        "block": true
+      }
+    ],
+    "recipients": [
+      {
+        "address": "bob@elsewhere.example",
+        "external": true,
+        "note": "will be invited"
+      }
+    ],
+    "changed": 0
+  }
+}

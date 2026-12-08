@@ -1,7 +1,7 @@
 package pages
 
 // script is the one inline script every page carries. It only wires buttons
-// that exist on the page: the FROM tap, approve and deny, passkey registration
+// that exist on the page: approve (which also confirms the sending account) and deny, passkey registration
 // and the queue sign-in. It never builds markup from server data.
 const script = `
 (function () {
@@ -92,24 +92,24 @@ const script = `
   function approvedNext() { if (cont) { location.replace(cont); } else { reload(); } }
   if (cont && !$("approve")) location.replace(cont);
 
-  var fromBtn = $("confirm-from");
-  if (fromBtn) fromBtn.addEventListener("click", function () {
-    fromBtn.disabled = true;
-    send(base + "/from").then(function () {
-      var step = $("from-step");
-      if (step) step.hidden = true;
-      var d = $("decide");
-      if (d) d.hidden = false;
-      say("Sender confirmed. Approve with your passkey, or deny.");
-      var a = $("approve");
-      if (a) a.focus();
-    }).catch(function (e) { fromBtn.disabled = false; say(e.message, true); });
-  });
-
+  // What the owner is deciding on is what the page rendered from the
+  // ApprovalView: the request and, for a batch, each message, each with its
+  // payload_sha256, and the sending account shown. The server refuses the
+  // decision if any of it no longer matches the live request.
+  function rendered() {
+    var items = [];
+    if (main && main.dataset.id) items.push({ id: main.dataset.id, payload_sha256: main.dataset.sha });
+    document.querySelectorAll(".batch-item[data-id]").forEach(function (el) {
+      items.push({ id: el.dataset.id, payload_sha256: el.dataset.sha });
+    });
+    return items;
+  }
   function decide(action) {
     var drops = [];
     document.querySelectorAll('input[name="drop-item"]').forEach(function (i) { if (!i.checked) drops.push(i.value); });
-    ceremony(base + "/begin", base + "/finish", { action: action, drop: drops }, get, assertion, action === "approve" ? approvedNext : reload);
+    var body = { action: action, drop: drops, items: rendered() };
+    if (action === "approve" && main && main.dataset.from) body.confirm_from = [main.dataset.from];
+    ceremony(base + "/begin", base + "/finish", body, get, assertion, action === "approve" ? approvedNext : reload);
   }
   var ap = $("approve"), dn = $("deny");
   if (ap) ap.addEventListener("click", function () { decide("approve"); });

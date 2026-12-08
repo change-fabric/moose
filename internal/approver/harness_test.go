@@ -341,16 +341,57 @@ func (h *harness) create(body api.CreateBody) api.CreateResponse {
 	return resp
 }
 
-func (h *harness) tap(id string) resp {
+// rendered is what a client that rendered the page would echo on begin: the
+// request and, for a batch, each message, with the payload hash of each.
+func (h *harness) rendered(id string) []store.BoundItem {
 	h.t.Helper()
-	return h.post("/approve/r/"+id+"/from", nil)
+	req, err := h.st.GetRequest(context.Background(), id)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	items := []store.BoundItem{{ID: req.ID, PayloadSHA256: req.PayloadSHA256}}
+	if req.Kind == api.KindEmailSendBatch {
+		p, err := api.ParsePayload(req.Kind, req.Payload)
+		if err != nil {
+			h.t.Fatal(err)
+		}
+		for _, it := range p.Batch.Items {
+			c, err := h.st.GetRequest(context.Background(), it.RequestID)
+			if err != nil {
+				h.t.Fatal(err)
+			}
+			items = append(items, store.BoundItem{ID: c.ID, PayloadSHA256: c.PayloadSHA256})
+		}
+	}
+	return items
+}
+
+// beginBody is a begin request as the page script builds it: the rendered
+// items and, to approve a request that acts from an account, that account.
+func (h *harness) beginBody(id, action string, drops ...string) map[string]any {
+	h.t.Helper()
+	req, err := h.st.GetRequest(context.Background(), id)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	body := map[string]any{"action": action, "drop": drops, "items": h.rendered(id)}
+	if action == "approve" && api.FromKinds(req.Kind) {
+		body["confirm_from"] = []string{req.AccountID}
+	}
+	return body
 }
 
 // assertionFor runs begin for the action and answers it with the virtual
 // authenticator, returning the assertion body.
 func (h *harness) assertionFor(id, action string, drops ...string) (body []byte, begin resp) {
 	h.t.Helper()
-	begin = h.postJSON("/approve/r/"+id+"/begin", map[string]any{"action": action, "drop": drops})
+	return h.assertionWith(id, h.beginBody(id, action, drops...))
+}
+
+// assertionWith runs begin with the given body.
+func (h *harness) assertionWith(id string, in map[string]any) (body []byte, begin resp) {
+	h.t.Helper()
+	begin = h.postJSON("/approve/r/"+id+"/begin", in)
 	if begin.Code != http.StatusOK {
 		return nil, begin
 	}
@@ -374,12 +415,9 @@ func (h *harness) decide(id, action string, drops ...string) resp {
 	return h.post("/approve/r/"+id+"/finish", body)
 }
 
-// approveSend taps FROM then approves with a passkey.
+// approveSend approves with a passkey; begin confirms the FROM account.
 func (h *harness) approveSend(id string) {
 	h.t.Helper()
-	if r := h.tap(id); r.Code != http.StatusOK {
-		h.t.Fatalf("tap: %d %s", r.Code, r.Body)
-	}
 	if r := h.decide(id, "approve"); r.Code != http.StatusOK {
 		h.t.Fatalf("approve: %d %s", r.Code, r.Body)
 	}
@@ -402,7 +440,7 @@ func (h *harness) want(id, kind, payloadSHA string) receipt.Want {
 // skipping the begin handler's own checks, and answers it.
 func (h *harness) rawAssertion(id, payloadSHA string) []byte {
 	h.t.Helper()
-	ca, err := h.wa.BeginAssertion(context.Background(), owner, webauthn.Binding{Purpose: webauthn.PurposeApprove, RequestID: id, PayloadSHA256: payloadSHA})
+	ca, err := h.wa.BeginAssertion(context.Background(), owner, webauthn.Binding{Purpose: webauthn.PurposeApprove, RequestID: id, PayloadSHA256: payloadSHA, Items: h.rendered(id)})
 	if err != nil {
 		h.t.Fatal(err)
 	}

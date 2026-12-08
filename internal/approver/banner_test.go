@@ -22,11 +22,11 @@ func TestBannerShowsTheAccountInItsPaletteColour(t *testing.T) {
 		`class="strip pat-solid"`,
 		`>Work</p>`, // nickname, large
 		`<span class="local">alice</span><wbr><span class="at">@</span><span class="domain">example.com</span>`, // local part and domain separated
-		`class="dn">Alice Doe`,                               // display name
-		`class="monogram" aria-hidden="true">W`,              // monogram
-		`Sending from &middot; ` + palette.LegacyAt(0).Name,  // colour named in text, not by colour alone
-		`Last sent from this account 3h ago to 2 recipients`, // metadata-only context
-		`>Send from Work (alice@example.com)</button>`,       // the confirm button names the account
+		`class="dn">Alice Doe`,                                    // display name
+		`class="monogram" aria-hidden="true">W`,                   // monogram
+		`Sending from &middot; ` + palette.LegacyAt(0).Name,       // colour named in text, not by colour alone
+		`Last sent from this account 3h ago to 2 recipients`,      // metadata-only context
+		`Approving confirms: Send from Work (alice@example.com).`, // approving names the account (D7)
 		`role="region" aria-label="Sending account: Work, alice@example.com, colour ` + palette.LegacyAt(0).Name + `"`,
 	} {
 		if !strings.Contains(body, want) {
@@ -49,7 +49,7 @@ func TestEnableBannerNamesTheActionAndShowsTheAddressOnce(t *testing.T) {
 	h := newHarness(t)
 	bare := acct{"acc_bare", "f3muletown@gmail.com", "f3muletown@gmail.com", "", 1, "", ""}
 	body := h.get("/approve/r/" + h.create(enableBody(bare, "en-bare")).RequestID).Body
-	if !strings.Contains(body, `>Enable sending from f3muletown@gmail.com</button>`) {
+	if !strings.Contains(body, `Approving confirms: Enable sending from f3muletown@gmail.com.`) {
 		t.Error("the enable button does not name the action and the address once")
 	}
 	if strings.Contains(body, `class="nick"`) {
@@ -63,7 +63,7 @@ func TestEnableBannerNamesTheActionAndShowsTheAddressOnce(t *testing.T) {
 	}
 
 	named := h.get("/approve/r/" + h.create(enableBody(work, "en-work")).RequestID).Body
-	if !strings.Contains(named, `>Enable sending from Work (alice@example.com)</button>`) {
+	if !strings.Contains(named, `Approving confirms: Enable sending from Work (alice@example.com).`) {
 		t.Error("the enable button does not name the nickname and address")
 	}
 	if !strings.Contains(named, `<p class="nick">Work</p>`) {

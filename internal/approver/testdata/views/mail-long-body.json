@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "id": "apr_long",
+  "kind": "email-send",
+  "workspace": true,
+  "state": "pending",
+  "title": "Approve email",
+  "heading": "Approve this email",
+  "verb": "Approve \u0026 send",
+  "payload_sha256": "ad71bb813e08ebb4a782acfb4f910d1736eece54aee83c47a3c25b7582b42f27",
+  "expires_at": "2026-03-01T13:00:00Z",
+  "needs_from": true,
+  "requires_ack": false,
+  "from": {
+    "account_id": "acc_work",
+    "nickname": "Work",
+    "address": "alice@example.com",
+    "local": "alice",
+    "domain": "example.com",
+    "display_name": "Alice Doe",
+    "monogram": "W",
+    "color": "#4269b1",
+    "color_name": "Blue",
+    "pattern": "solid",
+    "tokens": {
+      "ink": "#ffffff",
+      "tint": "#e8edf6",
+      "tint_dark": "#1d232f",
+      "border": "#849ecc",
+      "ring": "#5175b7",
+      "overlay": "#000000"
+    },
+    "show_nick": true,
+    "eyebrow": "Sending from",
+    "region": "Sending account: Work, alice@example.com, colour Blue",
+    "confirm_label": "Send from Work (alice@example.com)"
+  },
+  "mail": {
+    "from": "alice@example.com",
+    "to": [
+      {
+        "address": "bob@elsewhere.example",
+        "flags": [
+          "new_recipient"
+        ]
+      }
+    ],
+    "subject": "Friday",
+    "body": "A long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nA long line of the message body, repeated to test scrolling.\nEND-OF-BODY\n",
+    "flags": [
+      {
+        "flag": "new_recipient",
+        "address": "bob@elsewhere.example",
+        "text": "New recipient: bob@elsewhere.example"
+      }
+    ],
+    "rfc822_sha256": "a29b36dd42286e0bb0346e93c15bceab751e7e45343b81b057d49287268dd87e"
+  }
+}

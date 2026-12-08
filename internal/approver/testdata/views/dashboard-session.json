@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "id": "apr_dash",
+  "kind": "dashboard-session",
+  "workspace": false,
+  "state": "pending",
+  "title": "Sign in",
+  "heading": "Sign in to moose",
+  "verb": "Approve sign-in",
+  "payload_sha256": "b988ae7dfd9608f2e730c967ab8b7e2eae5e9685afea38127929311b6b92a39b",
+  "expires_at": "2026-03-01T13:00:00Z",
+  "needs_from": false,
+  "requires_ack": false,
+  "dashboard": {
+    "client_name": "moose dashboard",
+    "client_id": "moose-dashboard",
+    "redirect_host": "moose.example.org"
+  }
+}

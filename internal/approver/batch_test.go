@@ -82,8 +82,11 @@ func TestBatchPageShowsEveryMessageInFullWithOneBanner(t *testing.T) {
 	if n := strings.Count(page.Body, `type="checkbox"`); n != 3 {
 		t.Errorf("%d include checkboxes, want one per message", n)
 	}
-	if n := strings.Count(page.Body, `id="confirm-from"`); n != 1 {
-		t.Errorf("%d confirm buttons, want 1", n)
+	if strings.Contains(page.Body, `id="confirm-from"`) {
+		t.Error("the page has a separate FROM button; Approve confirms the account (D7)")
+	}
+	if n := strings.Count(page.Body, `class="batch-item" data-id=`); n != 3 {
+		t.Errorf("%d batch items carry an id and payload hash, want 3", n)
 	}
 }
 
@@ -94,9 +97,6 @@ func TestDroppingAnItemExcludesItFromTheReceipt(t *testing.T) {
 	batch, items, payload := h.batchOf(work, "one", "two", "three")
 	dropped := items[1].RequestID
 
-	if r := h.tap(batch.RequestID); r.Code != http.StatusOK {
-		t.Fatalf("tap: %d %s", r.Code, r.Body)
-	}
 	if r := h.decide(batch.RequestID, "approve", dropped); r.Code != http.StatusOK {
 		t.Fatalf("approve with a drop: %d %s", r.Code, r.Body)
 	}
@@ -155,14 +155,13 @@ func TestBatchAssertionIsBoundToTheFinalList(t *testing.T) {
 	h.enroll()
 	ctx := context.Background()
 	batch, items, _ := h.batchOf(work, "one", "two")
-	h.tap(batch.RequestID)
 
 	// A challenge bound to the original three-item digest cannot approve a batch
 	// whose drop list changes the final list, and one bound to the wrong digest
 	// cannot approve at all.
 	for name, bind := range map[string]webauthn.Binding{
-		"another digest":          {Purpose: webauthn.PurposeApprove, RequestID: batch.RequestID, PayloadSHA256: strings.Repeat("0", 64)},
-		"drop without its digest": {Purpose: webauthn.PurposeApprove, RequestID: batch.RequestID, PayloadSHA256: batch.PayloadSHA256, Drops: []string{items[1].RequestID}},
+		"another digest":          {Purpose: webauthn.PurposeApprove, RequestID: batch.RequestID, PayloadSHA256: strings.Repeat("0", 64), Items: h.rendered(batch.RequestID)},
+		"drop without its digest": {Purpose: webauthn.PurposeApprove, RequestID: batch.RequestID, PayloadSHA256: batch.PayloadSHA256, Drops: []string{items[1].RequestID}, Items: h.rendered(batch.RequestID)},
 	} {
 		ca, err := h.wa.BeginAssertion(ctx, owner, bind)
 		if err != nil {
@@ -197,11 +196,10 @@ func TestBatchNeedsAtLeastOneItemAndKnownDrops(t *testing.T) {
 	h := newHarness(t)
 	h.enroll()
 	batch, items, _ := h.batchOf(work, "one", "two")
-	h.tap(batch.RequestID)
-	if r := h.postJSON("/approve/r/"+batch.RequestID+"/begin", map[string]any{"action": "approve", "drop": []string{items[0].RequestID, items[1].RequestID}}); r.Code != http.StatusBadRequest {
+	if r := h.postJSON("/approve/r/"+batch.RequestID+"/begin", h.beginBody(batch.RequestID, "approve", items[0].RequestID, items[1].RequestID)); r.Code != http.StatusBadRequest {
 		t.Fatalf("dropping every item: %d %s, want 400", r.Code, r.Body)
 	}
-	if r := h.postJSON("/approve/r/"+batch.RequestID+"/begin", map[string]any{"action": "approve", "drop": []string{"apr_unrelated"}}); r.Code != http.StatusBadRequest {
+	if r := h.postJSON("/approve/r/"+batch.RequestID+"/begin", h.beginBody(batch.RequestID, "approve", "apr_unrelated")); r.Code != http.StatusBadRequest {
 		t.Fatalf("dropping a stranger: %d %s, want 400", r.Code, r.Body)
 	}
 	// Denying the whole batch leaves the items alone to be decided separately.
@@ -213,12 +211,14 @@ func TestBatchNeedsAtLeastOneItemAndKnownDrops(t *testing.T) {
 	}
 }
 
-func TestBatchNeedsTheFromTapAndPendingItems(t *testing.T) {
+func TestBatchNeedsFromConfirmationAndPendingItems(t *testing.T) {
 	h := newHarness(t)
 	h.enroll()
 	batch, items, _ := h.batchOf(work, "one", "two")
-	if r := h.decide(batch.RequestID, "approve"); r.Code != http.StatusConflict {
-		t.Fatalf("batch approve without the tap: %d %s", r.Code, r.Body)
+	noFrom := h.beginBody(batch.RequestID, "approve")
+	delete(noFrom, "confirm_from")
+	if r := h.postJSON("/approve/r/"+batch.RequestID+"/begin", noFrom); r.Code != http.StatusConflict {
+		t.Fatalf("batch begin without confirm_from: %d %s", r.Code, r.Body)
 	}
 	// An item decided on its own makes the batch unapprovable.
 	h.approveSend(items[0].RequestID)

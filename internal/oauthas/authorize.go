@@ -114,7 +114,7 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 		Name: txnCookie, Value: handle, Path: AuthorizePath, MaxAge: int(TxnTTL / time.Second),
 		HttpOnly: true, Secure: !s.d.InsecureCookies, SameSite: http.SameSiteLaxMode,
 	})
-	s.waitPage(w, client.Name, ru.Host, resp.ApprovalURL, "An application is asking to connect to your "+s.resourceName(resource)+".", PollPath, ContinuePath)
+	s.waitPage(w, client.Name, ru.Host, resp.ApprovalURL, resp.RequestID, wantSHA, "An application is asking to connect to your "+s.resourceName(resource)+".", PollPath, ContinuePath)
 }
 
 // resourceFrom checks the RFC 8707 resource indicators. Absent means the
@@ -337,7 +337,7 @@ main{max-width:32rem}
 <p class="lead">{{.Lead}}{{if not .Resume}} Check the details, then approve with your passkey.{{end}}</p>
 {{if .Resume}}<p id="status" role="status" aria-live="polite">Finishing your sign-in</p>{{else}}<section class="card sign" id="sign" aria-label="Approve this sign-in">
 <dl><dt>Application</dt><dd>{{.Client}}</dd><dt>Signs in at</dt><dd>{{.Host}}</dd></dl>
-<div class="actions"><a id="passkey" class="btn primary" href="{{.Href}}" data-begin="{{.URL}}/begin" data-finish="{{.URL}}/finish"{{if .NewTab}} target="_blank" rel="noopener"{{end}}>Approve with passkey</a></div>
+<div class="actions"><a id="passkey" class="btn primary" href="{{.Href}}" data-id="{{.ID}}" data-sha="{{.SHA}}" data-begin="{{.URL}}/begin" data-finish="{{.URL}}/finish"{{if .NewTab}} target="_blank" rel="noopener"{{end}}>Approve with passkey</a></div>
 <p id="status" role="status" aria-live="polite">Ready to approve. This page continues by itself once you do.</p>
 </section>
 <section class="card alt" id="alt"><div class="qr">{{.QR}}</div><div><h2>Passkey on your phone instead?</h2><p>Scan this code with your phone camera to approve there. This page continues by itself once you approve.</p></div></section>{{end}}
@@ -360,7 +360,7 @@ main{max-width:32rem}
     if(pk.getAttribute('aria-disabled')==='true')return;
     pk.setAttribute('aria-disabled','true');
     stop('Complete the passkey prompt');
-    post(pk.dataset.begin,{action:'approve',drop:[]}).then(function(j){
+    post(pk.dataset.begin,{action:'approve',drop:[],items:[{id:pk.dataset.id,payload_sha256:pk.dataset.sha}]}).then(function(j){
       var o=j.publicKey;o.challenge=u2b(o.challenge);
       if(o.allowCredentials)o.allowCredentials.forEach(function(c){c.id=u2b(c.id);});
       return navigator.credentials.get({publicKey:o});
@@ -422,7 +422,7 @@ func (s *Server) pageHeaders(w http.ResponseWriter, nonce string) {
 	h.Set("X-Frame-Options", "DENY")
 }
 
-func (s *Server) waitPage(w http.ResponseWriter, client, host, approvalURL, lead, poll, cont string) {
+func (s *Server) waitPage(w http.ResponseWriter, client, host, approvalURL, requestID, payloadSHA, lead, poll, cont string) {
 	nonce := randomToken(16)
 	href, newTab := signInLink(s.issuer, approvalURL, cont)
 	qr, err := qrSVG(approvalURL)
@@ -433,7 +433,7 @@ func (s *Server) waitPage(w http.ResponseWriter, client, host, approvalURL, lead
 	}
 	var buf bytes.Buffer
 	err = pageTmpl.Execute(&buf, map[string]any{
-		"Client": client, "Host": host, "URL": approvalURL, "QR": template.HTML(qr), //nolint:gosec // generated here from a bit matrix
+		"Client": client, "Host": host, "URL": approvalURL, "ID": requestID, "SHA": payloadSHA, "QR": template.HTML(qr), //nolint:gosec // generated here from a bit matrix
 		"Nonce": nonce, "Poll": poll, "Lead": lead, "Href": href, "NewTab": newTab, "Restart": restartPath(poll),
 	})
 	if err != nil {

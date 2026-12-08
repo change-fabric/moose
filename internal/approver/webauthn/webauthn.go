@@ -127,6 +127,14 @@ type Binding struct {
 	// Drops lists batch items excluded by this decision. They are fixed at
 	// begin time, so the signed payload hash covers the final list.
 	Drops []string
+	// Items are the request ids and payload hashes the client rendered. They
+	// are stored in the challenge and rechecked at finish.
+	Items []store.BoundItem
+	// ConfirmFrom, when set, makes this approve begin record the FROM
+	// confirmation of the request in the same write that stores the
+	// challenge. It is called with the request as it is inside that write and
+	// may refuse it.
+	ConfirmFrom func(store.Request) error
 }
 
 // BeginAssertion issues an assertion challenge for owner bound to b.
@@ -146,10 +154,15 @@ func (s *Service) BeginAssertion(ctx context.Context, owner string, b Binding) (
 	if err != nil {
 		return nil, err
 	}
-	err = s.st.PutChallenge(ctx, store.Challenge{
+	c := store.Challenge{
 		Hash: store.Hash(sd.Challenge), Purpose: b.Purpose, Owner: owner, RequestID: b.RequestID,
-		PayloadSHA256: b.PayloadSHA256, Drops: b.Drops, Session: raw, Expires: s.now().Add(store.ChallengeTTL),
-	})
+		PayloadSHA256: b.PayloadSHA256, Drops: b.Drops, Items: b.Items, Session: raw, Expires: s.now().Add(store.ChallengeTTL),
+	}
+	if b.ConfirmFrom != nil {
+		_, err = s.st.PutChallengeConfirmingFrom(ctx, c, s.now(), b.ConfirmFrom)
+	} else {
+		err = s.st.PutChallenge(ctx, c)
+	}
 	if err != nil {
 		return nil, err
 	}

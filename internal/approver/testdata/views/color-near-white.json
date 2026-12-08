@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "id": "apr_white",
+  "kind": "email-send",
+  "workspace": true,
+  "state": "pending",
+  "title": "Approve email",
+  "heading": "Approve this email",
+  "verb": "Approve \u0026 send",
+  "payload_sha256": "db1908e568fe15a55a7519c3a5074be861be07692bc299f54b603fcb3d27d2a5",
+  "expires_at": "2026-03-01T13:00:00Z",
+  "needs_from": true,
+  "requires_ack": false,
+  "from": {
+    "account_id": "acc_work",
+    "nickname": "Work",
+    "address": "alice@example.com",
+    "local": "alice",
+    "domain": "example.com",
+    "display_name": "Alice Doe",
+    "monogram": "W",
+    "color": "#fafafa",
+    "color_name": "Custom",
+    "pattern": "dots",
+    "tokens": {
+      "ink": "#000000",
+      "tint": "#fefefe",
+      "tint_dark": "#333438",
+      "border": "#a3a3a3",
+      "ring": "#8b8b8b",
+      "overlay": "#ffffff"
+    },
+    "show_nick": true,
+    "eyebrow": "Sending from",
+    "region": "Sending account: Work, alice@example.com, colour Custom",
+    "confirm_label": "Send from Work (alice@example.com)"
+  },
+  "mail": {
+    "from": "alice@example.com",
+    "to": [
+      {
+        "address": "bob@elsewhere.example",
+        "flags": [
+          "new_recipient"
+        ]
+      }
+    ],
+    "subject": "Friday",
+    "body": "Hello Bob,\n\nSee you Friday.\n",
+    "flags": [
+      {
+        "flag": "new_recipient",
+        "address": "bob@elsewhere.example",
+        "text": "New recipient: bob@elsewhere.example"
+      }
+    ],
+    "rfc822_sha256": "adc42c05485c72c63a2a8239475f5c71928466a3708f5c84e32dc1ab8d8c9061"
+  }
+}

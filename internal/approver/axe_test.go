@@ -41,9 +41,7 @@ func TestDumpPagesForAxe(t *testing.T) {
 	}
 	last := &api.LastSent{At: t0.Add(-3 * time.Hour), Recipients: 2}
 	send := h.create(sendBody(patterned, sendOpts{Siblings: siblings, Last: last}))
-	write("send-before-tap", h.get("/approve/r/"+send.RequestID).Body)
-	h.tap(send.RequestID)
-	write("send-after-tap", h.get("/approve/r/"+send.RequestID).Body)
+	write("send-pending", h.get("/approve/r/"+send.RequestID).Body)
 
 	plain := h.create(sendBody(personal, sendOpts{Draft: "plain"}))
 	write("send-plain", h.get("/approve/r/"+plain.RequestID).Body)

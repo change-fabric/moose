@@ -1,4 +1,4 @@
-package pages
+package view
 
 import (
 	"sort"
@@ -12,21 +12,22 @@ import (
 
 // Segment is a run of an address, marked when it differs from the look-alike.
 type Segment struct {
-	Text string
-	Diff bool
+	Text string `json:"text"`
+	Diff bool   `json:"diff,omitempty"`
 }
 
 // Warning says another connected account could be mistaken for this one.
 type Warning struct {
-	Nickname string
-	Address  string
+	Nickname string `json:"nickname"`
+	Address  string `json:"address"`
 	// Reasons are "similar email address", "look-alike characters" or
 	// "same display name".
-	Reasons []string
+	Reasons []string `json:"reasons"`
 	// SharedName is the display name both accounts use, when that matched.
-	SharedName string
+	SharedName string `json:"shared_name,omitempty"`
 	// Ours and Theirs are the two addresses with the differing characters marked.
-	Ours, Theirs []Segment
+	Ours   []Segment `json:"ours"`
+	Theirs []Segment `json:"theirs"`
 }
 
 // Account is the account being approved, as far as the check needs.

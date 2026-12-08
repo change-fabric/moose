@@ -25,6 +25,8 @@ func TestSignInPageApprovesInPlaceWithoutANewTab(t *testing.T) {
 			t.Errorf("%s: the sign-in page opens a window", name)
 		}
 		for _, want := range []string{`id="passkey"`, `/begin"`, `/finish"`, "navigator.credentials.get", "window.location.replace(j.redirect)",
+			// begin names the request and the payload hash the page was made for.
+			`data-id="`, `data-sha="`, "items:[{id:pk.dataset.id,payload_sha256:pk.dataset.sha}]",
 			"@media (hover:hover) and (pointer:fine) and (min-width:40rem){.alt{display:flex}}"} {
 			if !strings.Contains(page, want) {
 				t.Errorf("%s: page lacks %q", name, want)
