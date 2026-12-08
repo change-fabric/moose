@@ -1004,3 +1004,45 @@ func TestToolUseRecordsWhenClaudeLastUsedTheAccount(t *testing.T) {
 		t.Fatal("a successful tool call left last used unset")
 	}
 }
+
+func TestLastUsedWritesAtMostOncePerFiveMinutes(t *testing.T) {
+	e := newEnv(t)
+	e.account("acc_a", "a@x.com", store.StatusOK)
+	clock := now
+	e.d.Now = func() time.Time { return clock }
+	lastUsed := func() time.Time {
+		got, err := e.st.GetAccount(context.Background(), "pat", "acc_a")
+		if err != nil || got.LastSyncAt == nil {
+			t.Fatalf("last used unset: %v", err)
+		}
+		return got.LastSyncAt.UTC()
+	}
+	e.call("email_search", map[string]any{"account": "acc_a"}, nil)
+	first := lastUsed()
+	clock = clock.Add(time.Minute)
+	e.call("email_search", map[string]any{"account": "acc_a"}, nil)
+	if got := lastUsed(); !got.Equal(first) {
+		t.Fatalf("a call within 5 minutes rewrote last used: %v then %v", first, got)
+	}
+	clock = clock.Add(5 * time.Minute)
+	e.call("email_search", map[string]any{"account": "acc_a"}, nil)
+	if got := lastUsed(); !got.After(first) {
+		t.Fatalf("a call after 5 minutes kept last used at %v", got)
+	}
+}
+
+// failingUpdates is a store whose account writes always fail.
+type failingUpdates struct{ store.Store }
+
+func (failingUpdates) UpdateAccount(context.Context, string, string, store.AccountPatch) error {
+	return errors.New("write refused")
+}
+
+func TestALastUsedWriteFailureDoesNotFailTheTool(t *testing.T) {
+	e := newEnv(t)
+	e.account("acc_a", "a@x.com", store.StatusOK)
+	e.d.Store = failingUpdates{e.st}
+	if res := e.call("email_search", map[string]any{"account": "acc_a"}, nil); res.IsError {
+		t.Fatalf("tool failed: %s", errText(res))
+	}
+}

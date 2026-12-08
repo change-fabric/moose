@@ -628,6 +628,14 @@ func TestPageRowsAndControls(t *testing.T) {
 	if strings.Count(body, "Reconnect Alpha") != 0 {
 		t.Error("a healthy account offers Reconnect")
 	}
+	for _, id := range []string{reauth.ID, delta.ID} {
+		if !strings.Contains(body, `name="account_id" value="`+id+`"`) {
+			t.Errorf("account %s (needs_reauth or disconnected) lacks Reconnect", id)
+		}
+	}
+	if strings.Contains(body, `name="account_id" value="`+ok.ID+`"`) {
+		t.Error("a healthy account offers Reconnect")
+	}
 	if strings.Contains(body, "/connect/accounts/"+delta.ID+"/disconnect") {
 		t.Error("a disconnected account offers Disconnect")
 	}
