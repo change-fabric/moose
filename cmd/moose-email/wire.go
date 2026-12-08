@@ -45,6 +45,10 @@ type mount struct {
 // wiring is everything the connect page and the OAuth server need, built from
 // config.
 type wiring struct {
+	// bundle is the built workspace; run mounts its /assets so a standalone
+	// moose-email (dev) can load the page it serves. In production ingress sends
+	// /assets to moose-approver.
+	bundle *webui.Bundle
 	// store is the real account store: the connect page, token refresh and the
 	// OAuth server use it and see every account's true status.
 	store store.Store
@@ -182,7 +186,7 @@ func buildConnect(ctx context.Context, cfg config.Config, log *slog.Logger, load
 		return fail(err)
 	}
 	gated := store.GateProviders(st, enabledProviders(*e))
-	w := &wiring{store: st, tools: gated, connect: srv, guard: guard,
+	w := &wiring{store: st, tools: gated, connect: srv, guard: guard, bundle: deps.Bundle,
 		providers: &accountprov.Source{Store: st, Seal: seal, OAuth: google, Configs: configs, Log: log}}
 	var cursorBase []byte
 	if e.OAuthEnabled() {

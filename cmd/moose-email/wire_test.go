@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -291,4 +292,29 @@ func TestCalendarResourceAndGrantButtonFollowTheFlag(t *testing.T) {
 	if strings.Contains(page(false), "grant-calendar") || strings.Contains(page(false), "Calendar:") {
 		t.Error("the page mentions calendar while email.calendar.enabled is false")
 	}
+}
+
+// A standalone moose-email serves the shell it hands out, assets included.
+func TestStandaloneServesShellAssets(t *testing.T) {
+	cfg := devConfig(t)
+	cfg.DevIdentity = "pat"
+	w, err := buildConnect(context.Background(), cfg, quiet, noAWS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.store.Close()
+	srv := httptest.NewServer(newHandler("t", append([]mount{{connect.Prefix, w.connect.Handler()}}, assetMounts(w)...)...))
+	defer srv.Close()
+	res, _ := http.Get(srv.URL + connect.PagePath)
+	b, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	m := regexp.MustCompile(`src="(/assets/[^"]+\.js)"`).FindSubmatch(b)
+	if m == nil {
+		t.Fatalf("no script in %s", b)
+	}
+	js, err := http.Get(srv.URL + string(m[1]))
+	if err != nil || js.StatusCode != 200 {
+		t.Fatalf("asset = %v, %v", js, err)
+	}
+	js.Body.Close()
 }

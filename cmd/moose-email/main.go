@@ -84,6 +84,7 @@ func run(log *slog.Logger) error {
 	if w != nil {
 		defer w.store.Close()
 		mounts = append(mounts, mount{connect.Prefix, w.connect.Handler()})
+		mounts = append(mounts, assetMounts(w)...)
 		if w.oauth != nil {
 			mounts = append(mounts, oauthMounts(w.oauth)...)
 			protect = w.oauth.Protect
@@ -103,6 +104,16 @@ func run(log *slog.Logger) error {
 		return errors.New("set MOOSE_LISTEN to serve outside Lambda")
 	}
 	return serve(log, cfg.Listen, h)
+}
+
+// assetMounts serves the built workspace's /assets from this process.
+func assetMounts(w *wiring) []mount {
+	if w.bundle == nil {
+		return nil
+	}
+	am := http.NewServeMux()
+	am.Handle("GET /assets/{name}", w.bundle.Assets())
+	return []mount{{"/assets/", am}}
 }
 
 // registerTools adds the email tools. Without the OAuth server (local
