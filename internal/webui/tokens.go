@@ -5,28 +5,30 @@ package webui
 
 import _ "embed"
 
-// Tokens authors four colours plus --error, two font stacks, one radius and
-// one target size. Page roles are reassignments or color-mixes of the
-// colours, and dark mode swaps roles rather than adding colours. Two literals
-// stay outside on purpose: the sign-in QR code is black on white so phones
-// can scan it, and the account swatch patterns overlay translucent black. The
-// --*-text, --*-ink and --background names are read by cf:color's
-// color_check.rb, which pairs each foreground with the surface it sits on.
+// Tokens holds the handoff token set (the redesign handoff, section 4; see docs/redesign/README.md):
+// canvas, surface and ink neutrals, the Change Fabric plum accent (#714C8C
+// light, #B690CE dark), success, error and warning pairs, radius, space and
+// type scales, and the layout sizes. Dark mode reassigns the same names under
+// prefers-color-scheme. Two literals stay outside on purpose: the sign-in QR
+// code is black on white so phones can scan it, and the account swatch
+// patterns overlay translucent black. The --*-text, --*-ink and --background
+// names are read by cf:color's color_check.rb, which pairs each foreground
+// with the surface it sits on.
 //
 //go:embed tokens.css
 var Tokens string
 
-// Base is every module the pages share: the page column, headings, the card,
-// the definition list, the button, the chip and the action row. Sizes come
-// from one type ratio (1.2: .833, 1, 1.2, 1.44rem) and one spacing unit
-// (.25rem; gaps of .5, 1 and 1.5rem). Pages add only what is theirs.
+// Base is the stylesheet every Go page and the Vite build share: the page
+// column, headings, the card, the definition list, the button, the chip and
+// the action row. Type and space come from the --text-* and --space-* tokens
+// on a 4px grid; surfaces are flat. Pages add only what is theirs.
 const Base = `*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font:1rem/1.5 var(--font)}
-main{max-width:40rem;margin:0 auto;padding:1.5rem 1rem 3rem}
-h1{font-size:1.44rem;line-height:1.25;margin:0 0 1rem}
-h2{font-size:1.2rem;line-height:1.25;margin:1.5rem 0 .5rem}
+body{margin:0;background:var(--canvas);color:var(--ink);font:var(--text-base)/20px var(--font)}
+main{max-width:40rem;margin:0 auto;padding:var(--space-6) var(--gutter) var(--space-8)}
+h1{font-size:var(--text-2xl);font-weight:600;line-height:30px;margin:0 0 var(--space-4)}
+h2{font-size:var(--text-lg);font-weight:600;line-height:22px;margin:var(--space-6) 0 var(--space-2)}
 a{color:var(--accent)}
-.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:1rem;margin:1rem 0;box-shadow:0 1px 2px color-mix(in srgb,var(--ink) 8%,transparent)}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:var(--space-4);margin:var(--space-4) 0}
 .card>:first-child{margin-top:0}
 .card>:last-child{margin-bottom:0}
 .note{color:var(--muted)}
@@ -34,14 +36,14 @@ a{color:var(--accent)}
 dl{display:grid;grid-template-columns:max-content 1fr;gap:.25rem 1rem;margin:0}
 dt{color:var(--muted)}
 dd{margin:0;overflow-wrap:anywhere}
-.chip{display:inline-block;border:1px solid currentColor;border-radius:1rem;padding:0 .5rem;font-size:.833rem}
+.chip{display:inline-block;border:1px solid currentColor;border-radius:var(--radius-pill);padding:0 var(--space-2);font-size:var(--text-xs)}
 .actions{display:flex;flex-wrap:wrap;gap:.5rem;margin:1rem 0}
-button,.btn{display:inline-flex;align-items:center;justify-content:center;min-height:var(--target);min-width:var(--target);padding:.5rem 1rem;font:inherit;font-weight:600;line-height:1.25;text-align:center;text-decoration:none;border-radius:var(--radius);border:1px solid var(--field);background:var(--card);color:var(--fg);cursor:pointer}
-button.primary,.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
-button.danger{border-color:var(--bad);color:var(--bad)}
+button,.btn{display:inline-flex;align-items:center;justify-content:center;min-height:var(--target);min-width:var(--target);padding:.5rem 1rem;font:inherit;font-weight:600;line-height:1.25;text-align:center;text-decoration:none;border-radius:var(--radius);border:1px solid var(--control-edge);background:var(--surface);color:var(--ink);cursor:pointer}
+button.primary,.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+button.danger{border-color:var(--error);color:var(--error)}
 button:disabled{opacity:.55;cursor:not-allowed}
 [hidden]{display:none!important}
-button:focus-visible,a:focus-visible,input:focus-visible,summary:focus-visible,textarea:focus-visible,pre:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+button:focus-visible,a:focus-visible,input:focus-visible,summary:focus-visible,textarea:focus-visible,pre:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 @media (prefers-reduced-motion:no-preference){button{transition:background-color .15s,color .15s}}
 @media (max-width:30rem){dl{grid-template-columns:1fr}dt{margin-top:.5rem}dt:first-child{margin-top:0}}
 `
