@@ -1,15 +1,24 @@
 {
   "index.html": {
-    "file": "assets/index-BRcVuIqB.js",
+    "file": "assets/index-CuCoE4xT.js",
     "name": "index",
     "src": "index.html",
     "isEntry": true,
+    "dynamicImports": [
+      "node_modules/minisearch/dist/es/index.js"
+    ],
     "css": [
-      "assets/index-DiEytNNi.css"
+      "assets/index-B6yY40rb.css"
     ],
     "assets": [
       "assets/google-g-BjDmu-lX.svg"
     ]
+  },
+  "node_modules/minisearch/dist/es/index.js": {
+    "file": "assets/es-Dxj2G6d-.js",
+    "name": "es",
+    "src": "node_modules/minisearch/dist/es/index.js",
+    "isDynamicEntry": true
   },
   "src/assets/providers/google-g.svg": {
     "file": "assets/google-g-BjDmu-lX.svg",
