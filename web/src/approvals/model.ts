@@ -71,7 +71,7 @@ export interface Row {
 function recipients(v: ApprovalView): string[] {
   const m = v.mail;
   if (!m) return [];
-  return [...m.to, ...(m.cc ?? []), ...(m.bcc ?? [])].map((r) => r.address);
+  return [...(m.to ?? []), ...(m.cc ?? []), ...(m.bcc ?? [])].map((r) => r.address);
 }
 
 export function titleOf(v: ApprovalView): string {
@@ -93,7 +93,7 @@ export function plainText(v: ApprovalView): string {
     for (const r of c.rows) parts.push(r.value);
   }
   if (v.trust) parts.push(v.trust.account, ...v.trust.changes.map((c) => c.address));
-  for (const it of v.items ?? []) parts.push(it.mail.subject, it.mail.body, ...[...it.mail.to, ...(it.mail.cc ?? []), ...(it.mail.bcc ?? [])].map((r) => r.address));
+  for (const it of v.items ?? []) parts.push(it.mail.subject, it.mail.body, ...[...(it.mail.to ?? []), ...(it.mail.cc ?? []), ...(it.mail.bcc ?? [])].map((r) => r.address));
   return parts.join("\n").toLowerCase();
 }
 

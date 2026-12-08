@@ -106,6 +106,25 @@ export function MailBody({ mail, label }: { mail: Mail; label?: string }) {
       {mail.semantic && (
         <p className="hint">This account's mail service rebuilds a message when it sends it. You are approving these fields, not exact bytes.</p>
       )}
+      {mail.flags?.filter((f) => !f.address).map((f) => (
+        <p key={f.flag} className="warn-title">
+          <WarningIcon /> {f.text}
+        </p>
+      ))}
+      {mail.trust_changes && mail.trust_changes.length > 0 && (
+        <div className="warn-card" role="group" aria-label="Trusted after this">
+          <p className="warn-title">
+            <WarningIcon /> Approving also changes who moose trusts
+          </p>
+          <ul className="plain">
+            {mail.trust_changes.map((c) => (
+              <li key={c.address}>
+                <span className="mono addr-text">{c.address}</span> <span className="tag">{c.to}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <div className="body-text" aria-label="Message body">
         {mail.body || "(empty message)"}
       </div>

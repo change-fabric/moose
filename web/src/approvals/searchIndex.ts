@@ -70,7 +70,7 @@ function peopleOf(v: ApprovalView | undefined): { addresses: string[]; names: st
     names.push(v.from.nickname ?? "", v.from.display_name ?? "");
   }
   const mails = [v.mail, ...(v.items ?? []).map((i) => i.mail)].filter((m) => !!m);
-  for (const m of mails) if (m) addresses.push(...[...m.to, ...(m.cc ?? []), ...(m.bcc ?? [])].map((r) => r.address));
+  for (const m of mails) if (m) addresses.push(...[...(m.to ?? []), ...(m.cc ?? []), ...(m.bcc ?? [])].map((r) => r.address));
   for (const a of v.calendar?.attendees ?? []) {
     addresses.push(a.email);
     names.push(a.name ?? "");

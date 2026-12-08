@@ -94,10 +94,28 @@ async function call<T>(method: string, path: string, csrf = "", body?: unknown):
   return (await res.json()) as T;
 }
 
-export const getQueue = () => call<QueueResponse>("GET", API + "queue");
+// The server encodes an empty Go slice as null. Every list a view reads is an
+// array from here on.
+function mailOf<T extends { to?: unknown; cc?: unknown; bcc?: unknown; flags?: unknown; trust_changes?: unknown }>(m: T): T {
+  return { ...m, to: m.to ?? [], cc: m.cc ?? [], bcc: m.bcc ?? [], flags: m.flags ?? [], trust_changes: m.trust_changes ?? [] };
+}
+
+export function fixView<V extends ApprovalView>(v: V): V {
+  const out = { ...v, warnings: v.warnings ?? [] } as V;
+  if (v.mail) out.mail = mailOf(v.mail);
+  if (v.items) out.items = v.items.map((i) => ({ ...i, mail: mailOf(i.mail) }));
+  if (v.calendar) out.calendar = { ...v.calendar, rows: v.calendar.rows ?? [], recipients: v.calendar.recipients ?? [], attendees: v.calendar.attendees ?? [] };
+  if (v.trust) out.trust = { ...v.trust, changes: v.trust.changes ?? [] };
+  return out;
+}
+
+export const getQueue = () => call<QueueResponse>("GET", API + "queue").then((q) => ({ ...q, items: (q.items ?? []).map(fixView) }));
 export const getVersion = () => call<{ version: number }>("GET", API + "version");
 export const getHistoryPage = (cursor: string) =>
-  call<HistoryPage>("GET", API + "history" + (cursor ? "?cursor=" + encodeURIComponent(cursor) : ""));
+  call<HistoryPage>("GET", API + "history" + (cursor ? "?cursor=" + encodeURIComponent(cursor) : "")).then((p) => ({
+    ...p,
+    items: (p.items ?? []).map((e) => (e.view ? { ...e, view: fixView(e.view) } : e)),
+  }));
 
 export async function signOut(): Promise<void> {
   await call<{ ok: boolean }>("POST", "/approve/queue/signout", "", {});
