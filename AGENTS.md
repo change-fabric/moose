@@ -18,7 +18,7 @@ Read first:
 
 1. Go is never installed on the host. Run it only through `./scripts/go`,
    which uses the `golang` Docker image: `./scripts/go test ./...`, or
-   `make build test vet` (the Makefile defaults `GO` to `./scripts/go`).
+   `make docs-check build test vet` (the Makefile defaults `GO` to `./scripts/go`).
 2. The production Terraform root is `deploy/terraform/email`. Build the zips
    first (`make lambda-email lambda-calendar lambda-approver lambda-sweeper`),
    then `plan -var-file=env/prod.tfvars -out=tf.plan` and `apply tf.plan`.
