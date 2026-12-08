@@ -20,9 +20,11 @@ type Segment struct {
 type Warning struct {
 	Nickname string
 	Address  string
-	// Reasons are "address within 2 edits", "confusable characters" or
+	// Reasons are "similar email address", "look-alike characters" or
 	// "same display name".
 	Reasons []string
+	// SharedName is the display name both accounts use, when that matched.
+	SharedName string
 	// Ours and Theirs are the two addresses with the differing characters marked.
 	Ours, Theirs []Segment
 }
@@ -50,21 +52,27 @@ func LookAlikes(self Account, others []api.Sibling) []Warning {
 			continue
 		}
 		var reasons []string
+		shared := ""
 		d := levenshtein([]rune(selfAddr), []rune(oAddr))
 		if d <= 2 {
-			reasons = append(reasons, "address within 2 edits")
+			reasons = append(reasons, "similar email address")
 		}
 		if Skeleton(selfAddr) == Skeleton(oAddr) {
-			reasons = append(reasons, "confusable characters")
+			reasons = append(reasons, "look-alike characters")
 		}
 		if dn := normName(self.DisplayName); dn != "" && dn == normName(o.DisplayName) {
 			reasons = append(reasons, "same display name")
+			shared = strings.TrimSpace(o.DisplayName)
 		}
 		if len(reasons) == 0 {
 			continue
 		}
 		ours, theirs := diffSegments(strings.TrimSpace(self.Address), strings.TrimSpace(o.Address))
-		found = append(found, scored{Warning{Nickname: o.Nickname, Address: o.Address, Reasons: reasons, Ours: ours, Theirs: theirs}, d})
+		if len(reasons) == 1 && reasons[0] == "same display name" {
+			// Unrelated addresses: marking their differences is noise.
+			ours, theirs = []Segment{{Text: strings.TrimSpace(self.Address)}}, []Segment{{Text: strings.TrimSpace(o.Address)}}
+		}
+		found = append(found, scored{Warning{Nickname: o.Nickname, Address: o.Address, Reasons: reasons, SharedName: shared, Ours: ours, Theirs: theirs}, d})
 	}
 	sort.SliceStable(found, func(i, j int) bool { return found[i].dist < found[j].dist })
 	out := make([]Warning, len(found))

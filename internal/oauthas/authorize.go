@@ -306,63 +306,105 @@ func (s *Server) clearCookie(w http.ResponseWriter, name, path string) {
 
 // ---- pages ----
 
+// pageTmpl is the one sign-in page. The passkey button is always the primary
+// action: when the approval page shares this origin it runs the passkey
+// ceremony in place (a synced passkey works on a laptop as well as a phone),
+// and otherwise it opens the approval page. The QR code is a secondary path
+// for a computer without the passkey; it shows only where a fine pointer and
+// a wide viewport say this is a computer, never on a phone.
 var pageTmpl = template.Must(template.New("wait").Parse(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Sign in to moose</title>
 <style>
 ` + webui.Tokens + webui.Base + `
-.qr{background:#fff;padding:.75rem;border-radius:var(--radius);width:fit-content;margin:0 auto}.qr svg{display:block;width:220px;height:220px}
-#status{font-weight:600}
-.here{display:none}
+main{max-width:32rem}
+.lead{color:var(--muted);margin:0 0 1rem}
+.sign{padding:1.5rem}
+.sign dl{margin-bottom:1.5rem}
+.sign .actions{margin:0}
+.sign .actions .primary{width:100%;min-height:3.5rem;font-size:1.2rem}
+#status{margin:1rem 0 0;font-weight:600;min-height:1.5rem}
+#status.bad{color:var(--bad)}
+.alt{display:none;gap:1.5rem;align-items:center}
+.alt h2{margin:0 0 .5rem;font-size:1rem}
+.alt p{margin:0;color:var(--muted)}
+.qr{flex:none;background:#fff;padding:.5rem;border-radius:var(--radius);border:1px solid var(--line)}.qr svg{display:block;width:8.5rem;height:8.5rem}
+@media (hover:hover) and (pointer:fine) and (min-width:40rem){.alt{display:flex}}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 #paste textarea{display:block;width:100%;min-height:6rem;margin:1rem 0 0;font:.833rem/1.5 var(--mono);padding:.5rem;border:1px solid var(--field);border-radius:var(--radius);background:var(--bg);color:var(--fg);resize:vertical}
-@media (max-width:40rem),(pointer:coarse){.here{display:block}.here .btn{width:100%}.qr,.scan{display:none}}
 </style></head><body><main>
-<h1>Approve this sign-in with your passkey</h1>
-<p>{{.Lead}} Check the details, then approve with your passkey.</p>
-<p class="here"><a class="btn primary" href="{{.URL}}" rel="noopener noreferrer" target="_blank">Approve on this device</a></p>
-<div class="card"><dl><dt>Application</dt><dd>{{.Client}}</dd><dt>Returns to</dt><dd>{{.Host}}</dd></dl></div>
-<div class="qr">{{.QR}}</div>
-<p class="scan">On a computer? Scan the code with your phone, or <a href="{{.URL}}" rel="noopener noreferrer" target="_blank">open the approval page</a> on a device that holds your passkey.</p>
-<p id="status" role="status" aria-live="polite">Waiting for approval</p>
+<h1>Sign in to moose</h1>
+<p class="lead">{{.Lead}} Check the details, then approve with your passkey.</p>
+<section class="card sign" id="sign" aria-label="Approve this sign-in">
+<dl><dt>Application</dt><dd>{{.Client}}</dd><dt>Signs in at</dt><dd>{{.Host}}</dd></dl>
+<div class="actions"><a id="passkey" class="btn primary" href="{{.URL}}" data-begin="{{.URL}}/begin" data-finish="{{.URL}}/finish" rel="noopener noreferrer" target="_blank">Approve with passkey</a></div>
+<p id="status" role="status" aria-live="polite">Ready to approve. This page continues by itself once you do.</p>
+</section>
+<section class="card alt" id="alt"><div class="qr">{{.QR}}</div><div><h2>Passkey on your phone instead?</h2><p>Scan this code with your phone camera to approve there. This page continues by itself once you approve.</p></div></section>
 <section id="paste" class="card" hidden><h2>Paste this into Claude Code</h2><p>Copy the sign-in code below and paste it at the <code>URL &gt;</code> prompt. It works once and expires in a few minutes.</p><label for="code" class="sr">Sign-in code</label><textarea id="code" readonly></textarea><div class="actions"><button type="button" id="copy" class="primary">Copy sign-in code</button><a id="here" class="btn" href="#">Claude Code is on this computer</a></div></section>
 <noscript><p>This page needs JavaScript to notice the approval. Enable it, then reload.</p></noscript>
 <script nonce="{{.Nonce}}">
 (function(){
-  var el=document.getElementById('status');
-  function stop(t){el.textContent=t;}
+  var el=document.getElementById('status'),pk=document.getElementById('passkey'),done=false;
+  function stop(t,bad){el.textContent=t;el.className=bad?'bad':'';}
+  function finish(t,bad){done=true;stop(t,bad);pk.hidden=true;document.getElementById('alt').hidden=true;}
+  function b2u(buf){var s='',b=new Uint8Array(buf);for(var i=0;i<b.length;i++)s+=String.fromCharCode(b[i]);return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}
+  function u2b(s){s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';var r=atob(s),a=new Uint8Array(r.length);for(var i=0;i<r.length;i++)a[i]=r.charCodeAt(i);return a.buffer;}
+  function post(u,body){return fetch(u,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(function(r){return r.json().catch(function(){return {};}).then(function(j){if(!r.ok)throw new Error(j.message||j.error||('HTTP '+r.status));return j;});});}
+  var inline=false;
+  try{inline=new URL(pk.dataset.begin,location.href).origin===location.origin&&!!(window.PublicKeyCredential&&navigator.credentials);}catch(e){}
+  pk.addEventListener('click',function(ev){
+    if(!inline)return;
+    ev.preventDefault();
+    if(pk.getAttribute('aria-disabled')==='true')return;
+    pk.setAttribute('aria-disabled','true');
+    stop('Complete the passkey prompt');
+    post(pk.dataset.begin,{action:'approve',drop:[]}).then(function(j){
+      var o=j.publicKey;o.challenge=u2b(o.challenge);
+      if(o.allowCredentials)o.allowCredentials.forEach(function(c){c.id=u2b(c.id);});
+      return navigator.credentials.get({publicKey:o});
+    }).then(function(c){
+      var r=c.response;
+      return post(pk.dataset.finish,{id:c.id,rawId:b2u(c.rawId),type:c.type,response:{clientDataJSON:b2u(r.clientDataJSON),authenticatorData:b2u(r.authenticatorData),signature:b2u(r.signature),userHandle:r.userHandle?b2u(r.userHandle):undefined},authenticatorAttachment:c.authenticatorAttachment||undefined,clientExtensionResults:c.getClientExtensionResults()});
+    }).then(function(){stop('Approved. Signing you in');tick();}).catch(function(e){
+      pk.removeAttribute('aria-disabled');
+      stop((e&&e.name==='NotAllowedError'?'The passkey prompt was closed.':(e&&e.message)||'That did not work.')+' Try again, or scan the code with your phone.',true);
+    });
+  });
   function showPaste(u){
-    stop('Approved. One step left.');
+    finish('Approved. One step left.');
     var box=document.getElementById('paste'),ta=document.getElementById('code'),b=document.getElementById('copy');
     ta.value=u;document.getElementById('here').href=u;box.hidden=false;
-    document.querySelectorAll('.qr,.scan,.here').forEach(function(n){n.style.display='none';});
     b.addEventListener('click',function(){
       function manual(){ta.select();b.textContent='Selected. Copy with Cmd+C or Ctrl+C';}
       if(navigator.clipboard){navigator.clipboard.writeText(u).then(function(){b.textContent='Copied';},manual);}else{manual();}
     });
     ta.addEventListener('focus',function(){ta.select();});b.focus();
   }
+  var timer;
   function tick(){
+    if(done)return;
+    clearTimeout(timer);
     fetch('{{.Poll}}',{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.json().catch(function(){return {};});}).then(function(j){
       if(j.status==='approved'&&j.redirect){
         var h='';try{h=new URL(j.redirect).hostname;}catch(e){}
         if(h==='localhost'||h==='127.0.0.1'||h==='[::1]'){showPaste(j.redirect);return;}
-        stop('Approved. Returning to the application');window.location.replace(j.redirect);return;}
-      if(j.status==='denied'){stop('The sign-in was denied. You can close this page.');return;}
-      if(j.status==='expired'){stop('The approval expired. Start again from the application.');return;}
-      if(j.status==='unknown'||j.status==='rejected'||j.status==='error'){stop('This sign-in can no longer complete. Start again from the application.');return;}
-      setTimeout(tick,2000);
-    }).catch(function(){setTimeout(tick,4000);});
+        finish('Approved. Returning to the application');window.location.replace(j.redirect);return;}
+      if(j.status==='denied'){finish('The sign-in was denied. You can close this page.',true);return;}
+      if(j.status==='expired'){finish('The approval expired. Start again from the application.',true);return;}
+      if(j.status==='unknown'||j.status==='rejected'||j.status==='error'){finish('This sign-in can no longer complete. Start again from the application.',true);return;}
+      timer=setTimeout(tick,2000);
+    }).catch(function(){timer=setTimeout(tick,4000);});
   }
-  setTimeout(tick,1500);
+  timer=setTimeout(tick,1500);
 })();
 </script></main></body></html>`))
 
 var errTmpl = template.Must(template.New("err").Parse(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{{.Title}}</title>
-<style>` + webui.Tokens + webui.Base + `</style>
-</head><body><main><h1>{{.Title}}</h1><p>{{.Detail}}</p></main></body></html>`))
+<style>` + webui.Tokens + webui.Base + `main{max-width:32rem}</style>
+</head><body><main><h1>{{.Title}}</h1><div class="card"><p role="alert">{{.Detail}}</p></div></main></body></html>`))
 
 func (s *Server) pageHeaders(w http.ResponseWriter, nonce string) {
 	h := w.Header()

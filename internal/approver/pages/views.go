@@ -45,12 +45,20 @@ var baseCSS = webui.Tokens + webui.Base + `
 .dn,.ctx{margin:.25rem 0 0}
 .lookalike{overflow-wrap:anywhere;background:var(--warn-bg);color:var(--warn-fg);border:2px solid var(--warn-fg);border-radius:var(--radius);padding:1rem;margin:1rem 0}
 .lookalike p{margin:.25rem 0}
+.lookalike h2{margin:0 0 .25rem;font-size:1.2rem}
+.lookalike .match{border-top:1px solid currentColor;margin-top:.5rem;padding-top:.5rem}
+.lookalike .why::first-letter{text-transform:uppercase}
+.lookalike dt{color:inherit;font-size:.833rem}
 mark{background:var(--warn-fg);color:var(--card);padding:0 .1rem;border-radius:.25rem}
 pre.body{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);border:1px solid var(--line);border-radius:var(--radius);padding:1rem;margin:1rem 0 0;font:1rem/1.5 var(--mono);max-height:28rem;overflow:auto}
 .chip{color:var(--warn-fg);background:var(--warn-bg);margin:0 .25rem .25rem 0}
 .sha{font-family:var(--mono);font-size:.833rem;overflow-wrap:anywhere}
-.actions.confirm button{width:100%;min-height:3.5rem;font-size:1.2rem}
+.actions.confirm button,#decide #approve,#register,#login{width:100%;min-height:3.5rem;font-size:1.2rem}
+#decide{flex-direction:column;align-items:stretch}
+#decide #deny{align-self:center;min-width:8rem}
 .error{color:var(--bad);font-weight:600}
+details.tech{margin:1rem 0 0}
+details.tech>summary{display:inline-flex;align-items:center;min-height:var(--target);cursor:pointer;color:var(--accent)}
 .status{min-height:1.5rem}
 label.item{display:flex;gap:.5rem;align-items:center;min-height:var(--target)}
 label.item input{width:1.5rem;height:1.5rem;flex:none;margin:0}
@@ -255,11 +263,16 @@ var pageTmpl = template.Must(template.New("page").Funcs(funcs).Parse(`{{define "
     </div>
   </div>
 </div>
-{{range .Warnings}}
+{{if .Warnings}}
 <div class="lookalike" role="alert">
-  <p><strong>Similar to {{.Nickname}} ({{range .Theirs}}{{if .Diff}}<mark>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}})</strong></p>
-  <p>This account: <span class="mono">{{range .Ours}}{{if .Diff}}<mark>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}</span></p>
-  <p>{{join .Reasons ", "}}. Check the address before you approve.</p>
+  <h2>Similar accounts found</h2>
+  <p>Check the address before you approve. Wrong account? Deny this request.</p>
+  {{range .Warnings}}<div class="match">
+  <p class="why"><strong>{{join .Reasons ", "}}</strong></p>
+  <dl class="cmp"><dt>Sending from</dt><dd class="mono">{{range .Ours}}{{if .Diff}}<mark>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}</dd>
+  <dt>Similar saved account</dt><dd><span class="mono">{{range .Theirs}}{{if .Diff}}<mark>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}</span> ({{.Nickname}})</dd>
+  {{if .SharedName}}<dt>Shared display name</dt><dd>{{.SharedName}}</dd>{{end}}</dl>
+  </div>{{end}}
 </div>
 {{end}}
 {{end}}
@@ -270,12 +283,14 @@ var pageTmpl = template.Must(template.New("page").Funcs(funcs).Parse(`{{define "
   {{if .Cc}}<dt>Cc</dt><dd>{{join .Cc ", "}}</dd>{{end}}
   {{if .Bcc}}<dt>Bcc</dt><dd>{{join .Bcc ", "}}</dd>{{end}}
   <dt>Subject</dt><dd>{{.Subject}}</dd>
-  {{if .Flags}}<dt>Flags</dt><dd>{{range .Flags}}<span class="chip">{{.}}</span>{{end}}</dd>{{end}}
-  {{if .Trust}}<dt>Will be trusted</dt><dd>{{range .Trust}}<span class="chip">{{.Address}}</span>{{end}}</dd>{{end}}
-  {{if .Semantic}}<dt>Guarantee</dt><dd class="guarantee">Sent content will match these fields. This mailbox re-formats the message when it sends it, so the exact bytes can differ; the sender, recipients, subject and text are checked against this approval after sending.</dd>{{end}}
-  <dt>{{if .Semantic}}Approved snapshot sha256{{else}}RFC822 sha256{{end}}</dt><dd class="sha">{{.SHA}}</dd>
+  {{if .Flags}}<dt>Check</dt><dd>{{range .Flags}}<span class="chip">{{.}}</span>{{end}}</dd>{{end}}
+  {{if .Trust}}<dt>Trusted after this</dt><dd>{{range .Trust}}<span class="chip">{{.Address}}</span>{{end}}<span class="note"> Approving also marks these as trusted contacts, so they are no longer flagged as new. Every send still needs your approval.</span></dd>{{end}}
 </dl>
 <pre class="body" tabindex="0" aria-label="Message body, plain text">{{.Body}}</pre>
+<details class="tech"><summary>Technical details</summary><dl>
+  {{if .Semantic}}<dt>Guarantee</dt><dd class="guarantee">Sent content will match these fields. This mailbox re-formats the message when it sends it, so the exact bytes can differ; the sender, recipients, subject and text are checked against this approval after sending.</dd>{{end}}
+  <dt>{{if .Semantic}}Approved snapshot sha256{{else}}RFC822 sha256{{end}}</dt><dd class="sha">{{.SHA}}</dd>
+</dl></details>
 {{end}}
 {{define "invite"}}
 <p><strong>{{.Headline}}</strong></p>

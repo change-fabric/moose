@@ -93,4 +93,4 @@ Do not restyle a module per page; if a page needs a new look, change the module 
 
 ## Open questions
 
-The sign-in page column could be narrower than 40rem around the QR code; kept at 40rem for one column width until a phone test says otherwise.
+None open. The sign-in page is one page: "Approve with passkey" is always the primary and runs the passkey prompt in place (passkeys sync between laptop and phone); the QR code is a secondary card shown only under `(hover:hover) and (pointer:fine) and (min-width:40rem)`, so phones never see it. Its column is 32rem, the one exception to 40rem, because it holds one card and one button.

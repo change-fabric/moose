@@ -59,7 +59,7 @@ func TestLookAlikesRules(t *testing.T) {
 	if want := []string{"cyr", "within2", "name"}; !reflect.DeepEqual(names, want) {
 		t.Fatalf("warnings for %v, want %v (nearest first; the account itself and distant ones skipped)", names, want)
 	}
-	if !reflect.DeepEqual(got[0].Reasons, []string{"address within 2 edits", "confusable characters"}) {
+	if !reflect.DeepEqual(got[0].Reasons, []string{"similar email address", "look-alike characters"}) {
 		t.Errorf("cyr reasons = %v", got[0].Reasons)
 	}
 	if !reflect.DeepEqual(got[2].Reasons, []string{"same display name"}) {

@@ -26,7 +26,7 @@ main{max-width:40rem;margin:0 auto;padding:1.5rem 1rem 3rem}
 h1{font-size:1.44rem;line-height:1.25;margin:0 0 1rem}
 h2{font-size:1.2rem;line-height:1.25;margin:1.5rem 0 .5rem}
 a{color:var(--accent)}
-.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:1rem;margin:1rem 0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:1rem;margin:1rem 0;box-shadow:0 1px 2px color-mix(in srgb,var(--ink) 8%,transparent)}
 .card>:first-child{margin-top:0}
 .card>:last-child{margin-bottom:0}
 .note{color:var(--muted)}

@@ -149,7 +149,7 @@ func TestGrantMergesCalendarAndKeepsMail(t *testing.T) {
 	}
 	// The page reflects it and no longer offers the button.
 	_, page := r.get(res.Header.Get("Location"))
-	if !strings.Contains(page, "Calendar: granted") || strings.Contains(page, grantPath(a.ID)) || !strings.Contains(page, "Calendar access granted for") {
+	if !strings.Contains(page, `<dt>Calendar</dt><dd class="ok">Granted</dd>`) || strings.Contains(page, grantPath(a.ID)) || !strings.Contains(page, "Calendar access granted for") {
 		t.Errorf("page after grant: %s", page)
 	}
 }
