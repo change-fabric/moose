@@ -90,7 +90,9 @@ The first apply waits a few minutes on ACM DNS validation.
 
 1. Store the Google client with the command from
    `terraform output -raw google_oauth_secret_put`. Terraform holds only the
-   empty secret, so the value stays out of state.
+   empty secret, so the value stays out of state. With Microsoft on, store
+   its client secret the same way from `microsoft_oauth_secret_put`, or both
+   MCP servers fail at startup.
 2. `make build approver-enroll` prints a single-use link (15 minutes). Open it
    on the phone and register the passkey. Passkeys are the only approval method.
 3. Open `terraform output -raw connect_url`, sign in with the passkey, and

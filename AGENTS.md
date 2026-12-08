@@ -22,9 +22,10 @@ Read first:
 2. The production Terraform root is `deploy/terraform/email`. Build the zips
    first (`make lambda-email lambda-calendar lambda-approver lambda-sweeper`),
    then `plan -var-file=env/prod.tfvars -out=tf.plan` and `apply tf.plan`.
-3. Live switches ship off in `deploy/lambda/*.yaml`: `email.send.live`,
-   `email.microsoft.enabled`, `email.calendar.invite.live`. Turning one on is
-   its own PR, after the matching acceptance run passes.
+3. `email.send.live` is on in prod (`deploy/lambda/moose-email.yaml`): an
+   approved send delivers real mail. Set it false for a dry run.
+   `email.microsoft.enabled` and `email.calendar.invite.live` ship off; turning
+   one on is its own PR, after the matching acceptance run passes.
 4. Squash merge. One concern per PR.
 
 ## Merge bar

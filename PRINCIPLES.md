@@ -14,9 +14,10 @@ Enforcer: internal/email/sendflow/sendflow_test.go, internal/approver/webauthn
 
 ## Live switches ship off
 
-`email.send.live`, `email.microsoft.enabled` and `email.calendar.invite.live`
-stay false in committed config until the matching run in `docs/acceptance/`
-passes.
+`email.microsoft.enabled` and `email.calendar.invite.live` stay false in
+committed config until the matching run in `docs/acceptance/` passes.
+`email.send.live` is the one exception: it is on in prod, where every send
+still needs a passkey approval and fits the hourly cap.
 
 Enforcer: internal/config/config_test.go, cmd/moose-email/send_test.go
 
