@@ -394,7 +394,7 @@ details.help p{margin:0 0 .5rem;color:var(--muted)}
 .meta{color:var(--muted);font-size:.833rem}
 .bar{display:flex;flex-wrap:wrap;gap:.5rem;justify-content:space-between;align-items:flex-start;padding:1rem}
 .group{display:flex;flex-wrap:wrap;gap:.5rem}
-.bar>.group{margin-right:auto}
+.bar{justify-content:flex-end}.bar>.group{margin-right:auto}.bar>.group:has(form){flex-basis:100%}
 button.quiet{background:none;border-color:transparent;color:var(--accent);font-weight:600}
 details.danger-zone>summary{list-style:none;display:inline-flex;align-items:center;min-height:var(--target);padding:.5rem 1rem;border:1px solid transparent;border-radius:var(--radius);color:var(--bad);font-weight:600;cursor:pointer}
 details.danger-zone>summary::-webkit-details-marker{display:none}
