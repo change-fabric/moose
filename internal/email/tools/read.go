@@ -585,7 +585,27 @@ func (d Deps) single(ctx context.Context, req *sdk.CallToolRequest, id string) (
 }
 
 func (d Deps) provider(ctx context.Context, a store.Account) (provider.Provider, error) {
-	return d.Providers.Provider(ctx, a)
+	p, err := d.Providers.Provider(ctx, a)
+	if err == nil {
+		d.markUsed(ctx, a)
+	}
+	return p, err
+}
+
+// usedEvery throttles last-used writes so a burst of tool calls costs one write.
+const usedEvery = 5 * time.Minute
+
+// markUsed records when Claude last used the account, shown on the accounts
+// page. A failed write is ignored: it only affects that label.
+func (d Deps) markUsed(ctx context.Context, a store.Account) {
+	if d.Store == nil {
+		return
+	}
+	now := d.Now().UTC()
+	if a.LastSyncAt != nil && now.Sub(*a.LastSyncAt) < usedEvery {
+		return
+	}
+	_ = d.Store.UpdateAccount(ctx, a.Owner, a.ID, store.AccountPatch{LastSyncAt: &now})
 }
 
 // providerError maps a provider error to a tool error. An auth failure also

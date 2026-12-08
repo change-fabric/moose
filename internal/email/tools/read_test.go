@@ -991,3 +991,16 @@ func TestProviderAuthFailureLeavesADisconnectedAccountAlone(t *testing.T) {
 		t.Fatalf("status = %s", got.Status)
 	}
 }
+
+func TestToolUseRecordsWhenClaudeLastUsedTheAccount(t *testing.T) {
+	e := newEnv(t)
+	e.account("acc_a", "a@x.com", store.StatusOK)
+	e.call("email_search", map[string]any{"account": "acc_a"}, nil)
+	got, err := e.st.GetAccount(context.Background(), "pat", "acc_a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.LastSyncAt == nil {
+		t.Fatal("a successful tool call left last used unset")
+	}
+}

@@ -119,7 +119,7 @@ type pageView struct {
 }
 
 var statusLabels = map[string]string{
-	store.StatusOK:           "Access verified",
+	store.StatusOK:           "verified",
 	store.StatusNeedsReauth:  "Needs reconnect",
 	store.StatusError:        "Error",
 	store.StatusDisconnected: "Disconnected",
@@ -145,7 +145,7 @@ func rows(accts []store.Account, approverReady, calendarEnabled bool, reg *Regis
 		}
 		last := "Not used by Claude yet"
 		if a.LastSyncAt != nil {
-			last = "Last read " + a.LastSyncAt.UTC().Format("Jan 2, 15:04 UTC")
+			last = "Last used by Claude " + a.LastSyncAt.UTC().Format("Jan 2, 15:04 UTC")
 		}
 		out = append(out, rowView{
 			ID: a.ID, Initial: initial(a.Address), Address: a.Address, DisplayName: a.DisplayName,
@@ -155,9 +155,10 @@ func rows(accts []store.Account, approverReady, calendarEnabled bool, reg *Regis
 			SendEnabled: a.SendEnabled, IsDefault: a.IsDefault,
 			NeedsReauth:  a.Status == store.StatusNeedsReauth,
 			Disconnected: a.Status == store.StatusDisconnected,
-			// Reconnect is always offered while the provider is on, so consent
-			// can be redone even when the stored status still says ok.
-			CanReconnect:  !off,
+			// Reconnect is offered only when it fixes something: lost access, a
+			// disconnected account, or a Google grant missing send permission.
+			// Tool calls mark an account needs_reauth on any auth failure.
+			CanReconnect:  !off && (a.Status == store.StatusNeedsReauth || a.Status == store.StatusDisconnected || lacksCompose(a)),
 			CanEnableSend: !a.SendEnabled && a.Status == store.StatusOK && approverReady && !a.Caps.ReadOnly && !lacksCompose(a),
 			LastError:     a.LastError,
 			Problem:       problemText(a.LastError, providerLabel(reg, prov)),
