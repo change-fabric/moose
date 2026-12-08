@@ -11,6 +11,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -168,8 +169,35 @@ func runOutbox(ctx context.Context, log *slog.Logger, sw outboxSweeper) error {
 	rep, err := sw.Sweep(ctx)
 	log.Info(name+" swept outcomes", "examined", rep.Examined, "pushed", rep.Pushed, "waiting", rep.Waiting,
 		"failed", rep.Failed, "escalated", rep.Escalated)
+	// One EMF line per run: OutcomePushStuck counts rows that crossed seven
+	// days this run, which the outcome_push_stuck alarm watches.
+	fmt.Println(outboxMetricLine(rep, time.Now()))
 	if err != nil {
 		return errors.Join(errors.New("outbox sweep incomplete"), err)
 	}
 	return nil
+}
+
+// outboxMetricLine renders the outbox report as one CloudWatch Embedded Metric
+// Format line, the same way the attachment metric is published.
+func outboxMetricLine(rep outbox.Report, now time.Time) string {
+	m := map[string]any{
+		"_aws": map[string]any{
+			"Timestamp": now.UnixMilli(),
+			"CloudWatchMetrics": []map[string]any{{
+				"Namespace":  "Moose/Outbox",
+				"Dimensions": [][]string{{}},
+				"Metrics": []map[string]string{
+					{"Name": "OutcomePushStuck", "Unit": "Count"},
+					{"Name": "OutcomePushFailed", "Unit": "Count"},
+					{"Name": "OutcomePushed", "Unit": "Count"},
+				},
+			}},
+		},
+		"OutcomePushStuck":  rep.Escalated,
+		"OutcomePushFailed": rep.Failed,
+		"OutcomePushed":     rep.Pushed,
+	}
+	b, _ := json.Marshal(m)
+	return string(b)
 }

@@ -363,3 +363,30 @@ func TestRowsTheApproverRefusesAreDroppedAndOldOnesAlarmOnce(t *testing.T) {
 		t.Fatalf("a stuck row alarmed again: %v, %v", alarms, err)
 	}
 }
+
+// Rows that are alarmed or backing off must not fill the sweep window and
+// starve a newer row that is due.
+func TestSweepWindowSkipsIneligibleRowsFirst(t *testing.T) {
+	st, _ := newStore(t)
+	clk := &tclock{t: t0}
+	p := &fakePush{}
+	r := &outbox.Runner{Store: st, Push: p, Now: clk.now}
+	// 205 rows still backing off, older than the one due row.
+	for i := 0; i < 205; i++ {
+		row := store.OutboxRow{RequestID: "apr_wait" + string(rune('A'+i%26)) + string(rune('a'+i/26)), Seq: 0, State: store.PushFailed}
+		if err := st.EnqueueOutcome(ctx, row, t0.Add(-time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		row.Created, row.Attempts, row.Next = t0.Add(-time.Hour), 1, t0.Add(time.Hour)
+		if err := st.PutOutbox(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.EnqueueOutcome(ctx, store.OutboxRow{RequestID: "apr_due", Seq: 0, State: store.PushFailed}, t0); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := r.Sweep(ctx)
+	if err != nil || rep.Pushed != 1 || rep.Waiting != 205 {
+		t.Fatalf("sweep = %+v, %v; want the due row pushed past 205 waiting ones", rep, err)
+	}
+}

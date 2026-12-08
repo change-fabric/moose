@@ -165,19 +165,24 @@ func (r *Runner) Sweep(ctx context.Context) (Report, error) {
 	if err != nil {
 		return rep, errors.Join(errors.New("outbox: list rows"), err)
 	}
-	if len(rows) > maxSweep {
-		rows = rows[:maxSweep]
-	}
 	now := r.now()
+	// Filter before limiting: rows that are alarmed or still backing off must
+	// not occupy the window and starve newer rows that are due.
+	var due []store.OutboxRow
 	for _, row := range rows {
 		rep.Examined++
-		if row.Alarmed {
-			continue
-		}
-		if now.Before(row.Next) {
+		switch {
+		case row.Alarmed:
+		case now.Before(row.Next):
 			rep.Waiting++
-			continue
+		default:
+			due = append(due, row)
 		}
+	}
+	if len(due) > maxSweep {
+		due = due[:maxSweep]
+	}
+	for _, row := range due {
 		done, perr := r.push(ctx, row)
 		if done {
 			if err := r.Store.DeleteOutbox(ctx, row.RequestID, row.Seq); err != nil {

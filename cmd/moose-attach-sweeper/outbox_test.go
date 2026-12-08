@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -77,5 +78,14 @@ func TestSweeperRetriesOutbox(t *testing.T) {
 	_ = st.Close()
 	if err := runOutbox(ctx, quiet(), run); err == nil {
 		t.Fatalf("a closed store must fail the step, got %v", err)
+	}
+}
+
+func TestOutboxMetricLineCountsStuckRows(t *testing.T) {
+	line := outboxMetricLine(outbox.Report{Escalated: 2, Failed: 3, Pushed: 1}, now)
+	for _, want := range []string{`"Namespace":"Moose/Outbox"`, `"OutcomePushStuck":2`, `"OutcomePushFailed":3`, `"OutcomePushed":1`} {
+		if !strings.Contains(line, want) {
+			t.Errorf("metric line lacks %s: %s", want, line)
+		}
 	}
 }
