@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -132,7 +133,7 @@ func TestFailedSignOutSetsPendingRevocationCookie(t *testing.T) {
 			cleared = c
 		}
 	}
-	if pending == nil || pending.Value != sid || !pending.HttpOnly || pending.SameSite != http.SameSiteStrictMode ||
+	if pending == nil || !slices.Equal(r.guard.Manager.ParsePending(pending.Value), []string{sid}) || !pending.HttpOnly || pending.SameSite != http.SameSiteStrictMode ||
 		pending.Path != "/" || pending.MaxAge != session.PendingMaxAge {
 		t.Fatalf("pending cookie = %+v (sid %s)", pending, sid)
 	}

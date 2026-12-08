@@ -682,7 +682,7 @@ var kindLabels = map[string]string{
 func (s *Server) queue(w http.ResponseWriter, r *http.Request) {
 	if !s.queueAuthed(w, r) {
 		s.writePage(w, http.StatusUnauthorized, pageView{Title: "Approval queue", Heading: "Approval queue", Body: "login",
-			SignOutPending: session.PendingSignOut(r)})
+			SignOutPending: s.Guard.PendingSignOut(r)})
 		return
 	}
 	open, err := s.Store.ListOpen(r.Context(), s.Owner)

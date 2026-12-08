@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -171,7 +172,7 @@ func TestFailedSignOutSetsPendingRevocationCookie(t *testing.T) {
 	h.emailDown.Store(true)
 	r := h.signOutCall(c)
 	p := pendingCookie(r)
-	if p == nil || p.Value != claims.SID || !p.HttpOnly || !p.Secure || p.SameSite != http.SameSiteStrictMode || p.Path != "/" || p.MaxAge != 600 {
+	if p == nil || !slices.Equal(h.guard.Manager.ParsePending(p.Value), []string{claims.SID}) || !p.HttpOnly || !p.Secure || p.SameSite != http.SameSiteStrictMode || p.Path != "/" || p.MaxAge != 600 {
 		t.Fatalf("pending cookie = %+v", p)
 	}
 	var cleared bool

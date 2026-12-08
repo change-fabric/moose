@@ -250,3 +250,91 @@ func flip(s string) string {
 	}
 	return string(b)
 }
+
+func pendingOf(t *testing.T, w *httptest.ResponseRecorder) *http.Cookie {
+	t.Helper()
+	for _, c := range w.Result().Cookies() {
+		if c.Name == session.PendingCookieName {
+			return c
+		}
+	}
+	return nil
+}
+
+// A cookie past its idle deadline but inside the absolute limit is still
+// revoked at sign-out: a copy elsewhere may have kept renewing it.
+func TestSignOutRevokesIdleExpiredSession(t *testing.T) {
+	m, c := newManager(t)
+	revs := &fakeRevs{rows: map[string]time.Time{}}
+	g := &session.Guard{Manager: m, Revocations: revs}
+	claims, v, _ := m.Mint("pat")
+	c.advance(session.IdleTTL + time.Minute)
+	r := httptest.NewRequest(http.MethodPost, "/connect/signout", nil)
+	r.AddCookie(&http.Cookie{Name: session.CookieName, Value: v})
+	if err := g.SignOut(httptest.NewRecorder(), r); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := revs.rows[claims.SID]; !ok {
+		t.Fatal("an idle-expired session was not revoked at sign-out")
+	}
+}
+
+// Two failed sign-outs keep both sids, and the list is capped.
+func TestPendingCookieKeepsEveryFailedSID(t *testing.T) {
+	m, _ := newManager(t)
+	revs := &fakeRevs{rows: map[string]time.Time{}, down: true}
+	g := &session.Guard{Manager: m, Revocations: revs}
+	first, v1, _ := m.Mint("pat")
+	r := httptest.NewRequest(http.MethodPost, "/", nil)
+	r.AddCookie(&http.Cookie{Name: session.CookieName, Value: v1})
+	w := httptest.NewRecorder()
+	if err := g.SignOut(w, r); !errors.Is(err, session.ErrSignOutNotFinished) {
+		t.Fatalf("err = %v", err)
+	}
+	p := pendingOf(t, w)
+	second, v2, _ := m.Mint("pat")
+	r = httptest.NewRequest(http.MethodPost, "/", nil)
+	r.AddCookie(&http.Cookie{Name: session.CookieName, Value: v2})
+	r.AddCookie(p)
+	w = httptest.NewRecorder()
+	_ = g.SignOut(w, r)
+	got := m.ParsePending(pendingOf(t, w).Value)
+	if len(got) != 2 || got[0] != second.SID || got[1] != first.SID {
+		t.Fatalf("pending sids = %v, want [%s %s]", got, second.SID, first.SID)
+	}
+	// After recovery the next request revokes both.
+	revs.down = false
+	r = httptest.NewRequest(http.MethodGet, "/", nil)
+	r.AddCookie(pendingOf(t, w))
+	g.Middleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})).ServeHTTP(httptest.NewRecorder(), r)
+	if _, ok := revs.rows[first.SID]; !ok {
+		t.Error("the first pending sid was not revoked")
+	}
+	if _, ok := revs.rows[second.SID]; !ok {
+		t.Error("the second pending sid was not revoked")
+	}
+	// The cap.
+	many := []string{first.SID, second.SID, first.SID, second.SID, first.SID}
+	if n := len(m.ParsePending(m.EncodePending(many))); n != session.MaxPendingSIDs {
+		t.Fatalf("encoded %d sids, want the cap %d", n, session.MaxPendingSIDs)
+	}
+}
+
+// A pending cookie moose did not sign is ignored: no revocation write, no notice.
+func TestUnsignedPendingCookieIgnored(t *testing.T) {
+	m, _ := newManager(t)
+	revs := &fakeRevs{rows: map[string]time.Time{}}
+	g := &session.Guard{Manager: m, Revocations: revs}
+	sid := strings.Repeat("ab", 16)
+	for _, v := range []string{sid, m.EncodePending([]string{sid})[:40] + "." + strings.Repeat("0", 64)} {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.AddCookie(&http.Cookie{Name: session.PendingCookieName, Value: v})
+		g.Middleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})).ServeHTTP(httptest.NewRecorder(), r)
+		if g.PendingSignOut(r) {
+			t.Errorf("%q: an unsigned pending cookie shows the notice", v)
+		}
+	}
+	if len(revs.rows) != 0 {
+		t.Fatalf("an unsigned pending cookie wrote revocations: %v", revs.rows)
+	}
+}

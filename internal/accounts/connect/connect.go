@@ -254,7 +254,7 @@ func (s *Server) owner(w http.ResponseWriter, r *http.Request) (string, bool) {
 		owner, ok = s.d.Auth.Owner(r)
 	}
 	if !ok || owner == "" {
-		if session.PendingSignOut(r) {
+		if s.d.Guard.PendingSignOut(r) {
 			s.signOutNotFinished(w, r)
 			return "", false
 		}

@@ -28,8 +28,8 @@ import (
 	"github.com/change-fabric/moose/internal/approver/api"
 	"github.com/change-fabric/moose/internal/approver/receipt"
 	"github.com/change-fabric/moose/internal/mcpkit"
-	"github.com/change-fabric/moose/internal/workspace/session"
 	"github.com/change-fabric/moose/internal/oauthas"
+	"github.com/change-fabric/moose/internal/workspace/session"
 )
 
 const (

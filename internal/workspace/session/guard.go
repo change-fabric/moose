@@ -62,12 +62,26 @@ func (g *Guard) Start(w http.ResponseWriter, owner string) (Claims, error) {
 	return c, nil
 }
 
-// pendingSID is the sid held by the pending-revocation cookie, if valid.
-func pendingSID(r *http.Request) string {
-	if c, err := r.Cookie(PendingCookieName); err == nil && ValidSID(c.Value) {
-		return c.Value
+// MaxPendingSIDs caps how many unfinished sign-outs the pending cookie holds.
+const MaxPendingSIDs = 4
+
+// pendingSIDs is the verified sid list of the pending-revocation cookie. The
+// cookie is HMAC-signed by Manager, so a value moose did not set is ignored and
+// cannot make either Lambda write a revocation row.
+func (g *Guard) pendingSIDs(r *http.Request) []string {
+	c, err := r.Cookie(PendingCookieName)
+	if err != nil || g == nil || g.Manager == nil {
+		return nil
 	}
-	return ""
+	return g.Manager.ParsePending(c.Value)
+}
+
+func (g *Guard) setPending(w http.ResponseWriter, sids []string) {
+	http.SetCookie(w, g.cookie(PendingCookieName, g.Manager.EncodePending(sids), "/", PendingMaxAge, http.SameSiteStrictMode))
+}
+
+func (g *Guard) clearPending(w http.ResponseWriter) {
+	http.SetCookie(w, g.cookie(PendingCookieName, "", "/", -1, http.SameSiteStrictMode))
 }
 
 // Authenticate returns the live session of r. Every call checks the revocation
@@ -82,8 +96,10 @@ func (g *Guard) Authenticate(w http.ResponseWriter, r *http.Request) (Claims, er
 	if err != nil {
 		return Claims{}, err
 	}
-	if pendingSID(r) == c.SID {
-		return Claims{}, ErrRevoked
+	for _, sid := range g.pendingSIDs(r) {
+		if sid == c.SID {
+			return Claims{}, ErrRevoked
+		}
 	}
 	if g.Revocations == nil {
 		return Claims{}, fmt.Errorf("%w: no revocation store", ErrUnreachable)
@@ -109,24 +125,32 @@ func (g *Guard) Authenticate(w http.ResponseWriter, r *http.Request) (Claims, er
 // drops the cookie once the write succeeds.
 func (g *Guard) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if sid := pendingSID(r); sid != "" && g.Revocations != nil {
-			ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
-			err := g.Revocations.Revoke(ctx, sid, g.now().Add(AbsoluteTTL))
-			cancel()
-			if err == nil {
-				http.SetCookie(w, g.cookie(PendingCookieName, "", "/", -1, http.SameSiteStrictMode))
+		if sids := g.pendingSIDs(r); len(sids) > 0 && g.Revocations != nil {
+			var left []string
+			for _, sid := range sids {
+				ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
+				err := g.Revocations.Revoke(ctx, sid, g.now().Add(AbsoluteTTL))
+				cancel()
+				if err != nil {
+					g.log().Warn("workspace session: pending revocation retry failed", "err", err)
+					left = append(left, sid)
+				}
+			}
+			switch {
+			case len(left) == 0:
+				g.clearPending(w)
 				r = withoutCookie(r, PendingCookieName) // the handler sees a finished sign-out
-			} else {
-				g.log().Warn("workspace session: pending revocation retry failed", "err", err)
+			case len(left) < len(sids):
+				g.setPending(w, left)
 			}
 		}
 		next.ServeHTTP(w, r)
 	})
 }
 
-// PendingSignOut reports whether r carries an unfinished sign-out, for the
-// "Sign-out not finished" notice.
-func PendingSignOut(r *http.Request) bool { return pendingSID(r) != "" }
+// PendingSignOut reports whether r carries a valid unfinished sign-out, for
+// the "Sign-out not finished" notice.
+func (g *Guard) PendingSignOut(r *http.Request) bool { return len(g.pendingSIDs(r)) > 0 }
 
 // ClearCookies appends Set-Cookie headers that end the session and remove the
 // legacy cookies. The CSRF cookie goes too, at both of its paths.
@@ -144,35 +168,42 @@ func (g *Guard) ClearCookies(w http.ResponseWriter) {
 // clears the session cookie, and returns ErrSignOutNotFinished, so the session
 // is dead locally and the write is retried on the next request.
 func (g *Guard) SignOut(w http.ResponseWriter, r *http.Request) error {
-	sids := map[string]time.Time{}
+	type rev struct {
+		sid   string
+		until time.Time
+	}
+	var todo []rev
 	if ck, err := r.Cookie(CookieName); err == nil {
-		// An expired cookie needs no revocation, but a tampered one cannot be read.
-		if c, err := g.Manager.Parse(ck.Value); err == nil {
-			sids[c.SID] = c.AbsoluteExpiry()
+		// An idle-expired cookie is still revoked: a copy elsewhere may have
+		// kept renewing it. Only a cookie past its absolute limit is dead
+		// everywhere. A tampered one cannot be read.
+		c, err := g.Manager.Parse(ck.Value)
+		if err == nil || (errors.Is(err, ErrExpired) && g.now().Before(c.AbsoluteExpiry())) {
+			todo = append(todo, rev{c.SID, c.AbsoluteExpiry()})
 		}
 	}
-	if sid := pendingSID(r); sid != "" {
-		if _, ok := sids[sid]; !ok {
-			sids[sid] = g.now().Add(AbsoluteTTL)
+	for _, sid := range g.pendingSIDs(r) {
+		if len(todo) == 0 || todo[0].sid != sid {
+			todo = append(todo, rev{sid, g.now().Add(AbsoluteTTL)})
 		}
 	}
-	var failed string
-	for sid, until := range sids {
+	var failed []string
+	for _, t := range todo {
 		if g.Revocations == nil {
-			failed = sid
+			failed = append(failed, t.sid)
 			continue
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
-		err := g.Revocations.Revoke(ctx, sid, until)
+		err := g.Revocations.Revoke(ctx, t.sid, t.until)
 		cancel()
 		if err != nil {
 			g.log().Warn("workspace session: sign-out revocation not written", "err", err)
-			failed = sid
+			failed = append(failed, t.sid)
 		}
 	}
-	if failed != "" {
+	if len(failed) > 0 {
 		http.SetCookie(w, g.cookie(CookieName, "", "/", -1, http.SameSiteLaxMode))
-		http.SetCookie(w, g.cookie(PendingCookieName, failed, "/", PendingMaxAge, http.SameSiteStrictMode))
+		g.setPending(w, failed)
 		return ErrSignOutNotFinished
 	}
 	g.ClearCookies(w)

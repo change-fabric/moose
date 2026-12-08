@@ -26,8 +26,8 @@ import (
 const (
 	// CookieName is the workspace session cookie.
 	CookieName = "moose_ws"
-	// PendingCookieName holds the sid of a sign-out whose revocation row was not
-	// written yet. HttpOnly, Strict, Path=/, ten minutes.
+	// PendingCookieName holds the signed sids (at most MaxPendingSIDs) of
+	// sign-outs whose revocation rows were not written yet. HttpOnly, Strict, Path=/, ten minutes.
 	PendingCookieName = "moose_ws_revoke"
 	// PendingMaxAge is the pending-revocation cookie's lifetime in seconds.
 	PendingMaxAge = 600
@@ -44,6 +44,8 @@ const (
 
 	version = "v1"
 	keyInfo = "moose-workspace-session-v1"
+	// pendingDomain separates pending-cookie MACs from session-cookie MACs.
+	pendingDomain = "pending|"
 )
 
 // Errors returned by Parse and Guard.Authenticate.
@@ -157,6 +159,39 @@ func (m *Manager) Parse(value string) (Claims, error) {
 		return c, ErrExpired
 	}
 	return c, nil
+}
+
+// EncodePending signs up to MaxPendingSIDs sids (the first ones win) for the
+// pending-revocation cookie.
+func (m *Manager) EncodePending(sids []string) string {
+	if len(sids) > MaxPendingSIDs {
+		sids = sids[:MaxPendingSIDs]
+	}
+	p := base64.RawURLEncoding.EncodeToString([]byte(strings.Join(sids, ",")))
+	return p + "." + m.mac(pendingDomain+p)
+}
+
+// ParsePending returns the sids of a pending-revocation cookie value, or nil
+// when it is not one moose signed.
+func (m *Manager) ParsePending(value string) []string {
+	p, mac, ok := strings.Cut(value, ".")
+	if !ok || subtle.ConstantTimeCompare([]byte(mac), []byte(m.mac(pendingDomain+p))) != 1 {
+		return nil
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(p)
+	if err != nil || len(raw) == 0 {
+		return nil
+	}
+	sids := strings.Split(string(raw), ",")
+	if len(sids) > MaxPendingSIDs {
+		return nil
+	}
+	for _, s := range sids {
+		if !ValidSID(s) {
+			return nil
+		}
+	}
+	return sids
 }
 
 // Renew returns a reissued cookie value when more than half the idle window has
