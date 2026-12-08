@@ -86,6 +86,13 @@ terraform -chdir=deploy/terraform/email apply tf.plan
 
 The first apply waits a few minutes on ACM DNS validation.
 
+Routes for the workspace UI: `GET /assets/{proxy+}` goes to moose-approver and
+serves the hashed, embedded web bundle (immutable cache). The JSON APIs need
+no new route: `/connect/api/*` rides `ANY /connect/{proxy+}` (moose-email) and
+`/approve/queue/api/*` plus the history shell ride `ANY /approve/queue/{proxy+}`
+(moose-approver). Until the web bundle ships, `/assets/*` answers 404 from the
+approver. Apply this route before the code that uses it.
+
 ## 5. Secrets, passkey, connectors
 
 1. Store the Google client with the command from
