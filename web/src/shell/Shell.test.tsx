@@ -19,6 +19,7 @@ describe("routeFor", () => {
     expect(routeFor("/approve/queue")).toBe("approvals");
     expect(routeFor("/approve/queue/")).toBe("approvals");
     expect(routeFor("/approve/queue/abc")).toBe("approvals");
+    expect(routeFor("/approve/queue/history")).toBe("approvals");
     expect(routeFor("/connect/google")).toBe("accounts");
     expect(routeFor("/anything")).toBe("accounts");
   });
@@ -34,14 +35,16 @@ describe("Shell", () => {
     expect(tabs[1]?.getAttribute("aria-current")).toBe("page");
   });
 
-  it("leaves Approvals to the server until its workspace lands", () => {
+  it("switches to Approvals in place and keeps the path a hard load would use", () => {
     window.history.replaceState(null, "", "/connect/google");
     render(<Shell />);
-    // Not intercepted: the browser follows the link to the existing queue.
-    const notPrevented = fireEvent.click(screen.getByRole("link", { name: "Approvals" }));
-    expect(notPrevented).toBe(true);
-    expect(window.location.pathname).toBe("/connect/google");
     expect(screen.getByRole("link", { name: "Approvals" }).getAttribute("href")).toBe("/approve/queue");
+    fireEvent.click(screen.getByRole("link", { name: "Approvals" }));
+    expect(window.location.pathname).toBe("/approve/queue");
+    expect(screen.getByRole("link", { name: "Approvals" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("tablist", { name: "Approvals" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("link", { name: "Accounts" }));
+    expect(window.location.pathname).toBe("/connect/google");
   });
 
   it("uses no inline style attributes", () => {

@@ -1,0 +1,263 @@
+import { useEffect, useId, useLayoutEffect, useRef } from "react";
+import { Swatch } from "../accounts/Swatch";
+import { WarningIcon } from "./icons";
+import { paintOf } from "./model";
+import type { ApprovalView, Calendar, Mail, Recipient, Segment, Warning } from "./types";
+
+// Account tint: the derived colors go through the CSSOM, never a style
+// attribute (the page's CSP forbids inline styles), and the server derived them
+// from a validated hex.
+export function useTint(ref: React.RefObject<HTMLElement | null>, v: ApprovalView | undefined, hex?: string) {
+  const t = v?.from?.tokens;
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (t) {
+      el.style.setProperty("--acct-tint", t.tint);
+      el.style.setProperty("--acct-tint-dark", t.tint_dark);
+      el.style.setProperty("--acct-border", t.border);
+      el.style.setProperty("--acct-ring", t.ring);
+    } else if (hex && /^#[0-9a-f]{6}$/i.test(hex)) {
+      el.style.setProperty("--acct-tint", `color-mix(in srgb, ${hex} 10%, var(--surface))`);
+      el.style.setProperty("--acct-tint-dark", `color-mix(in srgb, ${hex} 16%, var(--surface))`);
+      el.style.setProperty("--acct-border", hex);
+      el.style.setProperty("--acct-ring", hex);
+    } else {
+      for (const k of ["--acct-tint", "--acct-tint-dark", "--acct-border", "--acct-ring"]) el.style.removeProperty(k);
+    }
+  }, [ref, t, hex]);
+}
+
+function Diff({ parts }: { parts: Segment[] }) {
+  return (
+    <>
+      {parts.map((s, i) =>
+        s.diff ? (
+          <mark key={i} className="diff">
+            {s.text}
+          </mark>
+        ) : (
+          <span key={i}>{s.text}</span>
+        ),
+      )}
+    </>
+  );
+}
+
+// A look-alike warning compares the two exact strings, names what matched, and
+// is a warning (icon and words), not an error.
+function LookAlike({ w }: { w: Warning }) {
+  return (
+    <div className="warn-card" role="group" aria-label={`Look-alike of ${w.nickname}`}>
+      <p className="warn-title">
+        <WarningIcon /> This account looks like your other account {w.nickname}: {w.reasons.join(", ")}.
+      </p>
+      <dl className="compare">
+        <dt>This account</dt>
+        <dd className="mono">
+          <Diff parts={w.ours} />
+        </dd>
+        <dt>{w.nickname}</dt>
+        <dd className="mono">
+          <Diff parts={w.theirs} />
+        </dd>
+      </dl>
+      {w.shared_name && <p className="hint">Both use the display name {w.shared_name}.</p>}
+    </div>
+  );
+}
+
+function Who({ label, list }: { label: string; list?: Recipient[] }) {
+  if (!list?.length) return null;
+  return (
+    <>
+      <dt>{label}</dt>
+      <dd>
+        <ul className="plain">
+          {list.map((r) => (
+            <li key={r.address}>
+              <span className="mono addr-text">{r.address}</span>
+              {r.flags?.includes("new_recipient") && <span className="tag subtle">New recipient</span>}
+              {r.flags?.filter((f) => f !== "new_recipient").map((f) => (
+                <span key={f} className="tag">
+                  {f.replace(/_/g, " ")}
+                </span>
+              ))}
+            </li>
+          ))}
+        </ul>
+      </dd>
+    </>
+  );
+}
+
+export function MailBody({ mail, label }: { mail: Mail; label?: string }) {
+  return (
+    <section className="mail" aria-label={label ?? "Email"}>
+      <dl className="meta">
+        <dt>From</dt>
+        <dd className="mono addr-text">{mail.from}</dd>
+        <Who label="To" list={mail.to} />
+        <Who label="Cc" list={mail.cc} />
+        <Who label="Bcc" list={mail.bcc} />
+        <dt>Subject</dt>
+        <dd className="subject">{mail.subject || "(no subject)"}</dd>
+      </dl>
+      {mail.semantic && (
+        <p className="hint">This account's mail service rebuilds a message when it sends it. You are approving these fields, not exact bytes.</p>
+      )}
+      {mail.flags?.filter((f) => !f.address).map((f) => (
+        <p key={f.flag} className="warn-title">
+          <WarningIcon /> {f.text}
+        </p>
+      ))}
+      {mail.trust_changes && mail.trust_changes.length > 0 && (
+        <div className="warn-card" role="group" aria-label="Trusted after this">
+          <p className="warn-title">
+            <WarningIcon /> Approving also changes who moose trusts
+          </p>
+          <ul className="plain">
+            {mail.trust_changes.map((c) => (
+              <li key={c.address}>
+                <span className="mono addr-text">{c.address}</span> <span className="tag">{c.to}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <div className="body-text" aria-label="Message body">
+        {mail.body || "(empty message)"}
+      </div>
+    </section>
+  );
+}
+
+function CalendarBody({ cal }: { cal: Calendar }) {
+  return (
+    <section className="cal" aria-label="Calendar event">
+      <p className="cal-headline">{cal.headline}</p>
+      <p className="hint">
+        {cal.role} {cal.target}.
+      </p>
+      <dl className="meta">
+        {cal.rows.map((r) => (
+          <div key={r.label} className="row-pair">
+            <dt>{r.label}</dt>
+            <dd className={r.block ? "body-text" : undefined}>
+              {r.empty ? <span className="muted-text">none</span> : r.value}
+              {r.changed && r.has_was && <span className="was"> (was: {r.was || "none"})</span>}
+              {r.untrusted && <span className="tag subtle">written by someone else</span>}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {cal.recipients.length > 0 && (
+        <>
+          <h4>People who will be emailed</h4>
+          <ul className="plain">
+            {cal.recipients.map((r) => (
+              <li key={r.address}>
+                <span className="mono addr-text">{r.address}</span> {r.name && <span>({r.name}) </span>}
+                {r.external && <span className="tag">outside your domain</span>} <span className="muted-text">{r.note}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
+  );
+}
+
+export interface AckProps {
+  checked: boolean;
+  onChange: (on: boolean) => void;
+}
+
+interface Props {
+  view: ApprovalView;
+  // Reports the digest of the view this instance rendered. Bulk review sends
+  // exactly what was reported.
+  onRendered?: (id: string, sha: string) => void;
+  ack?: AckProps;
+  headingLevel?: 2 | 3;
+}
+
+// ViewBody renders one ApprovalView in full: the sending account (the loudest
+// element), warnings, and every field of the request. Untrusted text is only
+// ever a text node.
+export function ViewBody({ view, onRendered, ack, headingLevel = 2 }: Props) {
+  const H = `h${headingLevel}` as "h2" | "h3";
+  const ackId = useId();
+  const from = view.from;
+  const paint = paintOf(view);
+  useEffect(() => {
+    if (view.id && view.payload_sha256) onRendered?.(view.id, view.payload_sha256);
+  }, [view.id, view.payload_sha256, onRendered]);
+  return (
+    <article className="view" aria-label={view.heading}>
+      {from && (
+        <div className="from" role="group" aria-label={from.region}>
+          {paint && (
+            <Swatch paint={paint} className="swatch-id">
+              {from.monogram}
+            </Swatch>
+          )}
+          <div className="from-text">
+            <p className="eyebrow">{from.eyebrow}</p>
+            <p className="from-addr mono">
+              <strong>{from.local}</strong>@{from.domain}
+            </p>
+            <p className="from-sub">
+              {from.show_nick && from.nickname ? `${from.nickname}, ` : ""}
+              {from.color_name}
+              {from.display_name ? `, ${from.display_name}` : ""}
+            </p>
+            {from.last_sent && <p className="hint">{from.last_sent}</p>}
+          </div>
+        </div>
+      )}
+      <H className="view-heading">{view.heading}</H>
+      {view.message && <p className="hint">{view.message}</p>}
+      {view.warnings?.map((w) => <LookAlike key={w.address} w={w} />)}
+      {view.requires_ack && ack && (
+        <label className="ack" htmlFor={ackId}>
+          <input id={ackId} type="checkbox" checked={ack.checked} onChange={(e) => ack.onChange(e.target.checked)} />
+          <span>I compared these addresses and this is the account I mean to use.</span>
+        </label>
+      )}
+      {view.mail && !view.items && <MailBody mail={view.mail} />}
+      {view.calendar && <CalendarBody cal={view.calendar} />}
+      {view.trust && (
+        <section aria-label="Contacts to trust">
+          <p>Account: {view.trust.account}</p>
+          <ul className="plain">
+            {view.trust.changes.map((c) => (
+              <li key={c.address}>
+                <span className="mono addr-text">{c.address}</span> <span className="tag">{c.to}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {view.items?.map((it, i) => (
+        <div key={it.id} className="batch-item">
+          <h4>
+            Message {i + 1} of {view.items?.length}
+          </h4>
+          <MailBody mail={it.mail} label={`Message ${i + 1}`} />
+        </div>
+      ))}
+    </article>
+  );
+}
+
+// A detail pane that carries its account's tint.
+export function TintedPane({ view, hex, className, children, ...rest }: { view?: ApprovalView; hex?: string; className?: string; children: React.ReactNode } & React.HTMLAttributes<HTMLDivElement>) {
+  const ref = useRef<HTMLDivElement>(null);
+  useTint(ref, view, hex);
+  return (
+    <div ref={ref} className={`tinted ${className ?? ""}`.trim()} {...rest}>
+      {children}
+    </div>
+  );
+}

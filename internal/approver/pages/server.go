@@ -34,6 +34,7 @@ import (
 	"github.com/change-fabric/moose/internal/approver/store"
 	"github.com/change-fabric/moose/internal/approver/view"
 	"github.com/change-fabric/moose/internal/approver/webauthn"
+	"github.com/change-fabric/moose/internal/webui"
 	"github.com/change-fabric/moose/internal/workspace/session"
 )
 
@@ -51,6 +52,10 @@ type Server struct {
 	// passkey sign-in mints and every revocation check goes through. Nil means
 	// nobody is signed in: the queue shows only the sign-in.
 	Guard *session.Guard
+	// Bundle is the built React workspace. With it, a signed-in owner's
+	// GET /approve/queue and GET /approve/queue/history are served the shell;
+	// without one (and for anyone signed out) the Go pages answer.
+	Bundle *webui.Bundle
 	// InsecureCookies drops the Secure flag for http://localhost in dev.
 	InsecureCookies bool
 	Now             func() time.Time
@@ -59,7 +64,8 @@ type Server struct {
 	// store; zero means one second.
 	PollInterval time.Duration
 
-	css string
+	css   string
+	shell http.Handler
 }
 
 const (
@@ -76,6 +82,14 @@ func (s *Server) now() time.Time {
 // Handler serves /approve/r/, /approve/register/ and /approve/queue.
 func (s *Server) Handler() http.Handler {
 	s.css = css()
+	s.shell = nil
+	if s.Bundle != nil {
+		h, err := s.Bundle.Shell()
+		if err != nil {
+			s.logf("workspace shell", err)
+		}
+		s.shell = h
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /approve/r/{id}", s.page)
 	mux.HandleFunc("GET /approve/r/{id}/state", s.state)
@@ -85,6 +99,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /approve/register/{token}/begin", s.registerBegin)
 	mux.HandleFunc("POST /approve/register/{token}/finish", s.registerFinish)
 	mux.HandleFunc("GET /approve/queue", s.queue)
+	// The History tab is the same shell, so a hard load and a client
+	// navigation agree; without a bundle it is the Go queue.
+	mux.HandleFunc("GET /approve/queue/history", s.queue)
 	mux.HandleFunc("POST /approve/queue/login/begin", s.queueLoginBegin)
 	mux.HandleFunc("POST /approve/queue/login/finish", s.queueLoginFinish)
 	mux.HandleFunc("POST /approve/queue/signout", s.queueSignOut)
@@ -662,12 +679,21 @@ var kindLabels = map[string]string{
 	api.KindCalendarInvite: "Calendar invitation", api.KindAccountInviteEnable: "Enable invitations",
 }
 
+// signIn is the passkey sign-in page, the one thing a signed-out visitor sees.
+func (s *Server) signIn(w http.ResponseWriter, r *http.Request) {
+	s.writePage(w, http.StatusUnauthorized, pageView{Title: "Approval queue", Heading: "Approval queue", Body: "login",
+		SignOutPending: s.Guard.PendingSignOut(r)})
+}
+
 // queue lists pending approvals grouped by account (R8). It needs a passkey
 // sign-in first, because the list links to every pending approval.
 func (s *Server) queue(w http.ResponseWriter, r *http.Request) {
 	if !s.queueAuthed(w, r) {
-		s.writePage(w, http.StatusUnauthorized, pageView{Title: "Approval queue", Heading: "Approval queue", Body: "login",
-			SignOutPending: s.Guard.PendingSignOut(r)})
+		s.signIn(w, r)
+		return
+	}
+	if s.shell != nil {
+		s.shell.ServeHTTP(w, r)
 		return
 	}
 	open, err := s.Store.ListOpen(r.Context(), s.Owner)

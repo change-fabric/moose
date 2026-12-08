@@ -1,5 +1,6 @@
 import type { MouseEvent, ReactNode } from "react";
 import { Accounts } from "../accounts/Accounts";
+import { Approvals } from "../approvals/Approvals";
 import { ChecklistIcon, UserIcon } from "./icons";
 import { ROUTES, type RouteName, useRoute } from "./router";
 
@@ -11,9 +12,9 @@ const TABS: { name: RouteName; label: string; icon: ReactNode }[] = [
 // The rail (at 768px and up) and the bottom tabs (below) are one nav element;
 // CSS moves it. The active tab is marked by accent text and a heavier label,
 // with aria-current, and never by a pill.
-// Tabs whose page this shell renders. Approvals is still the server-rendered
-// queue until its workspace lands, so that link is a normal navigation.
-const CLIENT_ROUTES: RouteName[] = ["accounts"];
+// Both tabs are rendered by this shell, so a click switches in place. Each tab
+// loads its own data from its own API, so moving between them needs no reload.
+const CLIENT_ROUTES: RouteName[] = ["accounts", "approvals"];
 
 export function Shell() {
   const [route, go] = useRoute();
@@ -38,8 +39,8 @@ export function Shell() {
           </a>
         ))}
       </nav>
-      <main className="shell-main">
-        {route === "accounts" ? <Accounts /> : <h1>Approvals</h1>}
+      <main className={route === "approvals" ? "shell-main full" : "shell-main"}>
+        {route === "accounts" ? <Accounts /> : <Approvals />}
       </main>
     </div>
   );

@@ -179,7 +179,9 @@ func (w *wiring) handler() http.Handler {
 	})
 	// The embedded web bundle: hashed, immutable, gzip-negotiated files for the
 	// workspace shell. Public by design; it holds no data.
-	if bundle, err := webui.Embedded(); err == nil {
+	var bundle *webui.Bundle
+	if b, err := webui.Embedded(); err == nil {
+		bundle = b
 		mux.Handle("GET /assets/{name}", bundle.Assets())
 	} else {
 		w.log.Error("moose-approver: web bundle unavailable", "err", err)
@@ -201,7 +203,7 @@ func (w *wiring) handler() http.Handler {
 	}
 	mux.Handle("/approve/", (&pages.Server{
 		Store: w.store, WebAuthn: w.wa, Signer: w.signer, RPID: w.cfg.RPID, Origin: w.cfg.Origin,
-		Owner: w.cfg.Owner, Guard: guard, InsecureCookies: insecure, Log: w.log,
+		Owner: w.cfg.Owner, Guard: guard, Bundle: bundle, InsecureCookies: insecure, Log: w.log,
 	}).Handler())
 	if guard == nil {
 		return mux
