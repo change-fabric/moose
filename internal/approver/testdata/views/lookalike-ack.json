@@ -1,0 +1,111 @@
+{
+  "version": 1,
+  "id": "apr_lookalike",
+  "kind": "email-send",
+  "workspace": true,
+  "state": "pending",
+  "title": "Approve email",
+  "heading": "Approve this email",
+  "verb": "Approve \u0026 send",
+  "payload_sha256": "4495e838f5f6e3e4311dec8b9f79d01a8f72fb2c5135b25b30aa9529fc73c51a",
+  "expires_at": "2026-03-01T13:00:00Z",
+  "needs_from": true,
+  "requires_ack": true,
+  "from": {
+    "account_id": "acc_work",
+    "nickname": "Work",
+    "address": "alice@example.com",
+    "local": "alice",
+    "domain": "example.com",
+    "display_name": "Alice Doe",
+    "monogram": "W",
+    "color": "#4269b1",
+    "color_name": "Blue",
+    "pattern": "solid",
+    "tokens": {
+      "ink": "#ffffff",
+      "tint": "#e8edf6",
+      "tint_dark": "#1d232f",
+      "border": "#849ecc",
+      "ring": "#5175b7",
+      "overlay": "#000000"
+    },
+    "show_nick": true,
+    "eyebrow": "Sending from",
+    "region": "Sending account: Work, alice@example.com, colour Blue",
+    "confirm_label": "Send from Work (alice@example.com)"
+  },
+  "warnings": [
+    {
+      "nickname": "Typo",
+      "address": "alice@exarnple.com",
+      "reasons": [
+        "similar email address",
+        "look-alike characters"
+      ],
+      "ours": [
+        {
+          "text": "alice@exa"
+        },
+        {
+          "text": "m",
+          "diff": true
+        },
+        {
+          "text": "ple.com"
+        }
+      ],
+      "theirs": [
+        {
+          "text": "alice@exa"
+        },
+        {
+          "text": "rn",
+          "diff": true
+        },
+        {
+          "text": "ple.com"
+        }
+      ]
+    },
+    {
+      "nickname": "Namesake",
+      "address": "totally.different@elsewhere.example",
+      "reasons": [
+        "same display name"
+      ],
+      "shared_name": "Alice Doe",
+      "ours": [
+        {
+          "text": "alice@example.com"
+        }
+      ],
+      "theirs": [
+        {
+          "text": "totally.different@elsewhere.example"
+        }
+      ]
+    }
+  ],
+  "mail": {
+    "from": "alice@example.com",
+    "to": [
+      {
+        "address": "bob@elsewhere.example",
+        "flags": [
+          "new_recipient"
+        ]
+      }
+    ],
+    "subject": "Friday",
+    "body": "Hello Bob,\n\nSee you Friday.\n",
+    "flags": [
+      {
+        "flag": "new_recipient",
+        "address": "bob@elsewhere.example",
+        "text": "New recipient: bob@elsewhere.example"
+      }
+    ],
+    "rfc822_sha256": "dca31056ec2c89d73cd83b5fb3601b63fc28721f2dca510662ee3a1bf50bfeed"
+  }
+}

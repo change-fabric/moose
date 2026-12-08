@@ -75,7 +75,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		Name: loginCookie, Value: handle, Path: LoginPath, MaxAge: int(TxnTTL / time.Second),
 		HttpOnly: true, Secure: !s.d.InsecureCookies, SameSite: http.SameSiteLaxMode,
 	})
-	s.waitPage(w, "moose dashboard", host, resp.ApprovalURL, "You are signing in to the moose dashboard to connect email accounts.", LoginPollPath, LoginContinuePath)
+	s.waitPage(w, "moose dashboard", host, resp.ApprovalURL, resp.RequestID, wantSHA, "You are signing in to the moose dashboard to connect email accounts.", LoginPollPath, LoginContinuePath)
 }
 
 // loginPoll completes a dashboard login once the approver has approved it and

@@ -2,13 +2,14 @@
 // approval page for each request, the passkey enrollment page and the approval
 // queue.
 //
-// A page shows the exact thing being approved. For mail that is the headers,
-// recipients with soft flags, the plain-text body and the RFC822 sha256,
-// rendered from the sealed preview; the account address in the FROM banner
-// comes from the signed payload. Sending kinds put the banner first and make
-// the owner tap the confirm button naming the account before the passkey prompt:
-// the tap is a conditional write on the request row, and an assertion for such
-// a request is refused until it is recorded.
+// A page shows the exact thing being approved. It renders from the ApprovalView
+// (package view), the same JSON the approvals workspace reads: for mail the
+// headers, recipients with soft flags, the plain-text body and the RFC822
+// sha256, from the sealed preview; the account address in the FROM banner comes
+// from the signed payload. Sending kinds put the banner first. The page echoes
+// the payload hash it rendered, and the sending account shown, on begin;
+// approving records the FROM confirmation in the same write that stores the
+// challenge, and an assertion is refused unless it is recorded.
 package pages
 
 import (
@@ -31,6 +32,7 @@ import (
 	"github.com/change-fabric/moose/internal/approver/api"
 	"github.com/change-fabric/moose/internal/approver/receipt"
 	"github.com/change-fabric/moose/internal/approver/store"
+	"github.com/change-fabric/moose/internal/approver/view"
 	"github.com/change-fabric/moose/internal/approver/webauthn"
 	"github.com/change-fabric/moose/internal/workspace/session"
 )
@@ -77,7 +79,6 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /approve/r/{id}", s.page)
 	mux.HandleFunc("GET /approve/r/{id}/state", s.state)
-	mux.HandleFunc("POST /approve/r/{id}/from", s.confirmFrom)
 	mux.HandleFunc("POST /approve/r/{id}/begin", s.begin)
 	mux.HandleFunc("POST /approve/r/{id}/finish", s.finish)
 	mux.HandleFunc("GET /approve/register/{token}", s.registerPage)
@@ -149,48 +150,6 @@ func (s *Server) sameOrigin(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-func stateHeading(status string) (heading, msg string) {
-	switch status {
-	case store.StatusApproved:
-		return "Approved", "This request was approved. You can close this page."
-	case store.StatusDenied:
-		return "Denied", "This request was denied. Nothing was sent or changed."
-	case store.StatusExpired:
-		return "Expired", "This request expired before it was decided. Ask for a new one."
-	case store.StatusConsumed:
-		return "Already used", "This approval has been used. It cannot be used again."
-	}
-	return "Not available", "This request cannot be decided."
-}
-
-// ---- approval page ----
-
-func softFlagText(f api.SoftFlag) string {
-	label := map[string]string{
-		"new_recipient": "New recipient", "external_domain": "External domain",
-		"bcc": "Bcc recipient", "many_recipients": "More than 10 recipients",
-		"reply_account_differs": "Reply from a different account than the one that received the message",
-	}[f.Flag]
-	if label == "" {
-		label = f.Flag
-	}
-	if f.Address != "" {
-		return label + ": " + f.Address
-	}
-	return label
-}
-
-func sendViewOf(pv api.Preview, p api.EmailSendPayload) *sendView {
-	v := &sendView{SHA: p.RFC822SHA256, Trust: p.TrustChanges, Semantic: pv.SemanticMatch}
-	if m := pv.Message; m != nil {
-		v.From, v.Subject, v.Body, v.To, v.Cc, v.Bcc = m.From, m.Subject, m.Body, m.To, m.Cc, m.Bcc
-	}
-	for _, f := range p.SoftFlags {
-		v.Flags = append(v.Flags, softFlagText(f))
-	}
-	return v
-}
-
 func (s *Server) loadPreview(r *http.Request, req store.Request) (api.Preview, error) {
 	raw, err := s.Store.Preview(r.Context(), req)
 	if err != nil {
@@ -203,7 +162,7 @@ func (s *Server) loadPreview(r *http.Request, req store.Request) (api.Preview, e
 func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	req, err := s.Store.Fresh(r.Context(), r.PathValue("id"), s.now())
 	if errors.Is(err, store.ErrNotFound) {
-		s.writePage(w, http.StatusNotFound, pageView{Title: "Approval not found", Heading: "Not found", Message: "This approval link is not valid."})
+		s.writePage(w, http.StatusNotFound, approvalPage(view.NotFound()))
 		return
 	}
 	if err != nil {
@@ -211,125 +170,33 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	v := pageView{Kind: req.Kind, Title: "Approval request", Heading: "Approval request"}
-	if c := r.URL.Query().Get("continue"); req.Kind == api.KindDashboardSession && api.SignInContinuePaths[c] {
-		v.Continue = c
-	}
-	if req.Status != store.StatusPending {
-		v.Heading, v.Message = stateHeading(req.Status)
-		switch {
-		case req.Status == store.StatusApproved && v.Continue != "":
-			v.Message = "This sign-in was approved. Continuing the sign-in."
-		case req.Status == store.StatusDenied && req.Kind == api.KindDashboardSession:
-			// A denied sign-in never forwards: the continue page would only
-			// report the denial, and no session exists to continue into.
-			v.Heading, v.Message, v.Continue = "Sign-in denied", "No session was created. Start the sign-in again from the application or the moose sign-in page.", ""
-		default:
-			v.Continue = ""
-		}
-		v.Title = v.Heading
-		s.writePage(w, http.StatusOK, v)
-		return
-	}
-	pv, err := s.loadPreview(r, req)
+	av, err := view.Build(r.Context(), s.Store, req, s.now())
 	if err != nil {
-		v.Heading, v.Message = "Preview unavailable", "The preview for this request is no longer available, so it cannot be approved. Ask for a new request."
-		v.Continue = ""
-		s.writePage(w, http.StatusOK, v)
-		return
-	}
-	parsed, err := api.ParsePayload(req.Kind, req.Payload)
-	if err != nil {
-		s.logf("stored payload", err)
+		s.logf("view", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	v.Pending = true
-	v.Expires = req.Expires.UTC().Format("15:04:05 UTC")
-	v.NeedsFrom = api.FromKinds(req.Kind)
-	v.Confirmed = req.FromConfirmedAt != nil
-	if v.NeedsFrom {
-		b := newBanner(pv, req.FromAddress, req.Kind, s.now())
-		v.Banner = &b
+	v := approvalPage(av)
+	if c := r.URL.Query().Get("continue"); req.Kind == api.KindDashboardSession && api.SignInContinuePaths[c] {
+		v.Continue = c
 	}
-	switch req.Kind {
-	case api.KindEmailSend:
-		v.Title, v.Heading, v.Body = "Approve email", "Approve this email", "send"
-		v.Send = sendViewOf(pv, *parsed.Email)
-		v.Send.RequestID = req.ID
-	case api.KindAccountSendEnable:
-		v.Title, v.Heading, v.Body = "Enable sending", "Enable sending from this account", "enable"
-	case api.KindCalendarInvite:
-		v.Body, v.Invite = "invite", newInviteView(*parsed.Invite)
-		switch parsed.Invite.Operation {
-		case api.CalOpCreate:
-			v.Title, v.Heading = "Approve invitation", "Approve this invitation"
-		case api.CalOpUpdate:
-			v.Title, v.Heading = "Approve event update", "Approve this event update"
+	if !v.Pending {
+		switch {
+		case av.State == view.StateApproved && v.Continue != "":
+			v.Message = "This sign-in was approved. Continuing the sign-in."
+		case av.State == view.StateDenied && req.Kind == api.KindDashboardSession:
+			// A denied sign-in never forwards: the continue page would only
+			// report the denial, and no session exists to continue into.
+			v.Heading, v.Message, v.Continue = "Sign-in denied", "No session was created. Start the sign-in again from the application or the moose sign-in page.", ""
+			v.Title = v.Heading
 		default:
-			v.Title, v.Heading = "Approve cancellation", "Approve this cancellation"
+			v.Continue = ""
 		}
-	case api.KindAccountInviteEnable:
-		v.Title, v.Heading, v.Body = "Enable invitations", "Enable invitations from this account", "inviteenable"
-	case api.KindContactTrustBatch:
-		v.Title, v.Heading, v.Body = "Trust contacts", "Trust these addresses", "trust"
-		v.Trust = parsed.Trust.Changes
-		v.Account = pv.Nickname
-		if v.Account == "" {
-			v.Account = parsed.Trust.AccountID
-		}
-	case api.KindDashboardSession:
-		v.Title, v.Heading, v.Body = "Sign in", "Sign in to moose", "dashboard"
-		v.Dashboard = parsed.Dashboard
-	case api.KindEmailSendBatch:
-		v.Title, v.Heading, v.Body = "Approve batch", fmt.Sprintf("Approve %d emails from one account", len(parsed.Batch.Items)), "batch"
-		for _, it := range parsed.Batch.Items {
-			child, err := s.Store.Fresh(r.Context(), it.RequestID, s.now())
-			cpv, perr := api.Preview{}, error(nil)
-			if err == nil && child.Status == store.StatusPending {
-				cpv, perr = s.loadPreview(r, child)
-			}
-			if err != nil || child.Status != store.StatusPending || perr != nil {
-				v.Pending, v.Banner, v.Body = false, nil, ""
-				v.Heading, v.Message = "Batch not available", "One of the messages in this batch is no longer pending, so the batch cannot be approved. Ask for a new request."
-				break
-			}
-			cp, _ := api.ParsePayload(api.KindEmailSend, child.Payload)
-			v.Items = append(v.Items, batchItemView{ID: child.ID, Send: sendViewOf(cpv, *cp.Email)})
-		}
+	}
+	if av.State == view.StatePreviewUnavailable || av.State == view.StateBatchUnavailable {
+		v.Continue = ""
 	}
 	s.writePage(w, http.StatusOK, v)
-}
-
-// ---- FROM tap ----
-
-func (s *Server) confirmFrom(w http.ResponseWriter, r *http.Request) {
-	if !s.sameOrigin(w, r) {
-		return
-	}
-	req, err := s.Store.Fresh(r.Context(), r.PathValue("id"), s.now())
-	if errors.Is(err, store.ErrNotFound) {
-		jsonErr(w, http.StatusNotFound, "not_found", "")
-		return
-	}
-	if err != nil {
-		jsonErr(w, http.StatusInternalServerError, "internal", "")
-		return
-	}
-	if !api.FromKinds(req.Kind) {
-		jsonErr(w, http.StatusBadRequest, "no_sender", "this request has no sending account")
-		return
-	}
-	if req.Status != store.StatusPending {
-		jsonErr(w, http.StatusConflict, "not_pending", "request is "+req.Status)
-		return
-	}
-	got, err := s.Store.ConfirmFrom(r.Context(), req.ID, s.now())
-	if err != nil {
-		jsonErr(w, http.StatusConflict, "not_pending", err.Error())
-		return
-	}
-	jsonOut(w, http.StatusOK, map[string]any{"confirmed_at": got.FromConfirmedAt})
 }
 
 // ---- assertion ceremony ----
@@ -393,16 +260,81 @@ func digestFor(req store.Request, action string, drops []string) (string, error)
 	return req.PayloadSHA256, nil
 }
 
+// errChanged is returned from inside the write that begins an approval when
+// the request is no longer what the client rendered.
+var errChanged = errors.New("request changed")
+
+const changedMsg = "This request changed. Review it again."
+
+// liveItems is what the client must have rendered for req: the request itself
+// and, for a batch, each of its messages, each with its payload hash as it is
+// now. ok is false when a batch message is gone or no longer pending.
+func (s *Server) liveItems(r *http.Request, req store.Request) (items []store.BoundItem, ok bool, err error) {
+	items = []store.BoundItem{{ID: req.ID, PayloadSHA256: req.PayloadSHA256}}
+	if req.Kind != api.KindEmailSendBatch {
+		return items, true, nil
+	}
+	parsed, err := api.ParsePayload(req.Kind, req.Payload)
+	if err != nil {
+		return nil, false, err
+	}
+	for _, it := range parsed.Batch.Items {
+		child, err := s.Store.Fresh(r.Context(), it.RequestID, s.now())
+		if errors.Is(err, store.ErrNotFound) || (err == nil && child.Status != store.StatusPending) {
+			return nil, false, nil
+		}
+		if err != nil {
+			return nil, false, err
+		}
+		items = append(items, store.BoundItem{ID: child.ID, PayloadSHA256: child.PayloadSHA256})
+	}
+	return items, true, nil
+}
+
+// sameItems reports whether a and b name the same requests with the same
+// hashes, in any order and without repeats.
+func sameItems(a, b []store.BoundItem) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	want := make(map[string]string, len(b))
+	for _, it := range b {
+		want[it.ID] = it.PayloadSHA256
+	}
+	if len(want) != len(b) {
+		return false
+	}
+	seen := make(map[string]bool, len(a))
+	for _, it := range a {
+		sha, ok := want[it.ID]
+		if !ok || sha != it.PayloadSHA256 || sha == "" || seen[it.ID] {
+			return false
+		}
+		seen[it.ID] = true
+	}
+	return true
+}
+
+// begin starts a passkey ceremony. The client says what it rendered (items,
+// from the ApprovalView) and, to approve a request that acts from an account,
+// which sender account it showed (confirm_from, D7). Nothing is recorded and no
+// challenge is issued unless both still match the live request.
 func (s *Server) begin(w http.ResponseWriter, r *http.Request) {
 	if !s.sameOrigin(w, r) {
 		return
 	}
 	var in struct {
-		Action string   `json:"action"`
-		Drop   []string `json:"drop"`
+		Action      string            `json:"action"`
+		Drop        []string          `json:"drop"`
+		Items       []store.BoundItem `json:"items"`
+		ConfirmFrom []string          `json:"confirm_from"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, maxBody)).Decode(&in); err != nil || (in.Action != webauthn.PurposeApprove && in.Action != webauthn.PurposeDeny) {
 		jsonErr(w, http.StatusBadRequest, "bad_request", "action must be approve or deny")
+		return
+	}
+	if len(in.Items) == 0 {
+		jsonErr(w, http.StatusBadRequest, "items_required", "items must list the request and its payload_sha256 as rendered")
 		return
 	}
 	req, err := s.Store.Fresh(r.Context(), r.PathValue("id"), s.now())
@@ -418,15 +350,33 @@ func (s *Server) begin(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusConflict, "not_pending", "request is "+req.Status)
 		return
 	}
+	live, ok, err := s.liveItems(r, req)
+	if err != nil {
+		s.logf("begin items", err)
+		jsonErr(w, http.StatusInternalServerError, "internal", "")
+		return
+	}
+	if !ok || !sameItems(in.Items, live) {
+		jsonErr(w, http.StatusConflict, "changed", changedMsg)
+		return
+	}
+	confirm := in.Action == webauthn.PurposeApprove && api.FromKinds(req.Kind)
 	if in.Action == webauthn.PurposeApprove {
 		if ok, _ := s.Store.HasPreview(r.Context(), req.ID); !ok {
 			jsonErr(w, http.StatusConflict, "preview_unavailable", "the preview is gone, so this cannot be approved")
 			return
 		}
-		if api.FromKinds(req.Kind) && req.FromConfirmedAt == nil {
-			jsonErr(w, http.StatusConflict, "from_not_confirmed", "tap the Send from button first")
-			return
-		}
+	}
+	switch {
+	case confirm && len(in.ConfirmFrom) == 0:
+		jsonErr(w, http.StatusConflict, "from_not_confirmed", "approving needs confirm_from: the sending account that was shown")
+		return
+	case confirm && (len(in.ConfirmFrom) != 1 || in.ConfirmFrom[0] != req.AccountID || req.AccountID == ""):
+		jsonErr(w, http.StatusConflict, "from_mismatch", "the sending account shown is not this request's sending account")
+		return
+	case !confirm && len(in.ConfirmFrom) > 0:
+		jsonErr(w, http.StatusBadRequest, "from_mismatch", "this decision confirms no sending account")
+		return
 	}
 	if in.Action == webauthn.PurposeDeny {
 		in.Drop = nil
@@ -436,19 +386,29 @@ func (s *Server) begin(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusBadRequest, "bad_drop", err.Error())
 		return
 	}
-	assertion, err := s.WebAuthn.BeginAssertion(r.Context(), req.Owner, webauthn.Binding{
-		Purpose: in.Action, RequestID: req.ID, PayloadSHA256: digest, Drops: in.Drop,
-	})
-	if errors.Is(err, webauthn.ErrNoCredential) {
-		jsonErr(w, http.StatusConflict, "no_passkey", "no passkey is enrolled; run moose-approver enroll")
-		return
+	b := webauthn.Binding{Purpose: in.Action, RequestID: req.ID, PayloadSHA256: digest, Drops: in.Drop, Items: in.Items}
+	if confirm {
+		b.ConfirmFrom = func(cur store.Request) error {
+			if cur.PayloadSHA256 != req.PayloadSHA256 || cur.AccountID != req.AccountID {
+				return errChanged
+			}
+			return nil
+		}
 	}
-	if err != nil {
+	assertion, err := s.WebAuthn.BeginAssertion(r.Context(), req.Owner, b)
+	switch {
+	case errors.Is(err, webauthn.ErrNoCredential):
+		jsonErr(w, http.StatusConflict, "no_passkey", "no passkey is enrolled; run moose-approver enroll")
+	case errors.Is(err, errChanged):
+		jsonErr(w, http.StatusConflict, "changed", changedMsg)
+	case errors.Is(err, store.ErrInvalidTransition), errors.Is(err, store.ErrExpired):
+		jsonErr(w, http.StatusConflict, "not_pending", err.Error())
+	case err != nil:
 		s.logf("begin", err)
 		jsonErr(w, http.StatusInternalServerError, "internal", "")
-		return
+	default:
+		jsonOut(w, http.StatusOK, assertion)
 	}
-	jsonOut(w, http.StatusOK, assertion)
 }
 
 func (s *Server) finish(w http.ResponseWriter, r *http.Request) {
@@ -486,6 +446,15 @@ func (s *Server) finish(w http.ResponseWriter, r *http.Request) {
 		}
 		if c.PayloadSHA256 != want {
 			return errors.New("challenge was issued for another payload")
+		}
+		// What the client rendered, bound at begin, must still be what the
+		// live rows say.
+		live, ok, err := s.liveItems(r, req)
+		if err != nil {
+			return err
+		}
+		if !ok || !sameItems(c.Items, live) {
+			return errors.New("request changed since it was shown")
 		}
 		return nil
 	})
@@ -710,7 +679,7 @@ func (s *Server) queue(w http.ResponseWriter, r *http.Request) {
 						g.Address = pv.FromAddress
 					}
 					look := palette.Resolve(pv.Color, pv.Pattern, pv.ColorIndex)
-					g.Class, g.Rule, g.ColorName = fmt.Sprintf("ag%d", g.N), accountRule(fmt.Sprintf("ag%d", g.N), look), look.Name
+					g.Class, g.Rule, g.ColorName = fmt.Sprintf("ag%d", g.N), accountRule(fmt.Sprintf("ag%d", g.N), look.Hex, view.TokensOf(look)), look.Name
 					g.PatternClass = "pat-" + look.Pattern
 				}
 			}
@@ -733,7 +702,7 @@ func (s *Server) queue(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		g.Rows = append(g.Rows, queueRow{
-			Label: kindLabels[req.Kind], Detail: detail, URL: "/approve/r/" + req.ID, Age: since(now, req.Created) + " old",
+			Label: kindLabels[req.Kind], Detail: detail, URL: "/approve/r/" + req.ID, Age: view.Since(now, req.Created) + " old",
 		})
 	}
 	sort.SliceStable(order, func(i, j int) bool { return (order[i] == "") != (order[j] == "") && order[j] == "" })
@@ -748,8 +717,8 @@ func (s *Server) queue(w http.ResponseWriter, r *http.Request) {
 // rules is the per-account CSS for the banner and queue swatches on a page.
 func rules(v pageView) template.CSS {
 	var b strings.Builder
-	if v.Banner != nil {
-		b.WriteString(string(v.Banner.Rule))
+	if v.Pending && v.V.From != nil {
+		b.WriteString(string(accountRule("ab", v.V.From.Color, v.V.From.Tokens)))
 	}
 	for _, g := range v.Groups {
 		b.WriteString(string(g.Rule))

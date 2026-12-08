@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "id": "apr_semantic",
+  "kind": "email-send",
+  "workspace": true,
+  "state": "pending",
+  "title": "Approve email",
+  "heading": "Approve this email",
+  "verb": "Approve \u0026 send",
+  "payload_sha256": "059ce11d763cf54bb58a5030dcd908cd21d6cf0f1437b42626ab8ab798624deb",
+  "expires_at": "2026-03-01T13:00:00Z",
+  "needs_from": true,
+  "requires_ack": false,
+  "from": {
+    "account_id": "acc_ms",
+    "nickname": "Contoso",
+    "address": "alice@contoso.example",
+    "local": "alice",
+    "domain": "contoso.example",
+    "display_name": "Alice Doe",
+    "monogram": "C",
+    "color": "#287f79",
+    "color_name": "Teal",
+    "pattern": "dots",
+    "tokens": {
+      "ink": "#ffffff",
+      "tint": "#e5f0ef",
+      "tint_dark": "#1a2528",
+      "border": "#73aca8",
+      "ring": "#287f79",
+      "overlay": "#000000"
+    },
+    "show_nick": true,
+    "eyebrow": "Sending from",
+    "region": "Sending account: Contoso, alice@contoso.example, colour Teal",
+    "confirm_label": "Send from Contoso (alice@contoso.example)"
+  },
+  "mail": {
+    "from": "alice@contoso.example",
+    "to": [
+      {
+        "address": "bob@contoso.example",
+        "flags": [
+          "new_recipient"
+        ]
+      }
+    ],
+    "subject": "Friday",
+    "body": "Hello Bob,\n\nSee you Friday.\n",
+    "flags": [
+      {
+        "flag": "new_recipient",
+        "address": "bob@contoso.example",
+        "text": "New recipient: bob@contoso.example"
+      }
+    ],
+    "semantic": true,
+    "rfc822_sha256": "7f7108a7bccd0d442fc8f60f5ba44956ebecb26773e9bb4996bd124e3990940d"
+  }
+}

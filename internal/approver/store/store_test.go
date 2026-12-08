@@ -329,13 +329,13 @@ func TestApproveNeedsRecordedFromTap(t *testing.T) {
 		if r, _ := e.st.GetRequest(ctx, "apr_1"); r.Status != store.StatusPending || r.Receipt != nil {
 			t.Fatalf("a refused approval changed the request: %+v", r)
 		}
-		first, err := e.st.ConfirmFrom(ctx, "apr_1", now)
+		first, err := confirmFrom(e, "apr_1", "chal-1", now, nil)
 		if err != nil || first.FromConfirmedAt == nil {
-			t.Fatalf("ConfirmFrom: %v %v", first.FromConfirmedAt, err)
+			t.Fatalf("confirm: %v %v", first.FromConfirmedAt, err)
 		}
-		again, err := e.st.ConfirmFrom(ctx, "apr_1", now.Add(time.Minute))
+		again, err := confirmFrom(e, "apr_1", "chal-2", now.Add(time.Minute), nil)
 		if err != nil || !again.FromConfirmedAt.Equal(*first.FromConfirmedAt) {
-			t.Fatalf("a second tap moved the recorded time: %v vs %v", again.FromConfirmedAt, first.FromConfirmedAt)
+			t.Fatalf("a second confirmation moved the recorded time: %v vs %v", again.FromConfirmedAt, first.FromConfirmedAt)
 		}
 		if _, err := e.st.Approve(ctx, "apr_1", now, true, signFn(t, signer(t), now)); err != nil {
 			t.Fatal(err)
@@ -444,7 +444,7 @@ func TestApproveBatchApprovesKeptAndDeniesDropped(t *testing.T) {
 			create(t, e, id, "k-"+id, "email-send")
 		}
 		create(t, e, "apr_batch", "kb", "email-send-batch")
-		if _, err := e.st.ConfirmFrom(ctx, "apr_batch", now); err != nil {
+		if _, err := confirmFrom(e, "apr_batch", "chal-batch", now, nil); err != nil {
 			t.Fatal(err)
 		}
 		_, err := e.st.ApproveBatch(ctx, "apr_batch", now, []string{"apr_a", "apr_c"}, []string{"apr_b"},
@@ -482,7 +482,7 @@ func TestApproveBatchIsAtomic(t *testing.T) {
 		now := e.clk.now()
 		create(t, e, "apr_a", "ka", "email-send")
 		create(t, e, "apr_batch", "kb", "email-send-batch")
-		_, _ = e.st.ConfirmFrom(ctx, "apr_batch", now)
+		_, _ = confirmFrom(e, "apr_batch", "chal-batch", now, nil)
 		// One item was already decided elsewhere.
 		create(t, e, "apr_b", "kb2", "email-send")
 		_, _ = e.st.Deny(ctx, "apr_b", now)
@@ -514,6 +514,46 @@ func TestListOpenReturnsOnlyPendingAndApproved(t *testing.T) {
 		}
 		if other, _ := e.st.ListOpen(ctx, "someone-else"); len(other) != 0 {
 			t.Fatal("ListOpen leaked another owner's requests")
+		}
+	})
+}
+
+// confirmFrom records the FROM confirmation the way begin does: in the write
+// that stores an approve challenge.
+func confirmFrom(e env, id, chal string, now time.Time, check func(store.Request) error) (store.Request, error) {
+	if check == nil {
+		check = func(store.Request) error { return nil }
+	}
+	return e.st.PutChallengeConfirmingFrom(context.Background(), store.Challenge{
+		Hash: chal, Purpose: "approve", Owner: "pat", RequestID: id, PayloadSHA256: "x", Expires: now.Add(store.ChallengeTTL),
+	}, now, check)
+}
+
+// The confirmation and the challenge are one write: a refused check records no
+// confirmation and stores no challenge, and an accepted one does both.
+func TestPutChallengeConfirmingFromIsAtomic(t *testing.T) {
+	backends(t, func(t *testing.T, e env) {
+		ctx := context.Background()
+		now := e.clk.now()
+		create(t, e, "apr_1", "k", "email-send")
+		errStale := errors.New("stale")
+		if _, err := confirmFrom(e, "apr_1", "chal-no", now, func(store.Request) error { return errStale }); !errors.Is(err, errStale) {
+			t.Fatalf("a refused check: %v", err)
+		}
+		if r, _ := e.st.GetRequest(ctx, "apr_1"); r.FromConfirmedAt != nil {
+			t.Fatal("a refused begin recorded the FROM confirmation")
+		}
+		if _, err := e.st.TakeChallenge(ctx, "chal-no", now); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("a refused begin stored a challenge: %v", err)
+		}
+		if _, err := confirmFrom(e, "apr_1", "chal-yes", now, nil); err != nil {
+			t.Fatal(err)
+		}
+		if r, _ := e.st.GetRequest(ctx, "apr_1"); r.FromConfirmedAt == nil {
+			t.Fatal("an accepted begin did not record the FROM confirmation")
+		}
+		if c, err := e.st.TakeChallenge(ctx, "chal-yes", now); err != nil || c.RequestID != "apr_1" {
+			t.Fatalf("an accepted begin stored no challenge: %+v %v", c, err)
 		}
 	})
 }

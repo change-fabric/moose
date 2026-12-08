@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "id": "apr_batch",
+  "kind": "email-send-batch",
+  "workspace": true,
+  "state": "pending",
+  "title": "Approve batch",
+  "heading": "Approve 2 emails from one account",
+  "verb": "Approve \u0026 send",
+  "payload_sha256": "669a34d021abe6c00213214f750b5f65dd420cdc17a64085164fc75fa4c9f53b",
+  "expires_at": "2026-03-01T13:00:00Z",
+  "needs_from": true,
+  "requires_ack": false,
+  "from": {
+    "account_id": "acc_work",
+    "nickname": "Work",
+    "address": "alice@example.com",
+    "local": "alice",
+    "domain": "example.com",
+    "display_name": "Alice Doe",
+    "monogram": "W",
+    "color": "#4269b1",
+    "color_name": "Blue",
+    "pattern": "solid",
+    "tokens": {
+      "ink": "#ffffff",
+      "tint": "#e8edf6",
+      "tint_dark": "#1d232f",
+      "border": "#849ecc",
+      "ring": "#5175b7",
+      "overlay": "#000000"
+    },
+    "show_nick": true,
+    "eyebrow": "Sending from",
+    "region": "Sending account: Work, alice@example.com, colour Blue",
+    "confirm_label": "Send from Work (alice@example.com)"
+  },
+  "items": [
+    {
+      "id": "apr_batch_one",
+      "payload_sha256": "00627f5688e6142a9e6daa83172920cffc0c5a5dcc228ef24010f1cdbcc4c3d5",
+      "mail": {
+        "from": "alice@example.com",
+        "to": [
+          {
+            "address": "one@elsewhere.example",
+            "flags": [
+              "new_recipient"
+            ]
+          }
+        ],
+        "subject": "Friday",
+        "body": "Body of one\n",
+        "flags": [
+          {
+            "flag": "new_recipient",
+            "address": "one@elsewhere.example",
+            "text": "New recipient: one@elsewhere.example"
+          }
+        ],
+        "rfc822_sha256": "0c33a7ddbbd0f1122c56d70251ebaec60595f7219ba29cd84f37c3d2c4196088"
+      }
+    },
+    {
+      "id": "apr_batch_two",
+      "payload_sha256": "7a464de70e44e8c9cf14b11cd17abb459e66a716b898f144345399dda9618ff9",
+      "mail": {
+        "from": "alice@example.com",
+        "to": [
+          {
+            "address": "two@elsewhere.example",
+            "flags": [
+              "new_recipient"
+            ]
+          }
+        ],
+        "subject": "Friday",
+        "body": "Body of two\n",
+        "flags": [
+          {
+            "flag": "new_recipient",
+            "address": "two@elsewhere.example",
+            "text": "New recipient: two@elsewhere.example"
+          }
+        ],
+        "rfc822_sha256": "7cc1022670cdb7534538bf93ba7d703989b0728bd3720283f64c45a8825fd526"
+      }
+    }
+  ]
+}

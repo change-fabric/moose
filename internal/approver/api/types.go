@@ -45,7 +45,7 @@ var SignInContinuePaths = map[string]bool{"/authorize/continue": true, "/connect
 const MaxBatchItems = 25
 
 // FromKinds are the kinds whose page leads with the FROM banner and needs the
-// recorded "Send from this account" tap before an assertion is accepted. The
+// FROM confirmation (recorded by the approve begin, D7) before an assertion is accepted. The
 // calendar kinds are in it: the banner names the organizer account, whose
 // address is the one the invitees will see.
 func FromKinds(kind string) bool {

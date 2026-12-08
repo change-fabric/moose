@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "id": "apr_gone",
+  "kind": "email-send",
+  "workspace": true,
+  "state": "preview_unavailable",
+  "title": "Approval request",
+  "heading": "Preview unavailable",
+  "message": "The preview for this request is no longer available, so it cannot be approved. Ask for a new request.",
+  "needs_from": false,
+  "requires_ack": false
+}

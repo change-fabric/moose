@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "id": "apr_expired",
+  "kind": "email-send",
+  "workspace": true,
+  "state": "expired",
+  "title": "Expired",
+  "heading": "Expired",
+  "message": "This request expired before it was decided. Ask for a new one.",
+  "payload_sha256": "229bc917a2b12c638f8c5e32554572e21c19d9b28daba3436846ea81d57834e7",
+  "needs_from": true,
+  "requires_ack": false
+}

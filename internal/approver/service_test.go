@@ -50,18 +50,17 @@ func TestApprovePathWithVirtualAuthenticator(t *testing.T) {
 	page := h.get("/approve/r/" + created.RequestID)
 	for _, want := range []string{
 		"bob@elsewhere.example", "Friday", "Hello Bob,", "New recipient: bob@elsewhere.example",
-		"alice@example.com", "Send from Work (alice@example.com)", sum("draft-1" + "Hello Bob,\n\nSee you Friday.\n"),
+		"alice@example.com", "Approving confirms: Send from Work (alice@example.com).", sum("draft-1" + "Hello Bob,\n\nSee you Friday.\n"),
 	} {
 		if !strings.Contains(page.Body, want) {
 			t.Errorf("approval page lacks %q", want)
 		}
 	}
-	// A decision before the FROM tap is refused.
-	if r := h.postJSON("/approve/r/"+created.RequestID+"/begin", map[string]any{"action": "approve"}); r.Code != http.StatusConflict || !strings.Contains(r.Body, "from_not_confirmed") {
-		t.Fatalf("approve before the FROM tap: %d %s", r.Code, r.Body)
-	}
-	if r := h.tap(created.RequestID); r.Code != http.StatusOK {
-		t.Fatalf("tap: %d %s", r.Code, r.Body)
+	// A begin that does not confirm the sending account is refused.
+	noFrom := h.beginBody(created.RequestID, "approve")
+	delete(noFrom, "confirm_from")
+	if r := h.postJSON("/approve/r/"+created.RequestID+"/begin", noFrom); r.Code != http.StatusConflict || !strings.Contains(r.Body, "from_not_confirmed") {
+		t.Fatalf("approve without confirm_from: %d %s", r.Code, r.Body)
 	}
 	if r := h.decide(created.RequestID, "approve"); r.Code != http.StatusOK {
 		t.Fatalf("approve: %d %s", r.Code, r.Body)
@@ -172,7 +171,6 @@ func TestAssertionWithoutUserVerificationIsRejected(t *testing.T) {
 	h := newHarness(t)
 	h.enroll()
 	id := h.create(sendBody(work, sendOpts{})).RequestID
-	h.tap(id)
 	h.auth.UserVerified = false
 	if r := h.decide(id, "approve"); r.Code != http.StatusForbidden {
 		t.Fatalf("assertion without UV: %d %s, want 403", r.Code, r.Body)
@@ -207,8 +205,6 @@ func TestChallengeForRequestAIsRejectedOnRequestB(t *testing.T) {
 	h.enroll()
 	a := h.create(sendBody(work, sendOpts{Draft: "a"})).RequestID
 	b := h.create(sendBody(work, sendOpts{Draft: "b"})).RequestID
-	h.tap(a)
-	h.tap(b)
 	body, begin := h.assertionFor(a, "approve")
 	if body == nil {
 		t.Fatalf("begin: %d %s", begin.Code, begin.Body)
@@ -243,10 +239,12 @@ func TestAssertionWithoutRecordedFromConfirmationIsRejected(t *testing.T) {
 	if req, _ := h.st.GetRequest(context.Background(), id); req.Status != store.StatusPending || req.Receipt != nil {
 		t.Fatalf("request after the refusal: %+v", req)
 	}
-	// An account-send-enable request needs the tap too.
+	// An account-send-enable request needs the confirmation too.
 	en := h.create(enableBody(work, "en")).RequestID
-	if r := h.decide(en, "approve"); r.Code != http.StatusConflict {
-		t.Fatalf("enable without the tap: %d %s", r.Code, r.Body)
+	noFrom := h.beginBody(en, "approve")
+	delete(noFrom, "confirm_from")
+	if r := h.postJSON("/approve/r/"+en+"/begin", noFrom); r.Code != http.StatusConflict {
+		t.Fatalf("enable begin without confirm_from: %d %s", r.Code, r.Body)
 	}
 }
 
@@ -303,7 +301,7 @@ func TestStateChangingRequestsNeedTheSiteOrigin(t *testing.T) {
 		"no origin":    {"Origin": ""},
 		"other origin": {"Origin": "https://evil.example"},
 	} {
-		for _, path := range []string{"/from", "/begin", "/finish"} {
+		for _, path := range []string{"/begin", "/finish"} {
 			if r := h.do(http.MethodPost, "/approve/r/"+id+path, []byte(`{"action":"deny"}`), hdr); r.Code != http.StatusForbidden {
 				t.Errorf("%s on %s: %d, want 403", name, path, r.Code)
 			}
@@ -704,7 +702,6 @@ func TestConcurrentApprovalsOfOneRequestYieldOneReceipt(t *testing.T) {
 	h := newHarness(t)
 	h.enroll()
 	id := h.create(sendBody(work, sendOpts{})).RequestID
-	h.tap(id)
 	var bodies [][]byte
 	for range 4 {
 		b, begin := h.assertionFor(id, "approve")

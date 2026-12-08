@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "id": "apr_denied",
+  "kind": "email-send",
+  "workspace": true,
+  "state": "denied",
+  "title": "Denied",
+  "heading": "Denied",
+  "message": "This request was denied. Nothing was sent or changed.",
+  "payload_sha256": "2a72258383caf5f696411268e5d0f636a04d080a5c86f05df5e2c13b03aaab76",
+  "needs_from": true,
+  "requires_ack": false
+}

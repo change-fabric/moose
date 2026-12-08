@@ -85,7 +85,7 @@ func TestInvitePageShowsBannerFullUntrustedContentAndRecipients(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Organizer account", "alice@example.com", "Send invitations from Work (alice@example.com)",
-		`data-needs-from="true"`, "Approve this invitation",
+		`data-from="` + work.ID + `"`, "Approve this invitation",
 		"END-OF-DESCRIPTION", "&lt;script&gt;alert(1)&lt;/script&gt;", "&amp; &#34;friends&#34;",
 		"are written by whoever made the event", "untrusted content",
 		"bob@elsewhere.example", "external", "will be invited",
@@ -101,12 +101,14 @@ func TestInvitePageShowsBannerFullUntrustedContentAndRecipients(t *testing.T) {
 	if strings.Contains(r.Body, "alice@example.com</span>") && strings.Count(r.Body, "will be invited") != 1 {
 		t.Error("the account itself is listed as a recipient")
 	}
-	// The pending page needs the FROM tap before the passkey.
-	if !strings.Contains(r.Body, `id="confirm-from"`) {
-		t.Error("no FROM confirm step")
+	// Approve confirms the account; there is no separate FROM step (D7).
+	if strings.Contains(r.Body, `id="confirm-from"`) {
+		t.Error("a separate FROM confirm step is still on the page")
 	}
-	if d := h.decide(id, "approve"); d.Code != http.StatusConflict || !strings.Contains(d.Body, "from_not_confirmed") {
-		t.Errorf("approve before the tap = %d %s", d.Code, d.Body)
+	in := h.beginBody(id, "approve")
+	delete(in, "confirm_from")
+	if d := h.postJSON("/approve/r/"+id+"/begin", in); d.Code != http.StatusConflict || !strings.Contains(d.Body, "from_not_confirmed") {
+		t.Errorf("approve without confirm_from = %d %s", d.Code, d.Body)
 	}
 }
 
@@ -215,7 +217,7 @@ func TestAccountInviteEnablePageMirrorsSendEnable(t *testing.T) {
 	})
 	id := h.create(api.CreateBody{IdempotencyKey: "enable-inv", Kind: api.KindAccountInviteEnable, Payload: payload, Preview: preview}).RequestID
 	body := h.get("/approve/r/" + id).Body
-	for _, want := range []string{"Enable invitations from this account", "Enable invitations from Work (alice@example.com)", "Organizer account", `data-needs-from="true"`, "without a passkey"} {
+	for _, want := range []string{"Enable invitations from this account", "Enable invitations from Work (alice@example.com)", "Organizer account", `data-from="` + work.ID + `"`, "without a passkey"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("enable page lacks %q", want)
 		}

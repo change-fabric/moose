@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "id": "apr_enable",
+  "kind": "account-send-enable",
+  "workspace": true,
+  "state": "pending",
+  "title": "Enable sending",
+  "heading": "Enable sending from this account",
+  "verb": "Enable sending",
+  "payload_sha256": "3d6119787c28bf98b92ad6611170c4c1546e01abacf533052b2af5706430789d",
+  "expires_at": "2026-03-01T13:00:00Z",
+  "needs_from": true,
+  "requires_ack": false,
+  "from": {
+    "account_id": "acc_home",
+    "nickname": "Home",
+    "address": "alice.doe@gmail.example",
+    "local": "alice.doe",
+    "domain": "gmail.example",
+    "monogram": "H",
+    "color": "#b34456",
+    "color_name": "Crimson",
+    "pattern": "solid",
+    "tokens": {
+      "ink": "#ffffff",
+      "tint": "#f6e9eb",
+      "tint_dark": "#2b1e24",
+      "border": "#ce8591",
+      "ring": "#b95364",
+      "overlay": "#000000"
+    },
+    "show_nick": true,
+    "eyebrow": "Sending from",
+    "region": "Sending account: Home, alice.doe@gmail.example, colour Crimson",
+    "confirm_label": "Enable sending from Home (alice.doe@gmail.example)"
+  }
+}

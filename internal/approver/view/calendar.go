@@ -1,4 +1,4 @@
-package pages
+package view
 
 import (
 	"fmt"
@@ -8,47 +8,65 @@ import (
 	"github.com/change-fabric/moose/internal/approver/api"
 )
 
-// inviteView is the body of a calendar-invite page. Everything in it is
+// Calendar is the body of a calendar-invite approval. Everything in it is
 // rendered from the signed payload, never from the preview, so the page cannot
 // disagree with what the receipt covers.
-type inviteView struct {
+type Calendar struct {
 	// Op is create, update or cancel; Headline says what approving does.
-	Op       string
-	Headline string
-	Role     string
-	Target   string
+	Op       string `json:"op"`
+	Headline string `json:"headline"`
+	Role     string `json:"role"`
+	Target   string `json:"target"`
+	// Title, Start, End, Timezone, Location and Attendees are the event as it
+	// will be after approval (as it is now, for a cancel), for a client that
+	// lays the event out itself. Title, Location and the attendee names are
+	// untrusted text written by someone else.
+	Title     string     `json:"title"`
+	Start     string     `json:"start"`
+	End       string     `json:"end"`
+	Timezone  string     `json:"timezone,omitempty"`
+	Location  string     `json:"location,omitempty"`
+	Attendees []Attendee `json:"attendees,omitempty"`
 	// Rows are the event's fields. On an update a changed row says what it was.
-	Rows       []fieldRow
-	Recipients []recipientRow
-	Changed    int
+	Rows       []Field        `json:"rows"`
+	Recipients []CalRecipient `json:"recipients"`
+	Changed    int            `json:"changed"`
 }
 
-// fieldRow is one field of the event. Untrusted rows carry text written by
+// Attendee is one invitee of the event.
+type Attendee struct {
+	Email    string `json:"email"`
+	Name     string `json:"name,omitempty"`
+	Optional bool   `json:"optional,omitempty"`
+}
+
+// Field is one field of the event. Untrusted rows carry text written by
 // whoever created the event or invited the account: it is shown in full, as
 // plain text, and marked so.
-type fieldRow struct {
-	Label     string
-	Value     string
-	Was       string
-	HasWas    bool
-	Changed   bool
-	Untrusted bool
+type Field struct {
+	Label     string `json:"label"`
+	Value     string `json:"value"`
+	Was       string `json:"was,omitempty"`
+	HasWas    bool   `json:"has_was,omitempty"`
+	Changed   bool   `json:"changed,omitempty"`
+	Untrusted bool   `json:"untrusted,omitempty"`
 	// Block rows (the description) are shown in a scrollable preformatted box.
-	Block bool
+	Block bool `json:"block,omitempty"`
 	// Empty is true for a field with no value, which is shown as "none".
-	Empty bool
+	Empty bool `json:"empty,omitempty"`
 }
 
-type recipientRow struct {
-	Address  string
-	Name     string
-	External bool
-	Note     string
+// CalRecipient is a person who will be emailed because of this approval.
+type CalRecipient struct {
+	Address  string `json:"address"`
+	Name     string `json:"name,omitempty"`
+	External bool   `json:"external,omitempty"`
+	Note     string `json:"note"`
 }
 
-// newInviteView lays the payload out for review.
-func newInviteView(p api.CalendarInvitePayload) *inviteView {
-	v := &inviteView{Op: p.Operation, Role: "You organize this event."}
+// NewCalendar lays the payload out for review.
+func NewCalendar(p api.CalendarInvitePayload) *Calendar {
+	v := &Calendar{Op: p.Operation, Role: "You organize this event."}
 	switch p.Operation {
 	case api.CalOpCreate:
 		v.Headline = "Create this event and invite the people below. They will be emailed an invitation."
@@ -72,13 +90,19 @@ func newInviteView(p api.CalendarInvitePayload) *inviteView {
 	if p.Operation == api.CalOpCancel {
 		cur = p.Original
 	}
+	if cur != nil {
+		v.Title, v.Start, v.End, v.Timezone, v.Location = cur.Title, timeText(cur.Start), timeText(cur.End), cur.Start.Zone, cur.Location
+		for _, a := range cur.Attendees {
+			v.Attendees = append(v.Attendees, Attendee{Email: a.Email, Name: a.Name, Optional: a.Optional})
+		}
+	}
 	was := p.Original
 	if p.Operation != api.CalOpUpdate {
 		was = nil
 	}
 	field := func(label string, get func(*api.CalEvent) string, untrusted, block bool) {
 		now := get(cur)
-		r := fieldRow{Label: label, Value: now, Untrusted: untrusted, Block: block, Empty: now == ""}
+		r := Field{Label: label, Value: now, Untrusted: untrusted, Block: block, Empty: now == ""}
 		if was != nil {
 			if before := get(was); before != now {
 				r.Changed, r.HasWas, r.Was = true, true, before
@@ -114,7 +138,7 @@ func newInviteView(p api.CalendarInvitePayload) *inviteView {
 		api.CalChangeCancelled: "will be notified of the cancellation",
 	}
 	for _, r := range p.Recipients {
-		v.Recipients = append(v.Recipients, recipientRow{Address: r.Email, Name: r.Name, External: r.External, Note: notes[r.Change]})
+		v.Recipients = append(v.Recipients, CalRecipient{Address: r.Email, Name: r.Name, External: r.External, Note: notes[r.Change]})
 	}
 	return v
 }

@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "id": "apr_trust",
+  "kind": "contact-trust-batch",
+  "workspace": true,
+  "state": "pending",
+  "title": "Trust contacts",
+  "heading": "Trust these addresses",
+  "verb": "Trust contact",
+  "payload_sha256": "c642e808ac0716e261ca5340077f74c398092945fcd6f210f0817839f7473b9b",
+  "expires_at": "2026-03-01T13:00:00Z",
+  "needs_from": false,
+  "requires_ack": false,
+  "trust": {
+    "account": "Work",
+    "changes": [
+      {
+        "address": "bob@elsewhere.example",
+        "to": "trusted"
+      }
+    ]
+  }
+}

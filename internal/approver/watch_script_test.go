@@ -78,9 +78,6 @@ func TestApprovalWatchScript(t *testing.T) {
 
 	denied := h.create(enableBody(work, "k-deny"))
 	cmd, out = run(denied.RequestID)
-	if r := h.tap(denied.RequestID); r.Code != http.StatusOK {
-		t.Fatalf("tap: %d %s", r.Code, r.Body)
-	}
 	if r := h.decide(denied.RequestID, "deny"); r.Code != http.StatusOK {
 		t.Fatalf("deny: %d %s", r.Code, r.Body)
 	}
