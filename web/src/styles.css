@@ -26,6 +26,7 @@ body {
 }
 
 .shell-main {
+  grid-row: 1;
   min-width: 0;
   max-width: var(--content-max);
   padding: var(--space-4) var(--gutter);
@@ -40,6 +41,7 @@ body {
 }
 
 .nav {
+  grid-row: 2;
   display: flex;
   background: var(--surface);
   border-top: 1px solid var(--border);
