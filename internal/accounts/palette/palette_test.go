@@ -163,6 +163,20 @@ func TestPatternOverlayKeepsInkContrast(t *testing.T) {
 			}
 		}
 	}
+	// The same over the 729-colour grid TestDeriveAnyHex samples, for custom colours.
+	steps := []int{0, 1, 51, 102, 128, 153, 204, 254, 255}
+	for _, r := range steps {
+		for _, g := range steps {
+			for _, b := range steps {
+				d, _ := Derive(fmt.Sprintf("#%02x%02x%02x", r, g, b))
+				for _, pat := range Patterns {
+					if c := Contrast(d.Ink, OverPattern(d, pat)); c < 4.5 {
+						t.Errorf("%s with %s: ink contrast %.2f:1", d.Hex, pat, c)
+					}
+				}
+			}
+		}
+	}
 	css := PatternCSS(".pat-", "--pat")
 	for pat, a := range PatternAlpha {
 		if want := fmt.Sprintf("color-mix(in srgb,var(--pat) %d%%,transparent)", int(a*100+0.5)); !strings.Contains(css, ".pat-"+pat+"{") || !strings.Contains(css, want) {
