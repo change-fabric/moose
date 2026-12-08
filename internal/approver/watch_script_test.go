@@ -21,6 +21,20 @@ func TestStateWaitHoldsPendingThenReturnsPending(t *testing.T) {
 	}
 }
 
+func TestStateWaitIsCappedAt20Seconds(t *testing.T) {
+	if testing.Short() {
+		t.Skip("takes 20 seconds")
+	}
+	t.Parallel()
+	h := newHarness(t)
+	created := h.create(sendBody(work, sendOpts{}))
+	start := time.Now()
+	h.wantState("/approve/r/"+created.RequestID+"/state?wait=60", "pending")
+	if el := time.Since(start); el < 20*time.Second || el > 22*time.Second {
+		t.Fatalf("wait=60 returned after %s, want about 20s", el)
+	}
+}
+
 // TestApprovalWatchScript runs scripts/approval-watch against a real HTTP
 // server and checks its output and exit code for an approval and a denial.
 func TestApprovalWatchScript(t *testing.T) {
