@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"errors"
+	"github.com/change-fabric/moose/internal/accounts/accountspage"
 	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -79,7 +80,7 @@ func (d Deps) registerListAccounts(s *sdk.Server) {
 		Name: ToolListAccounts,
 		Description: "List the connected accounts and, for each, the state of its calendar access: granted, partial (with missing_scopes) or not_granted, " +
 			"whether events with attendees are enabled, and whether it is limited to its own calendar (a personal Microsoft account). " +
-			"These are the same accounts as the email tools. Calendar access is granted per account by the owner on the moose accounts page. " +
+			"These are the same accounts as the email tools. Calendar access is granted per account by the owner " + accountspage.At(d.AccountsURL) + ". " +
 			"Pass account (an id or exact address, \"group:<tag>\", or a list) to look at some accounts.",
 		InputSchema: &jsonschema.Schema{
 			Type:       "object",

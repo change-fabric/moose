@@ -85,8 +85,10 @@ type Service struct {
 	// Live is calendar.invite.live. While false, a fully approved change ends in
 	// would_apply and nothing reaches the provider.
 	Live bool
-	Now  func() time.Time
-	Log  *slog.Logger
+	// AccountsURL links the accounts page in errors; empty names it in words.
+	AccountsURL string
+	Now         func() time.Time
+	Log         *slog.Logger
 	// Sleep waits between 429 retries of the reads made while requesting; nil
 	// uses a context-aware timer.
 	Sleep func(ctx context.Context, d time.Duration) error

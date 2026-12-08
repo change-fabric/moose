@@ -33,6 +33,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/change-fabric/moose/internal/accounts/accountspage"
 	"log/slog"
 	"net/mail"
 	"sort"
@@ -84,8 +85,10 @@ type Service struct {
 	// Live is email.send.live. While false, a fully approved send ends in
 	// would_send and nothing leaves moose.
 	Live bool
-	Now  func() time.Time
-	Log  *slog.Logger
+	// AccountsURL links the accounts page in errors; empty names it in words.
+	AccountsURL string
+	Now         func() time.Time
+	Log         *slog.Logger
 	// DispatchTimeout bounds the provider call. A ledger row left in
 	// dispatching for StaleAfter is judged to belong to a crashed call and
 	// becomes unknown.
@@ -309,7 +312,7 @@ func (s *Service) requestOne(ctx context.Context, a store.Account, p provider.Pr
 		return Item{}, errf(CodeDraftNotFound, "draft %s does not exist in %s", draftID, a.Address)
 	case errors.Is(err, provider.ErrAuth):
 		store.MarkNeedsReauth(ctx, s.Store, a, "provider_auth_failed")
-		return Item{}, errf("needs_reauth", "%s needs to be reconnected on the moose accounts page", a.Address)
+		return Item{}, errf("needs_reauth", "%s needs to be reconnected %s", a.Address, accountspage.At(s.AccountsURL))
 	case mailmsg.IsProblem(err):
 		return Item{}, errf(CodeNotSendable, "%s", err.Error())
 	case err != nil:

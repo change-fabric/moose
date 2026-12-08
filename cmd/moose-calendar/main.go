@@ -10,6 +10,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/change-fabric/moose/internal/accounts/accountspage"
 	"log/slog"
 	"net"
 	"net/http"
@@ -78,6 +79,9 @@ func run(log *slog.Logger) error {
 // development) a request has no token, so the dev identity stands in as owner.
 func registerTools(w *wiring, cfg config.Config) func(*sdk.Server) {
 	d := tools.Deps{Store: w.tools, CursorKey: w.cursorKey}
+	if cfg.Email != nil {
+		d.AccountsURL = accountspage.URL(cfg.Email.BaseURL)
+	}
 	if w.providers != nil {
 		d.Providers = w.providers
 		d.Invites = w.invites

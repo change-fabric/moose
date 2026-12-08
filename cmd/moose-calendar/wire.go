@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"github.com/change-fabric/moose/internal/accounts/accountspage"
 	"log/slog"
 	"net/http"
 	"os"
@@ -190,6 +191,7 @@ func (w *wiring) buildInvites(ctx context.Context, e config.Email, seal envelope
 	w.invites = &inviteflow.Service{
 		Store: w.tools, Seal: seal, Approver: &api.Client{BaseURL: serviceBase(e), Secret: key}, Providers: w.providers,
 		ReceiptKey: []byte(e.ReceiptPublicKey), RPID: e.RPID, Live: e.Calendar.Invite.Live, Log: log,
+		AccountsURL: accountspage.URL(e.BaseURL),
 	}
 	return nil
 }

@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"errors"
+	"github.com/change-fabric/moose/internal/accounts/accountspage"
 	"net/mail"
 	"strings"
 
@@ -137,7 +138,7 @@ func (d Deps) writeAccount(ctx context.Context, owner, ref, from string) (store.
 		return store.Account{}, mcpkit.ErrorResult(ctx, "provider_disabled", a.Address+" belongs to a provider that is turned off on this server")
 	}
 	if a.Status != store.StatusOK {
-		return store.Account{}, mcpkit.ErrorResult(ctx, "account_unavailable", a.Address+" is "+strings.ReplaceAll(a.Status, "_", " ")+"; reconnect it on the moose accounts page")
+		return store.Account{}, mcpkit.ErrorResult(ctx, "account_unavailable", a.Address+" is "+strings.ReplaceAll(a.Status, "_", " ")+"; reconnect it "+accountspage.At(d.AccountsURL))
 	}
 	return a, nil
 }

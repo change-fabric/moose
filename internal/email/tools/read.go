@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/change-fabric/moose/internal/accounts/accountspage"
 	"sort"
 	"strings"
 	"time"
@@ -571,7 +572,7 @@ func (d Deps) single(ctx context.Context, req *sdk.CallToolRequest, id string) (
 	switch acct.Status {
 	case store.StatusOK:
 	case store.StatusNeedsReauth:
-		return store.Account{}, nil, "", mcpkit.ErrorResult(ctx, "needs_reauth", acct.Address+" needs to be reconnected on the moose accounts page")
+		return store.Account{}, nil, "", mcpkit.ErrorResult(ctx, "needs_reauth", acct.Address+" needs to be reconnected "+accountspage.At(d.AccountsURL))
 	case store.StatusProviderDisabled:
 		return store.Account{}, nil, "", mcpkit.ErrorResult(ctx, "provider_disabled", acct.Address+" belongs to a provider that is turned off on this server; its credentials are kept")
 	default:
@@ -625,7 +626,7 @@ func (d Deps) providerError(ctx context.Context, a store.Account, err error) *sd
 		return mcpkit.ErrorResult(ctx, "not_found", "the provider has no such message or thread in that account")
 	case errors.Is(err, provider.ErrAuth):
 		store.MarkNeedsReauth(ctx, d.Store, a, "provider_auth_failed")
-		return mcpkit.ErrorResult(ctx, "needs_reauth", "this account needs to be reconnected on the moose accounts page")
+		return mcpkit.ErrorResult(ctx, "needs_reauth", "this account needs to be reconnected "+accountspage.At(d.AccountsURL))
 	case errors.Is(err, provider.ErrUnsupported):
 		return mcpkit.ErrorResult(ctx, provider.CodeUnsupportedForProvider, "this account's provider does not support that yet")
 	case errors.Is(err, provider.ErrRateLimited):

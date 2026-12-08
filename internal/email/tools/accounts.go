@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"errors"
+	"github.com/change-fabric/moose/internal/accounts/accountspage"
 	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -54,7 +55,7 @@ func (d Deps) registerListAccounts(s *sdk.Server) {
 		Name: ToolListAccounts,
 		Description: "List the connected email accounts: address, status, whether sending is enabled and, when it is, " +
 			"the hourly send cap and sends this hour, plus what the provider supports. " +
-			"Sending is off until the owner enables it per account, with email_account_enable_send or on the moose accounts page, approved by passkey either way. " +
+			"Sending is off until the owner enables it per account, with email_account_enable_send or " + accountspage.At(d.AccountsURL) + ", approved by passkey either way. " +
 			"Pass account (an id or exact address, \"group:<tag>\", or a list) to look at some accounts.",
 		InputSchema: &jsonschema.Schema{
 			Type:       "object",
