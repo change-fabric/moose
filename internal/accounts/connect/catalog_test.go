@@ -167,3 +167,19 @@ func TestProdConfigKeepsMicrosoftComingSoon(t *testing.T) {
 		t.Errorf("microsoft availability from prod config = %q", got)
 	}
 }
+
+// TestCatalogMarksExistOnDisk: every mark a catalog entry names is a file in the
+// provider artwork directory, and the text-only entry names none.
+func TestCatalogMarksExistOnDisk(t *testing.T) {
+	for _, e := range connecttest.WithMicrosoft().Catalog() {
+		if e.Mark == "" {
+			if e.ID != "proton" {
+				t.Errorf("%s has no mark", e.ID)
+			}
+			continue
+		}
+		if _, err := os.Stat("../../../web/src/assets/providers/" + e.Mark); err != nil {
+			t.Errorf("%s names mark %q: %v", e.ID, e.Mark, err)
+		}
+	}
+}
