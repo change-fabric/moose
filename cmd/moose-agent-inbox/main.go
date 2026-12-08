@@ -5,11 +5,13 @@
 // Environment:
 //
 //	INBOX_TABLE          DynamoDB table name
-//	INBOX_TOKEN_SECRETS  comma list of party=secret-id, e.g. patrick=moose/agent-inbox/token/patrick
+//	INBOX_TOKEN_SECRETS  comma list of party=secret-id, e.g. patrick=moose/agent-inbox/secret/patrick
+//	INBOX_POLICY         JSON agentinbox.Policy (read and doc_write allow-lists)
 package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"os"
@@ -44,6 +46,10 @@ func build(ctx context.Context, log *slog.Logger) (*agentinbox.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
+	var policy agentinbox.Policy
+	if err := json.Unmarshal([]byte(os.Getenv("INBOX_POLICY")), &policy); err != nil {
+		return nil, fmt.Errorf("INBOX_POLICY: %w", err)
+	}
 	cfg, err := awsconfig.LoadDefaultConfig(ctx)
 	if err != nil {
 		return nil, err
@@ -60,7 +66,7 @@ func build(ctx context.Context, log *slog.Logger) (*agentinbox.Handler, error) {
 		tokens[party] = strings.TrimSpace(aws.ToString(out.SecretString))
 	}
 	store := &agentinbox.Dynamo{Client: dynamodb.NewFromConfig(cfg), Table: table}
-	return agentinbox.New(store, tokens, log), nil
+	return agentinbox.New(store, tokens, policy, log), nil
 }
 
 func parseSecrets(v string) (map[string]string, error) {

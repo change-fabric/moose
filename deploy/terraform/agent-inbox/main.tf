@@ -30,6 +30,18 @@ variable "parties" {
   default = ["patrick", "conner", "dryrun"]
 }
 
+variable "policy" {
+  description = "Optional allow-list (agentinbox.Policy). Empty means open among parties: a party with no read entry polls every role; a doc with no doc_write entry (and no \"*\" entry) is writable by every party. Sends and doc reads are always open."
+  type = object({
+    read      = map(list(string))
+    doc_write = map(list(string))
+  })
+  default = {
+    read      = {}
+    doc_write = {}
+  }
+}
+
 variable "lambda_zip" {
   type    = string
   default = "../../../dist/moose-agent-inbox.zip"
@@ -97,7 +109,7 @@ resource "aws_iam_role" "fn" {
 
 data "aws_iam_policy_document" "fn" {
   statement {
-    actions   = ["dynamodb:PutItem", "dynamodb:Query"]
+    actions   = ["dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"]
     resources = [aws_dynamodb_table.inbox.arn]
   }
   statement {
@@ -136,6 +148,7 @@ resource "aws_lambda_function" "fn" {
   environment {
     variables = {
       INBOX_TABLE         = aws_dynamodb_table.inbox.name
+      INBOX_POLICY        = jsonencode(var.policy)
       INBOX_TOKEN_SECRETS = join(",", [for p, s in aws_secretsmanager_secret.party : "${p}=${s.arn}"])
     }
   }

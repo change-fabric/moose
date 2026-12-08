@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -17,10 +18,33 @@ import (
 // MessageTTL is how long a message lives before DynamoDB expires it.
 const MessageTTL = 30 * 24 * time.Hour
 
+// DocVersionTTL is how long a doc version lives once a newer one replaces it.
+// The latest version carries no TTL, so it is always kept.
+const DocVersionTTL = 90 * 24 * time.Hour
+
 // DynamoAPI is the slice of the DynamoDB client the store uses.
 type DynamoAPI interface {
 	PutItem(context.Context, *dynamodb.PutItemInput, ...func(*dynamodb.Options)) (*dynamodb.PutItemOutput, error)
 	Query(context.Context, *dynamodb.QueryInput, ...func(*dynamodb.Options)) (*dynamodb.QueryOutput, error)
+	UpdateItem(context.Context, *dynamodb.UpdateItemInput, ...func(*dynamodb.Options)) (*dynamodb.UpdateItemOutput, error)
+}
+
+func ttlAttr(t time.Time) types.AttributeValue {
+	return &types.AttributeValueMemberN{Value: strconv.FormatInt(t.Unix(), 10)}
+}
+
+// ClaimNonce implements Store with a conditional put on pk nonce#KEY.
+func (d *Dynamo) ClaimNonce(ctx context.Context, key string, ttl time.Duration) error {
+	_, err := d.Client.PutItem(ctx, &dynamodb.PutItemInput{
+		TableName:           aws.String(d.Table),
+		Item:                map[string]types.AttributeValue{"pk": s("nonce#" + key), "sk": s("-"), "ttl": ttlAttr(d.now().Add(ttl))},
+		ConditionExpression: aws.String("attribute_not_exists(pk)"),
+	})
+	var cond *types.ConditionalCheckFailedException
+	if errors.As(err, &cond) {
+		return ErrReplay
+	}
+	return err
 }
 
 // Dynamo stores items in one table keyed pk (inbox#ROLE or doc#NAME) and sk
@@ -69,7 +93,7 @@ func (d *Dynamo) PutMessage(ctx context.Context, m Message) (Message, error) {
 			"pk": s("inbox#" + m.Role), "sk": s(m.Cursor),
 			"from": s(m.From), "subject": s(m.Subject), "body": s(m.Body),
 			"created": s(now.Format(time.RFC3339Nano)),
-			"ttl":     &types.AttributeValueMemberN{Value: strconv.FormatInt(now.Add(MessageTTL).Unix(), 10)},
+			"ttl":     ttlAttr(now.Add(MessageTTL)),
 		},
 	})
 	return m, err
@@ -101,11 +125,16 @@ func (d *Dynamo) Messages(ctx context.Context, role, since string, limit int) ([
 	return msgs, nil
 }
 
-// PutDoc implements Store. Every put is a new version; old versions are kept.
+// PutDoc implements Store. Every put is a new version with no TTL; the
+// version it replaces gets DocVersionTTL.
 func (d *Dynamo) PutDoc(ctx context.Context, doc Doc) (Doc, error) {
+	prev, err := d.LatestDoc(ctx, doc.Name)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return Doc{}, err
+	}
 	now := d.now().UTC()
 	doc.Version, doc.Updated = "v#"+sortKey(now), now
-	_, err := d.Client.PutItem(ctx, &dynamodb.PutItemInput{
+	_, err = d.Client.PutItem(ctx, &dynamodb.PutItemInput{
 		TableName: aws.String(d.Table),
 		Item: map[string]types.AttributeValue{
 			"pk": s("doc#" + doc.Name), "sk": s(doc.Version),
@@ -114,6 +143,16 @@ func (d *Dynamo) PutDoc(ctx context.Context, doc Doc) (Doc, error) {
 		},
 	})
 	doc.Version = strings.TrimPrefix(doc.Version, "v#")
+	if err != nil || prev.Version == "" {
+		return doc, err
+	}
+	_, err = d.Client.UpdateItem(ctx, &dynamodb.UpdateItemInput{
+		TableName:                 aws.String(d.Table),
+		Key:                       map[string]types.AttributeValue{"pk": s("doc#" + doc.Name), "sk": s("v#" + prev.Version)},
+		UpdateExpression:          aws.String("SET #t = :t"),
+		ExpressionAttributeNames:  map[string]string{"#t": "ttl"},
+		ExpressionAttributeValues: map[string]types.AttributeValue{":t": ttlAttr(now.Add(DocVersionTTL))},
+	})
 	return doc, err
 }
 

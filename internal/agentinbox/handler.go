@@ -1,6 +1,8 @@
 // Package agentinbox is a small shared inbox for coding agents run by a few
 // trusted parties: role-keyed messages read by cursor, and named documents
-// whose latest version any party can read. Each party signs requests with its own HMAC secret.
+// whose latest version any party can read. Each party signs requests with its
+// own HMAC secret; a Policy limits which roles a party reads and which docs it
+// writes.
 package agentinbox
 
 import (
@@ -16,16 +18,19 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"time"
 )
 
-// Size limits. DynamoDB caps an item at 400 KB, so a doc stays well under it.
+// Limits. Every request body, message or doc, is capped at MaxBodyBytes.
 const (
-	MaxMessageBytes = 64 << 10
-	MaxDocBytes     = 256 << 10
-	MaxPollLimit    = 100
-	defaultPoll     = 50
+	MaxBodyBytes = 64 << 10
+	MaxPollLimit = 100
+	defaultPoll  = 50
+	// MaxSkew is how far a request timestamp may drift from the server clock,
+	// and how long a seen signature is remembered.
+	MaxSkew = 5 * time.Minute
 )
 
 var nameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
@@ -49,30 +54,66 @@ type Doc struct {
 	Body      string    `json:"-"`
 }
 
-// Store persists messages and docs.
+// Store persists messages, docs and seen signatures.
 type Store interface {
 	PutMessage(ctx context.Context, m Message) (Message, error)
 	Messages(ctx context.Context, role, since string, limit int) ([]Message, error)
 	PutDoc(ctx context.Context, d Doc) (Doc, error)
 	LatestDoc(ctx context.Context, name string) (Doc, error)
+	// ClaimNonce records key until ttl passes; ErrReplay if already recorded.
+	ClaimNonce(ctx context.Context, key string, ttl time.Duration) error
 }
 
-// ErrNotFound is returned by a Store for a missing doc.
-var ErrNotFound = errors.New("not found")
+var (
+	// ErrNotFound is returned by a Store for a missing doc.
+	ErrNotFound = errors.New("not found")
+	// ErrReplay is returned by ClaimNonce for a key already seen.
+	ErrReplay = errors.New("replay")
+)
+
+// Policy is an optional authorization allow-list, loaded from INBOX_POLICY.
+// The inbox is open among parties by default: a party with no read entry may
+// poll every role, and a doc with no doc_write entry (and no "*" entry) may be
+// written by every party.
+//
+//	read:      party -> roles it may poll ("*" for all)
+//	doc_write: doc name -> parties that may write it ("*" key for other docs)
+//
+// Any authenticated party may send to any role and read any doc.
+type Policy struct {
+	Read     map[string][]string `json:"read"`
+	DocWrite map[string][]string `json:"doc_write"`
+}
+
+// CanRead reports whether party may poll role.
+func (p Policy) CanRead(party, role string) bool {
+	roles, listed := p.Read[party]
+	return !listed || slices.Contains(roles, "*") || slices.Contains(roles, role)
+}
+
+// CanWriteDoc reports whether party may write doc name.
+func (p Policy) CanWriteDoc(party, name string) bool {
+	writers, listed := p.DocWrite[name]
+	if !listed {
+		writers, listed = p.DocWrite["*"]
+	}
+	return !listed || slices.Contains(writers, party)
+}
 
 // Handler serves the inbox API.
 type Handler struct {
-	store  Store
+	store   Store
 	secrets map[string][]byte // party -> signing secret
+	policy  Policy
 	now     func() time.Time
-	log    *slog.Logger
-	mux    *http.ServeMux
+	log     *slog.Logger
+	mux     *http.ServeMux
 }
 
 // New builds a Handler. secrets maps a party name to its signing secret;
 // secrets under 32 bytes are ignored so an unset secret can never authenticate.
-func New(store Store, secrets map[string]string, log *slog.Logger) *Handler {
-	h := &Handler{store: store, secrets: map[string][]byte{}, now: time.Now, log: log, mux: http.NewServeMux()}
+func New(store Store, secrets map[string]string, policy Policy, log *slog.Logger) *Handler {
+	h := &Handler{store: store, secrets: map[string][]byte{}, policy: policy, now: time.Now, log: log, mux: http.NewServeMux()}
 	for party, sec := range secrets {
 		if len(sec) >= 32 {
 			h.secrets[party] = []byte(sec)
@@ -92,9 +133,6 @@ type partyKey struct{}
 
 func partyOf(r *http.Request) string { s, _ := r.Context().Value(partyKey{}).(string); return s }
 
-// MaxSkew is how far a request timestamp may drift from the server clock.
-const MaxSkew = 5 * time.Minute
-
 // CanonicalTarget is the path plus, when present, "?" and the query re-encoded
 // with keys sorted (url.Values.Encode), so the query is signed too.
 func CanonicalTarget(u *url.URL) string {
@@ -106,17 +144,16 @@ func CanonicalTarget(u *url.URL) string {
 
 // Sign returns the hex HMAC-SHA256 of method|target|ts|hex(sha256(body)),
 // where target is CanonicalTarget.
-func Sign(secret []byte, method, path, ts string, body []byte) string {
+func Sign(secret []byte, method, target, ts string, body []byte) string {
 	bh := sha256.Sum256(body)
 	m := hmac.New(sha256.New, secret)
-	_, _ = io.WriteString(m, method+"|"+path+"|"+ts+"|"+hex.EncodeToString(bh[:]))
+	_, _ = io.WriteString(m, method+"|"+target+"|"+ts+"|"+hex.EncodeToString(bh[:]))
 	return hex.EncodeToString(m.Sum(nil))
 }
 
 // authenticate checks X-Inbox-Party, X-Inbox-Timestamp (unix seconds) and
-// X-Inbox-Signature against that party's secret in constant time. It buffers
-// the body (capped) so the handler can read it again.
-func (h *Handler) authenticate(r *http.Request) string {
+// X-Inbox-Signature against that party's secret in constant time.
+func (h *Handler) authenticate(r *http.Request, body []byte) string {
 	party := r.Header.Get("X-Inbox-Party")
 	secret, ok := h.secrets[party]
 	ts := r.Header.Get("X-Inbox-Timestamp")
@@ -127,11 +164,6 @@ func (h *Handler) authenticate(r *http.Request) string {
 	if d := h.now().Sub(time.Unix(n, 0)); d > MaxSkew || d < -MaxSkew {
 		return ""
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, MaxDocBytes+1))
-	if err != nil {
-		return ""
-	}
-	r.Body = io.NopCloser(bytes.NewReader(body))
 	want := Sign(secret, r.Method, CanonicalTarget(r.URL), ts, body)
 	if !hmac.Equal([]byte(want), []byte(r.Header.Get("X-Inbox-Signature"))) {
 		return ""
@@ -139,20 +171,57 @@ func (h *Handler) authenticate(r *http.Request) string {
 	return party
 }
 
-// ServeHTTP authenticates, routes, and logs one line with no content.
+// ServeHTTP size-checks, authenticates, rejects replays, routes, and logs one
+// line with no content.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
-	party := h.authenticate(r)
-	if party == "" {
-		writeJSON(rec, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
-	} else {
-		h.mux.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), partyKey{}, party)))
-	}
+	party := h.serve(rec, r)
 	_, route := h.mux.Handler(r)
 	if route == "" {
 		route = "unmatched"
 	}
 	h.log.Info("request", "method", r.Method, "route", route, "status", rec.status, "party", party)
+}
+
+func (h *Handler) serve(w http.ResponseWriter, r *http.Request) string {
+	if r.ContentLength > MaxBodyBytes {
+		tooLarge(w)
+		return ""
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, MaxBodyBytes+1))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad_body"})
+		return ""
+	}
+	if len(body) > MaxBodyBytes {
+		tooLarge(w)
+		return ""
+	}
+	party := h.authenticate(r, body)
+	if party == "" {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return ""
+	}
+	sig := sha256.Sum256([]byte(r.Header.Get("X-Inbox-Signature")))
+	switch err := h.store.ClaimNonce(r.Context(), hex.EncodeToString(sig[:]), MaxSkew); {
+	case errors.Is(err, ErrReplay):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "replay"})
+		return party
+	case err != nil:
+		h.fail(w, err)
+		return party
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	h.mux.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), partyKey{}, party)))
+	return party
+}
+
+func tooLarge(w http.ResponseWriter) {
+	writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{"error": "too_large", "max_bytes": MaxBodyBytes})
+}
+
+func forbidden(w http.ResponseWriter) {
+	writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
 }
 
 func (h *Handler) postMessage(w http.ResponseWriter, r *http.Request) {
@@ -161,10 +230,7 @@ func (h *Handler) postMessage(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad_role"})
 		return
 	}
-	raw, ok := readLimited(w, r, MaxMessageBytes)
-	if !ok {
-		return
-	}
+	raw, _ := io.ReadAll(r.Body)
 	var in struct {
 		Subject string `json:"subject"`
 		Body    string `json:"body"`
@@ -185,6 +251,10 @@ func (h *Handler) getMessages(w http.ResponseWriter, r *http.Request) {
 	role := r.PathValue("role")
 	if !nameRE.MatchString(role) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad_role"})
+		return
+	}
+	if !h.policy.CanRead(partyOf(r), role) {
+		forbidden(w)
 		return
 	}
 	limit := defaultPoll
@@ -218,10 +288,11 @@ func (h *Handler) putDoc(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad_name"})
 		return
 	}
-	raw, ok := readLimited(w, r, MaxDocBytes)
-	if !ok {
+	if !h.policy.CanWriteDoc(partyOf(r), name) {
+		forbidden(w)
 		return
 	}
+	raw, _ := io.ReadAll(r.Body)
 	d, err := h.store.PutDoc(r.Context(), Doc{Name: name, UpdatedBy: partyOf(r), Body: string(raw)})
 	if err != nil {
 		h.fail(w, err)
@@ -256,19 +327,6 @@ func (h *Handler) getDoc(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) fail(w http.ResponseWriter, err error) {
 	h.log.Error("store", "err", err)
 	writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
-}
-
-func readLimited(w http.ResponseWriter, r *http.Request, max int64) ([]byte, bool) {
-	raw, err := io.ReadAll(io.LimitReader(r.Body, max+1))
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad_body"})
-		return nil, false
-	}
-	if int64(len(raw)) > max {
-		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{"error": "too_large", "max_bytes": max})
-		return nil, false
-	}
-	return raw, true
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
