@@ -66,3 +66,19 @@ func TestNoLegacyTokenNames(t *testing.T) {
 		}
 	}
 }
+
+// The redesign inputs ship with the repo; the handoff is pinned by hash only.
+func TestRedesignInputsCommitted(t *testing.T) {
+	for _, f := range []string{"moose-design-brief.pdf", "moose-art-direction.pdf", "README.md"} {
+		if _, err := os.Stat(filepath.Join("..", "..", "docs", "redesign", f)); err != nil {
+			t.Errorf("docs/redesign/%s: %v", f, err)
+		}
+	}
+	readme, err := os.ReadFile(filepath.Join("..", "..", "docs", "redesign", "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(readme), "847ee751ee8972e333e5a95074abd6282ea3c96176fc5db3fd7b0b62ec4155f3") {
+		t.Error("docs/redesign/README.md lacks the handoff sha256")
+	}
+}
