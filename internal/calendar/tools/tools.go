@@ -52,6 +52,9 @@ type Deps struct {
 	// is set only for local development without the OAuth server; with OAuth on,
 	// a request without a token never reaches a tool.
 	FallbackOwner string
+	// AccountsURL links the accounts page in errors and descriptions; empty
+	// (local development, tests) names it in words.
+	AccountsURL string
 	// CursorKey signs list_events cursors. It must be the same on every
 	// instance, or a cursor issued by one Lambda container is rejected by another.
 	CursorKey []byte

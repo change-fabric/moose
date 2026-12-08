@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"github.com/change-fabric/moose/internal/accounts/accountspage"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -171,6 +172,7 @@ func buildConnect(ctx context.Context, cfg config.Config, log *slog.Logger, load
 		w.send = &sendflow.Service{
 			Store: gated, Seal: seal, Approver: client, Providers: w.providers,
 			ReceiptKey: []byte(e.ReceiptPublicKey), RPID: e.RPID, Live: e.Send.Live, Log: log,
+			AccountsURL: accountspage.URL(e.BaseURL),
 		}
 		cursorBase = key
 	} else {

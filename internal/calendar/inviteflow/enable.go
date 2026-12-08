@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/change-fabric/moose/internal/accounts/accountspage"
 	"strings"
 	"time"
 
@@ -48,7 +49,7 @@ func (s *Service) RequestEnable(ctx context.Context, a store.Account, from strin
 		return EnableResult{}, errf(CodeAccountNotReady, "%s is %s; reconnect it before enabling invites", a.Address, a.Status)
 	}
 	if !Granted(a) {
-		return EnableResult{}, errf(CodeNotGranted, "%s has not granted calendar access; the owner grants it on the moose accounts page first", a.Address)
+		return EnableResult{}, errf(CodeNotGranted, "%s has not granted calendar access; the owner grants it %s first", a.Address, accountspage.At(s.AccountsURL))
 	}
 	raw, err := json.Marshal(api.InviteEnablePayload{Owner: a.Owner, AccountID: a.ID, FromAddress: a.Address})
 	if err != nil {

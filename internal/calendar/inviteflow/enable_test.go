@@ -107,6 +107,11 @@ func TestEnableRequestRefusals(t *testing.T) {
 	if _, err := r.svc.RequestEnable(ctx, partial, a.Address); r.refusal(err).Code != inviteflow.CodeNotGranted {
 		t.Errorf("a partial grant: %v", err)
 	}
+	r.svc.AccountsURL = "https://moose.example.org/connect/google"
+	if _, err := r.svc.RequestEnable(ctx, partial, a.Address); !strings.Contains(r.refusal(err).Msg, "at https://moose.example.org/connect/google") {
+		t.Errorf("a partial grant with AccountsURL: %v", err)
+	}
+	r.svc.AccountsURL = ""
 	broken := a
 	broken.Status = store.StatusNeedsReauth
 	if _, err := r.svc.RequestEnable(ctx, broken, a.Address); r.refusal(err).Code != inviteflow.CodeAccountNotReady {

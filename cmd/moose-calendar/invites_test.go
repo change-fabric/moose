@@ -20,6 +20,26 @@ func approvalConfig(t *testing.T) config.Config {
 	return cfg
 }
 
+func TestTheAccountsURLComesFromTheBaseURL(t *testing.T) {
+	cfg := approvalConfig(t)
+	w, err := buildWiring(context.Background(), cfg, quiet, noAWS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.store.Close()
+	const want = "http://localhost:8080/connect/google"
+	if got := toolDeps(w, cfg).AccountsURL; got != want {
+		t.Errorf("tools AccountsURL = %q, want %q", got, want)
+	}
+	if w.invites == nil || w.invites.AccountsURL != want {
+		t.Errorf("invites = %+v, want AccountsURL %q", w.invites, want)
+	}
+	cfg.Email.BaseURL = ""
+	if got := toolDeps(w, cfg).AccountsURL; got != "" {
+		t.Errorf("no base URL: AccountsURL = %q", got)
+	}
+}
+
 func TestTheInviteEngineIsBuiltOnlyWithTheApprovalServiceConfigured(t *testing.T) {
 	ctx := context.Background()
 	w, err := buildWiring(ctx, approvalConfig(t), quiet, noAWS)

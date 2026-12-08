@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/change-fabric/moose/internal/accounts/accountspage"
 	"net/url"
 	"strings"
 	"time"
@@ -205,14 +206,14 @@ func (d Deps) usable(ctx context.Context, a store.Account) *sdk.CallToolResult {
 	switch a.Status {
 	case store.StatusOK:
 	case store.StatusNeedsReauth:
-		return mcpkit.ErrorResult(ctx, "needs_reauth", a.Address+" needs to be reconnected on the moose accounts page")
+		return mcpkit.ErrorResult(ctx, "needs_reauth", a.Address+" needs to be reconnected "+accountspage.At(d.AccountsURL))
 	case store.StatusProviderDisabled:
 		return mcpkit.ErrorResult(ctx, "provider_disabled", a.Address+" belongs to a provider that is turned off on this server; its credentials are kept")
 	default:
 		return mcpkit.ErrorResult(ctx, "account_unavailable", fmt.Sprintf("%s is %s", a.Address, a.Status))
 	}
 	if !granted(a) {
-		return mcpkit.ErrorResult(ctx, "calendar_not_granted", a.Address+" has not granted calendar access: the owner grants it on the moose accounts page ("+calendarOut(a).Status+")")
+		return mcpkit.ErrorResult(ctx, "calendar_not_granted", a.Address+" has not granted calendar access: the owner grants it "+accountspage.At(d.AccountsURL)+" ("+calendarOut(a).Status+")")
 	}
 	return nil
 }
@@ -222,7 +223,7 @@ func (d Deps) providerError(ctx context.Context, err error) *sdk.CallToolResult 
 	case errors.Is(err, provider.ErrNotFound):
 		return mcpkit.ErrorResult(ctx, "not_found", "the provider has no such calendar or event in that account")
 	case errors.Is(err, provider.ErrAuth):
-		return mcpkit.ErrorResult(ctx, "needs_reauth", "this account needs to be reconnected or its calendar access granted again on the moose accounts page")
+		return mcpkit.ErrorResult(ctx, "needs_reauth", "this account needs to be reconnected or its calendar access granted again "+accountspage.At(d.AccountsURL))
 	case errors.Is(err, provider.ErrUnsupportedHere):
 		return mcpkit.ErrorResult(ctx, provider.CodeUnsupportedHere, "this account's provider or account type cannot do that")
 	case errors.Is(err, provider.ErrInvalidQuery), errors.Is(err, provider.ErrInvalidTime):

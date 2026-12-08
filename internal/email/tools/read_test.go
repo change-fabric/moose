@@ -769,6 +769,16 @@ func TestCompositeIdsNeverReachAnotherOwnersAccount(t *testing.T) {
 	}
 }
 
+func TestNeedsReauthLinksTheConfiguredAccountsPage(t *testing.T) {
+	e := newEnv(t)
+	e.d.AccountsURL = "https://moose.example.org/connect/google"
+	e.account("acc_a", "a@x.com", store.StatusNeedsReauth)
+	text := errText(e.call("email_get_message", map[string]any{"id": "acc_a:m1"}, nil))
+	if !strings.HasPrefix(text, "needs_reauth") || !strings.Contains(text, "reconnected at https://moose.example.org/connect/google") {
+		t.Errorf("needs_reauth = %q", text)
+	}
+}
+
 func TestReadsRefuseAccountsThatNeedReauth(t *testing.T) {
 	e := newEnv(t)
 	e.account("acc_a", "a@x.com", store.StatusNeedsReauth)

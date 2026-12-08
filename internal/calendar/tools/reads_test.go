@@ -582,6 +582,23 @@ func TestGetEventRefusesWhatIsNotTheOwnersOrNotReadable(t *testing.T) {
 	}
 }
 
+func TestUnreadableAccountErrorsLinkTheConfiguredAccountsPage(t *testing.T) {
+	d, src, _ := deps(t)
+	e := src.byID["acc_full"].AddEvent(fake.PrimaryID, timed("x", 9))
+	for _, c := range []struct{ url, want string }{
+		{"https://moose.example.org/connect/google", "at https://moose.example.org/connect/google"},
+		{"", "on the moose accounts page"},
+	} {
+		d.AccountsURL = c.url
+		for _, acct := range []string{"acc_mail", "acc_part"} {
+			id := acct + ":" + fake.PrimaryID + "|" + e.ID
+			if _, errText := run[tools.EventOut](t, d, tools.ToolGetEvent, map[string]any{"id": id}); !strings.Contains(errText, c.want) {
+				t.Errorf("%s with %q: %q, want %q", acct, c.url, errText, c.want)
+			}
+		}
+	}
+}
+
 // ---- failures and rate limits ----
 
 type flaky struct {

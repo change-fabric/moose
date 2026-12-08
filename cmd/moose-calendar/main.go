@@ -10,6 +10,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/change-fabric/moose/internal/accounts/accountspage"
 	"log/slog"
 	"net"
 	"net/http"
@@ -77,7 +78,16 @@ func run(log *slog.Logger) error {
 // registerTools adds the calendar tools. Without a public origin (local
 // development) a request has no token, so the dev identity stands in as owner.
 func registerTools(w *wiring, cfg config.Config) func(*sdk.Server) {
+	d := toolDeps(w, cfg)
+	return func(s *sdk.Server) { tools.Register(s, d) }
+}
+
+// toolDeps builds the tool dependencies from the wiring and config.
+func toolDeps(w *wiring, cfg config.Config) tools.Deps {
 	d := tools.Deps{Store: w.tools, CursorKey: w.cursorKey}
+	if cfg.Email != nil {
+		d.AccountsURL = accountspage.URL(cfg.Email.BaseURL)
+	}
 	if w.providers != nil {
 		d.Providers = w.providers
 		d.Invites = w.invites
@@ -85,7 +95,7 @@ func registerTools(w *wiring, cfg config.Config) func(*sdk.Server) {
 	if w.protect == nil && cfg.Env == config.EnvDev {
 		d.FallbackOwner = cfg.DevIdentity
 	}
-	return func(s *sdk.Server) { tools.Register(s, d) }
+	return d
 }
 
 // newHandler serves /healthz and the MCP endpoint at /calendar/mcp, with protect

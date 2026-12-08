@@ -8,6 +8,26 @@ import (
 	"time"
 )
 
+func TestTheAccountsURLComesFromTheBaseURL(t *testing.T) {
+	cfg := oauthConfig(t)
+	w, err := buildConnect(context.Background(), cfg, quiet, noAWS)
+	if err != nil || w == nil || w.send == nil {
+		t.Fatalf("buildConnect = %v, %v", w, err)
+	}
+	defer w.store.Close()
+	want := strings.TrimRight(cfg.Email.BaseURL, "/") + "/connect/google"
+	if w.send.AccountsURL != want {
+		t.Errorf("send AccountsURL = %q, want %q", w.send.AccountsURL, want)
+	}
+	if got := toolDeps(w, cfg).AccountsURL; got != want {
+		t.Errorf("tools AccountsURL = %q, want %q", got, want)
+	}
+	cfg.Email.BaseURL = ""
+	if got := toolDeps(w, cfg).AccountsURL; got != "" {
+		t.Errorf("no base URL: AccountsURL = %q", got)
+	}
+}
+
 // The send engine is built wherever the OAuth server is, and live sending stays
 // off unless the config turns it on.
 func TestSendEngineIsWiredAndLiveSendingStaysOff(t *testing.T) {
