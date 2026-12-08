@@ -88,6 +88,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /approve/queue/login/begin", s.queueLoginBegin)
 	mux.HandleFunc("POST /approve/queue/login/finish", s.queueLoginFinish)
 	mux.HandleFunc("POST /approve/queue/signout", s.queueSignOut)
+	s.queueAPI(mux)
 	return mux
 }
 
@@ -650,6 +651,7 @@ func (s *Server) queueSignOut(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusServiceUnavailable, "signout_not_finished", "sign-out did not finish; retry")
 		return
 	}
+	http.SetCookie(w, s.csrfCookie(-1, ""))
 	w.Header().Set("Clear-Site-Data", `"cache"`)
 	jsonOut(w, http.StatusOK, map[string]bool{"ok": true})
 }

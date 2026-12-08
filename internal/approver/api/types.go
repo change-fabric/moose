@@ -324,7 +324,12 @@ type Preview struct {
 	// Siblings are the owner's other accounts, for the look-alike warning.
 	Siblings []Sibling `json:"siblings,omitempty"`
 	LastSent *LastSent `json:"last_sent,omitempty"`
-	Message  *Message  `json:"message,omitempty"`
+	// HourlyCap and SentThisHour are the account's send cap and sends in the
+	// last hour when the request was made, for the bulk approval pre-flight
+	// warning. Zero means moose-email did not say.
+	HourlyCap    int      `json:"hourly_cap,omitempty"`
+	SentThisHour int      `json:"sent_this_hour,omitempty"`
+	Message      *Message `json:"message,omitempty"`
 	// SemanticMatch is true when the provider re-serialises the message on send
 	// (Microsoft Graph), so the guarantee is that the sent content matches the
 	// fields shown, not that the bytes are identical. The approver says so.

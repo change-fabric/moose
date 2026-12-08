@@ -135,7 +135,10 @@ type Challenge struct {
 	// Items are the requests and payload hashes the client said it rendered
 	// when it began (P0-1). Finish recomputes them from the live rows and
 	// refuses on any difference.
-	Items   []BoundItem     `json:"items,omitempty"`
+	Items []BoundItem `json:"items,omitempty"`
+	// Acks are the requests whose look-alike warning the owner acknowledged
+	// in a bulk approval; finish requires exactly the set the begin required.
+	Acks    []string        `json:"acks,omitempty"`
 	Session json.RawMessage `json:"session"`
 	Expires time.Time       `json:"expires"`
 }
@@ -144,6 +147,9 @@ type Challenge struct {
 type BoundItem struct {
 	ID            string `json:"id"`
 	PayloadSHA256 string `json:"payload_sha256"`
+	// AccountID is the sending account of the request, recorded by a bulk
+	// begin from the live row. A client never sends it.
+	AccountID string `json:"account_id,omitempty"`
 }
 
 // Credential is a stored passkey. Data is the go-webauthn credential as JSON.
