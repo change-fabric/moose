@@ -24,6 +24,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/change-fabric/moose/internal/accounts/palette"
 	"github.com/change-fabric/moose/internal/email/provider"
 )
 
@@ -31,6 +32,8 @@ import (
 var (
 	ErrNotFound          = errors.New("emailstore: not found")
 	ErrConflict          = errors.New("emailstore: conflict")
+	ErrInvalidColor      = errors.New("emailstore: color must be #rrggbb")
+	ErrInvalidPattern    = errors.New("emailstore: pattern is not one of the palette patterns")
 	ErrNicknameTaken     = errors.New("emailstore: nickname already used by another account")
 	ErrExpired           = errors.New("emailstore: expired")
 	ErrAlreadyRedeemed   = errors.New("emailstore: already redeemed")
@@ -103,10 +106,16 @@ type Account struct {
 	Address     string `json:"address"`
 	DisplayName string `json:"display_name,omitempty"`
 	// Nickname is the display form; its slug is unique per owner.
-	Nickname    string     `json:"nickname"`
-	Groups      []string   `json:"groups,omitempty"`
-	IsDefault   bool       `json:"-"`
+	Nickname  string   `json:"nickname"`
+	Groups    []string `json:"groups,omitempty"`
+	IsDefault bool     `json:"-"`
+	// ColorIndex is the legacy palette index, kept for compatibility. Color
+	// and Pattern supersede it: Color is canonical lowercase #rrggbb and
+	// Pattern one of palette.Patterns. Both are empty on accounts created
+	// before they were stored, until cmd/moose-migrate-colors fills them.
 	ColorIndex  int        `json:"color_index"`
+	Color       string     `json:"color,omitempty"`
+	Pattern     string     `json:"pattern,omitempty"`
 	Status      string     `json:"status"`
 	LastSyncAt  *time.Time `json:"last_sync_at,omitempty"`
 	LastError   string     `json:"last_error,omitempty"`
@@ -461,6 +470,8 @@ type AccountPatch struct {
 	Nickname      *string
 	Groups        *[]string
 	ColorIndex    *int
+	Color         *string // a valid #rrggbb, stored lowercase; "" clears it
+	Pattern       *string // one of palette.Patterns; "" clears it
 	HourlyCap     *int
 	SendEnabled   *bool
 	InviteEnabled *bool
@@ -744,4 +755,20 @@ func MarkNeedsReauth(ctx context.Context, s Store, a Account, reason string) {
 		return
 	}
 	_ = s.UpdateAccount(ctx, a.Owner, a.ID, AccountPatch{Status: Ptr(StatusNeedsReauth), LastError: Ptr(reason)})
+}
+
+// normalizeLook validates and canonicalises the stored color and pattern. Empty
+// is allowed (legacy accounts); anything else must be a valid hex and pattern.
+func normalizeLook(color, pattern string) (string, string, error) {
+	if color != "" {
+		c, ok := palette.NormalizeHex(color)
+		if !ok {
+			return "", "", ErrInvalidColor
+		}
+		color = c
+	}
+	if pattern != "" && !palette.ValidPattern(pattern) {
+		return "", "", ErrInvalidPattern
+	}
+	return color, pattern, nil
 }

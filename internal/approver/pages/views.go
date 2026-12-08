@@ -13,27 +13,20 @@ import (
 )
 
 // css is the page stylesheet. It is inlined with a per-response nonce, so the
-// content security policy needs no 'unsafe-inline'. The palette classes are
-// generated from the palette so the banner and the connect page agree.
-func css() string {
-	var b strings.Builder
-	b.WriteString(baseCSS)
-	for i := range palette.Len() {
-		c := palette.At(i)
-		fmt.Fprintf(&b, ".pc%d{background:%s;color:%s}\n", i, c.Hex, c.Ink)
-	}
-	return b.String()
-}
+// content security policy needs no 'unsafe-inline'. The per-account colour
+// classes are appended per response (accountRule), from validated hex only.
+func css() string { return baseCSS }
 
 // baseCSS is the shared webui modules plus what only the approver has: the
 // FROM banner (R7), the look-alike warning and the message body.
 var baseCSS = webui.Tokens + webui.Base + `
 .banner{border-radius:var(--radius);overflow:hidden;margin:1rem 0;border:2px solid var(--ink)}
 .banner .strip{height:.75rem;background-color:var(--ink);color:var(--surface)}
-.banner .strip.pat-stripes{background-image:repeating-linear-gradient(45deg,var(--surface) 0 .4rem,transparent .4rem .8rem)}
+.acct{background:var(--acct);color:var(--acct-ink)}
+` + palette.PatternCSS(".swatch.pat-", "--acct-pat") + `.banner .strip.pat-diagonal{background-image:repeating-linear-gradient(45deg,var(--surface) 0 .4rem,transparent .4rem .8rem)}
 .banner .strip.pat-dots{background-image:radial-gradient(var(--surface) 28%,transparent 30%);background-size:.75rem .75rem}
-.banner .strip.pat-checks{background-image:conic-gradient(var(--surface) 25%,transparent 0 50%,var(--surface) 0 75%,transparent 0);background-size:1.5rem 1.5rem}
-.banner .strip.pat-none{display:none}
+.banner .strip.pat-crosshatch{background-image:conic-gradient(var(--surface) 25%,transparent 0 50%,var(--surface) 0 75%,transparent 0);background-size:1.5rem 1.5rem}
+.banner .strip.pat-solid{display:none}
 .banner-body{display:flex;gap:1rem;align-items:center;padding:1rem}
 .monogram{flex:none;width:3.5rem;height:3.5rem;border-radius:50%;border:3px solid currentColor;display:flex;align-items:center;justify-content:center;font-size:1.728rem;font-weight:700}
 .eyebrow{margin:0;font-size:.833rem;text-transform:uppercase;letter-spacing:.06em}
@@ -81,7 +74,10 @@ ul.plain li .note{display:block}
 
 // bannerView is the FROM banner of one account.
 type bannerView struct {
-	ColorIdx     int
+	// Class is the per-response class (accountClass) carrying the account's
+	// derived colours; Rule is its CSS.
+	Class        string
+	Rule         template.CSS
 	ColorName    string
 	PatternClass string
 	Nickname     string
@@ -103,7 +99,7 @@ type bannerView struct {
 // newBanner builds the FROM banner. The confirm label names the account and
 // the action the kind asks for.
 func newBanner(pv api.Preview, address, kind string, now time.Time) bannerView {
-	col := palette.At(pv.ColorIndex)
+	col := palette.Resolve(pv.Color, pv.Pattern, pv.ColorIndex)
 	local, domain := address, ""
 	if i := strings.LastIndex(address, "@"); i >= 0 {
 		local, domain = address[:i], address[i+1:]
@@ -114,7 +110,7 @@ func newBanner(pv api.Preview, address, kind string, now time.Time) bannerView {
 		mono = strings.ToUpper(string(r[0]))
 	}
 	v := bannerView{
-		ColorIdx: indexOf(pv.ColorIndex), ColorName: col.Name, PatternClass: "pat-" + palette.Pattern(pv.ColorIndex),
+		Class: "acct ab", Rule: accountRule("ab", col), ColorName: col.Name, PatternClass: "pat-" + col.Pattern,
 		Nickname: nick, Local: local, Domain: domain, DisplayName: pv.DisplayName, Monogram: mono,
 		Region:       fmt.Sprintf("Sending account: %s, %s, colour %s", nick, address, col.Name),
 		Warnings:     LookAlikes(Account{Nickname: nick, Address: address, DisplayName: pv.DisplayName}, pv.Siblings),
@@ -162,11 +158,12 @@ func eyebrow(kind string) string {
 	return "Sending from"
 }
 
-func indexOf(i int) int {
-	if i < 0 {
-		i = -i
-	}
-	return i % palette.Len()
+// accountRule is the CSS for one account's class. Every value is a derived,
+// validated #rrggbb: a stored colour never reaches CSS as a raw string.
+func accountRule(class string, l palette.Look) template.CSS {
+	d := l.D
+	return template.CSS(fmt.Sprintf(".%s{--acct:%s;--acct-ink:%s;--acct-tint:%s;--acct-tint-dark:%s;--acct-border:%s;--acct-ring:%s;--acct-pat:%s}\n",
+		class, l.Hex, l.Ink, d.Tint, d.TintDark, d.Border, d.Ring, d.Overlay))
 }
 
 // count is "1 recipient", "2 recipients"; "address" takes "es".
@@ -224,13 +221,16 @@ type pageView struct {
 
 // queueGroup is one account's pending requests on the queue page.
 type queueGroup struct {
-	N          int
-	Title      string
-	Address    string
-	ColorName  string
-	Swatch     int
-	HasAccount bool
-	Rows       []queueRow
+	N         int
+	Title     string
+	Address   string
+	ColorName string
+	Class     string
+	Rule      template.CSS
+	// PatternClass is the stored pattern overlay of the swatch.
+	PatternClass string
+	HasAccount   bool
+	Rows         []queueRow
 }
 
 type queueRow struct{ Label, Detail, URL, Age string }
@@ -254,7 +254,7 @@ type batchItemView struct {
 var funcs = template.FuncMap{"join": strings.Join}
 
 var pageTmpl = template.Must(template.New("page").Funcs(funcs).Parse(`{{define "banner"}}
-<div class="banner pc{{.ColorIdx}}" role="region" aria-label="{{.Region}}">
+<div class="banner {{.Class}}" role="region" aria-label="{{.Region}}">
   <div class="strip {{.PatternClass}}" aria-hidden="true"></div>
   <div class="banner-body">
     <div class="monogram" aria-hidden="true">{{.Monogram}}</div>
@@ -345,7 +345,7 @@ var pageTmpl = template.Must(template.New("page").Funcs(funcs).Parse(`{{define "
 {{range .Items}}<div class="batch-item"><label class="item"><input type="checkbox" name="drop-item" value="{{.ID}}" checked><span>Include this message</span></label>{{template "send" .Send}}</div>{{end}}</div>{{end}}
 {{if eq .Body "register"}}<div class="card"><p>Create the passkey that approves requests for {{.Account}}. This link works once and expires soon.</p><div class="actions"><button id="register" type="button" class="primary">Create passkey</button></div><p id="status" class="status" role="status" aria-live="polite"></p></div>{{end}}
 {{if eq .Body "login"}}{{if .SignOutPending}}<div class="card"><h2>Sign-out not finished</h2><p role="alert">moose could not record your sign-out, so it is not complete. This browser is already treated as signed out, and moose will keep retrying. Press Retry to try now.</p><div class="actions"><button id="signout-retry" type="button">Retry sign out</button></div></div>{{end}}<div class="card"><p>Sign in with your passkey to see pending approvals.</p><div class="actions"><button id="login" type="button" class="primary">Sign in with passkey</button></div><p id="status" class="status" role="status" aria-live="polite"></p></div>{{end}}
-{{if eq .Body "queue"}}{{range .Groups}}<section class="card group" aria-labelledby="g{{.N}}"><h2 id="g{{.N}}">{{if .HasAccount}}<span class="swatch pc{{.Swatch}}" aria-hidden="true"></span>{{end}}{{.Title}}</h2>{{if .Address}}<p class="note">{{.Address}} &middot; {{.ColorName}}</p>{{end}}<ul class="plain">{{range .Rows}}<li><a href="{{.URL}}">{{.Label}}</a> <span class="note">{{if .Detail}}{{.Detail}} &middot; {{end}}{{.Age}}</span></li>{{end}}</ul></section>{{else}}<div class="card"><p>Nothing is waiting for approval.</p></div>{{end}}<div class="actions"><button id="signout" type="button">Sign out</button></div><p id="status" class="status" role="status" aria-live="polite"></p>{{end}}
+{{if eq .Body "queue"}}{{range .Groups}}<section class="card group" aria-labelledby="g{{.N}}"><h2 id="g{{.N}}">{{if .HasAccount}}<span class="swatch acct {{.Class}} {{.PatternClass}}" aria-hidden="true"></span>{{end}}{{.Title}}</h2>{{if .Address}}<p class="note">{{.Address}} &middot; {{.ColorName}}</p>{{end}}<ul class="plain">{{range .Rows}}<li><a href="{{.URL}}">{{.Label}}</a> <span class="note">{{if .Detail}}{{.Detail}} &middot; {{end}}{{.Age}}</span></li>{{end}}</ul></section>{{else}}<div class="card"><p>Nothing is waiting for approval.</p></div>{{end}}<div class="actions"><button id="signout" type="button">Sign out</button></div><p id="status" class="status" role="status" aria-live="polite"></p>{{end}}
 {{if .Pending}}
 <p class="note">This request expires at {{.Expires}}.</p>
 <p id="status" class="status" role="status" aria-live="polite"></p>

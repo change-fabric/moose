@@ -77,7 +77,7 @@ func sendEnablePreview(ctx context.Context, st store.Store, a store.Account) map
 	}
 	pv := map[string]string{
 		"action": "Enable sending", "nickname": nick, "from_address": a.Address, "account_id": a.ID,
-		"display_name": a.DisplayName, "color_index": strconv.Itoa(a.ColorIndex), "account_status": a.Status,
+		"display_name": a.DisplayName, "color_index": strconv.Itoa(a.ColorIndex), "color": a.Color, "pattern": a.Pattern, "account_status": a.Status,
 	}
 	type sibling struct {
 		AccountID   string `json:"account_id"`

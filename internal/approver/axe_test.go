@@ -33,7 +33,7 @@ func TestDumpPagesForAxe(t *testing.T) {
 
 	// A busy banner: a recent send, every kind of look-alike warning, and an
 	// account past the first pass of colours, which gets a pattern overlay.
-	patterned := acct{"acc_13", "Thirteenth", "alice@example.com", "Alice Doe", 13}
+	patterned := acct{"acc_13", "Thirteenth", "alice@example.com", "Alice Doe", 13, "", ""}
 	siblings := []api.Sibling{
 		{AccountID: "s1", Nickname: "Old work", Address: "аlice@example.com", DisplayName: "Someone"},
 		{AccountID: "s2", Nickname: "Typo", Address: "alice@exarnple.com", DisplayName: "Other"},

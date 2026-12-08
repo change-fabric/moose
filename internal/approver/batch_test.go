@@ -27,7 +27,7 @@ func (h *harness) batchOf(a acct, drafts ...string) (batch api.CreateResponse, i
 	}
 	raw, _ := json.Marshal(payload)
 	on := true
-	pv, _ := json.Marshal(api.Preview{AccountID: a.ID, Nickname: a.Nick, FromAddress: a.Addr, DisplayName: a.Display, ColorIndex: a.Color, AccountStatus: "ok", SendEnabled: &on})
+	pv, _ := json.Marshal(api.Preview{AccountID: a.ID, Nickname: a.Nick, FromAddress: a.Addr, DisplayName: a.Display, ColorIndex: a.Color, Color: a.Hex, Pattern: a.Pattern, AccountStatus: "ok", SendEnabled: &on})
 	batch = h.create(api.CreateBody{IdempotencyKey: "batch-" + strings.Join(drafts, "-"), Kind: api.KindEmailSendBatch, Payload: raw, Preview: pv})
 	return
 }

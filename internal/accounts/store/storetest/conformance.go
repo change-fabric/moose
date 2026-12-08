@@ -377,6 +377,44 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		}
 	})
 
+	t.Run("ColorAndPatternRoundTripAndValidate", func(t *testing.T) {
+		s := newStore(t)
+		a := newAcct("pat", "Work", "a@x.example", 4)
+		a.Color, a.Pattern = "#4269B1", "dots"
+		must(t, s.CreateAccount(ctx, a))
+		got, _ := s.GetAccount(ctx, "pat", a.ID)
+		if got.Color != "#4269b1" || got.Pattern != "dots" {
+			t.Fatalf("created color %q pattern %q, want #4269b1 dots (canonical lowercase)", got.Color, got.Pattern)
+		}
+		must(t, s.UpdateAccount(ctx, "pat", a.ID, store.AccountPatch{Color: store.Ptr("#FFFFFF")}))
+		got, _ = s.GetAccount(ctx, "pat", a.ID)
+		if got.Color != "#ffffff" || got.Pattern != "dots" || got.ColorIndex != 4 {
+			t.Fatalf("after a color patch: color %q pattern %q index %d", got.Color, got.Pattern, got.ColorIndex)
+		}
+		must(t, s.UpdateAccount(ctx, "pat", a.ID, store.AccountPatch{Pattern: store.Ptr("crosshatch")}))
+		got, _ = s.GetAccount(ctx, "pat", a.ID)
+		if got.Color != "#ffffff" || got.Pattern != "crosshatch" {
+			t.Fatalf("after a pattern patch: color %q pattern %q", got.Color, got.Pattern)
+		}
+		for _, bad := range []string{"red", "#fff", "#12345g", "#1234567", "url(x)", " #ffffff"} {
+			if err := s.UpdateAccount(ctx, "pat", a.ID, store.AccountPatch{Color: store.Ptr(bad)}); !errors.Is(err, store.ErrInvalidColor) {
+				t.Errorf("patch color %q: err = %v, want ErrInvalidColor", bad, err)
+			}
+		}
+		if err := s.UpdateAccount(ctx, "pat", a.ID, store.AccountPatch{Pattern: store.Ptr("plaid")}); !errors.Is(err, store.ErrInvalidPattern) {
+			t.Errorf("patch pattern plaid: err = %v, want ErrInvalidPattern", err)
+		}
+		bad := newAcct("pat", "Other", "b@x.example", 0)
+		bad.Color = "nope"
+		if err := s.CreateAccount(ctx, bad); !errors.Is(err, store.ErrInvalidColor) {
+			t.Errorf("create with a bad color: err = %v, want ErrInvalidColor", err)
+		}
+		got, _ = s.GetAccount(ctx, "pat", a.ID)
+		if got.Color != "#ffffff" {
+			t.Errorf("a rejected patch changed the stored color to %q", got.Color)
+		}
+	})
+
 	t.Run("PatchLeavesUnsetFieldsAlone", func(t *testing.T) {
 		s := newStore(t)
 		a := newAcct("pat", "Work", "a@x.example", 4)

@@ -146,6 +146,9 @@ func (s *impl) CreateAccount(ctx context.Context, a Account) error {
 		return err
 	}
 	a.Nickname = display
+	if a.Color, a.Pattern, err = normalizeLook(a.Color, a.Pattern); err != nil {
+		return err
+	}
 	now := s.now().UTC()
 	if a.Created.IsZero() {
 		a.Created = now
@@ -182,6 +185,25 @@ func (s *impl) UpdateAccount(ctx context.Context, owner, id string, p AccountPat
 			return err
 		}
 		wantNick = display
+	}
+	if p.Color != nil || p.Pattern != nil {
+		var c, pt string
+		if p.Color != nil {
+			c = *p.Color
+		}
+		if p.Pattern != nil {
+			pt = *p.Pattern
+		}
+		nc, np, err := normalizeLook(c, pt)
+		if err != nil {
+			return err
+		}
+		if p.Color != nil {
+			p.Color = &nc
+		}
+		if p.Pattern != nil {
+			p.Pattern = &np
+		}
 	}
 	for range 10 {
 		old, it, err := load[Account](ctx, s.b, ownerPK(owner), acctSK(id))
@@ -224,6 +246,12 @@ func applyPatch(a *Account, p AccountPatch, nickname string) {
 	}
 	if p.ColorIndex != nil {
 		a.ColorIndex = *p.ColorIndex
+	}
+	if p.Color != nil {
+		a.Color = *p.Color
+	}
+	if p.Pattern != nil {
+		a.Pattern = *p.Pattern
 	}
 	if p.HourlyCap != nil {
 		a.HourlyCap = *p.HourlyCap

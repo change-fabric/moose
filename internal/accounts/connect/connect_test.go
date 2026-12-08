@@ -653,7 +653,7 @@ func TestPageRowsAndControls(t *testing.T) {
 		t.Errorf("row order wrong: needs_reauth must sort first, then connect order")
 	}
 	for _, want := range []string{
-		"alpha@x.example", palette.At(0).Name, palette.At(1).Name, palette.At(2).Name, palette.At(3).Name, // address and colour name per row
+		"alpha@x.example", palette.LegacyAt(0).Name, palette.LegacyAt(1).Name, palette.LegacyAt(2).Name, palette.LegacyAt(3).Name, // address and colour name per row
 		`<dt>Access</dt><dd class="bad">Needs reconnect</dd>`, `<dt>Access</dt><dd class="ok">Working</dd>`, `<dt>Sending</dt><dd class="ok">On</dd>`, `<dt>Sending</dt><dd class="off">Off</dd>`, "Disconnected", "Not used by Claude yet",
 		"4 accounts, 1 can send, 1 needs attention.",
 		">Reconnect<",
@@ -819,6 +819,9 @@ func TestAnotherOwnersAccountIsNotFound(t *testing.T) {
 func TestEnableSendCreatesAnApprovalRequest(t *testing.T) {
 	r := newRig(t)
 	a := r.seed("Work", "Work@X.example", 0, store.StatusOK)
+	if err := r.st.UpdateAccount(context.Background(), owner, a.ID, store.AccountPatch{Color: store.Ptr("#b8638d"), Pattern: store.Ptr("dots")}); err != nil {
+		t.Fatal(err)
+	}
 	res, _ := r.post("/connect/accounts/"+a.ID+"/enable-send", nil)
 	r.wantStatus(res, http.StatusSeeOther)
 	if loc := res.Header.Get("Location"); loc != r.app.URL+"/approve/r/req-1" {
@@ -831,6 +834,9 @@ func TestEnableSendCreatesAnApprovalRequest(t *testing.T) {
 	wantPayload := fmt.Sprintf(`{"account_id":%q,"from_address":"Work@X.example","owner":"pat"}`, a.ID)
 	if req.Kind != "account-send-enable" || string(req.Payload) != wantPayload {
 		t.Fatalf("request = %s %s, want account-send-enable %s", req.Kind, req.Payload, wantPayload)
+	}
+	if req.Preview["color"] != "#b8638d" || req.Preview["pattern"] != "dots" || req.Preview["color_index"] != "0" {
+		t.Errorf("approval preview = %+v, want color #b8638d, pattern dots and the legacy color_index", req.Preview)
 	}
 	if req.IdempotencyKey == "" || req.Preview["from_address"] != "Work@X.example" || req.Preview["nickname"] != "Work" {
 		t.Errorf("request metadata = %+v", req)
@@ -951,5 +957,75 @@ func TestGoogleConfigDefaults(t *testing.T) {
 	}
 	if len(c.Scopes) != 2 || c.Scopes[0] != connect.ScopeReadonly || c.Scopes[1] != connect.ScopeCompose {
 		t.Errorf("scopes = %v", c.Scopes)
+	}
+}
+
+func TestColorPersistsAcrossReconnect(t *testing.T) {
+	r := newRig(t)
+	r.connectAccount("a@x.example", nil)
+	r.connectAccount("b@x.example", nil)
+	accts := r.accounts()
+	if accts[0].Color != palette.Presets[0].Hex || accts[1].Color != palette.Presets[1].Hex {
+		t.Fatalf("assigned %q and %q, want the first two presets in order", accts[0].Color, accts[1].Color)
+	}
+	if accts[0].Pattern != palette.PatternFor(0) || accts[1].Pattern != palette.PatternFor(1) {
+		t.Fatalf("patterns %q and %q, want creation-order patterns", accts[0].Pattern, accts[1].Pattern)
+	}
+	// The owner picks a custom colour; a reconnect, by button and by plain
+	// connect, must leave colour and pattern alone, and a new account must not
+	// reuse a preset the custom colour does not occupy.
+	custom := "#010203"
+	if err := r.st.UpdateAccount(context.Background(), owner, accts[0].ID, store.AccountPatch{Color: store.Ptr(custom)}); err != nil {
+		t.Fatal(err)
+	}
+	r.connectAccount("a@x.example", url.Values{"account_id": {accts[0].ID}})
+	r.connectAccount("B@x.example", nil)
+	for _, want := range []struct{ id, color, pattern string }{{accts[0].ID, custom, accts[0].Pattern}, {accts[1].ID, accts[1].Color, accts[1].Pattern}} {
+		got, _ := r.st.GetAccount(context.Background(), owner, want.id)
+		if got.Color != want.color || got.Pattern != want.pattern {
+			t.Errorf("after reconnect %s: color %q pattern %q, want %q %q", got.Address, got.Color, got.Pattern, want.color, want.pattern)
+		}
+	}
+	// The custom colour occupies no preset, so the next account takes preset 0.
+	r.connectAccount("c@x.example", nil)
+	if got := r.accounts()[2]; got.Color != palette.Presets[0].Hex {
+		t.Errorf("third account color = %q, want preset 0 %q (custom counts as using no preset)", got.Color, palette.Presets[0].Hex)
+	}
+}
+
+// A new account after legacy accounts (no stored colour) takes the next
+// preset by count, not Blue again.
+func TestNewAccountContinuesPastLegacyColours(t *testing.T) {
+	r := newRig(t)
+	r.seed("Alpha", "alpha@x.example", 0, store.StatusOK)
+	r.seed("Bravo", "bravo@x.example", 1, store.StatusOK)
+	r.connectAccount("c@x.example", nil)
+	for _, a := range r.accounts() {
+		if a.Address == "c@x.example" && a.Color != palette.Presets[2].Hex {
+			t.Fatalf("new account color = %q, want preset 2 %q", a.Color, palette.Presets[2].Hex)
+		}
+	}
+}
+
+// The connect page draws the stored pattern on the swatch in the overlay
+// colour that keeps the initial readable.
+func TestPageRendersStoredSwatchAndPattern(t *testing.T) {
+	r := newRig(t)
+	a := r.seed("Alpha", "alpha@x.example", 0, store.StatusOK)
+	amber := palette.Presets[3]
+	if err := r.st.UpdateAccount(context.Background(), owner, a.ID, store.AccountPatch{Color: store.Ptr(amber.Hex), Pattern: store.Ptr(palette.PatternDots)}); err != nil {
+		t.Fatal(err)
+	}
+	_, body := r.get(connect.PagePath)
+	d, _ := palette.Derive(amber.Hex)
+	for _, want := range []string{
+		`class="swatch pat-dots"`,
+		`background-color:` + amber.Hex + `;color:` + d.Ink + `;--pat:` + d.Overlay,
+		`.pat-dots{background-image:radial-gradient(color-mix(in srgb,var(--pat) 35%,transparent)`,
+		`aria-label="Colour Amber"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page lacks %q", want)
+		}
 	}
 }

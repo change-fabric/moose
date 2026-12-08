@@ -71,15 +71,15 @@ type rowView struct {
 	// Provider is the route segment (google, microsoft); ProviderLabel the badge text.
 	Provider, ProviderLabel string
 	// ReadOnlyNote says why sending cannot be turned on, when it cannot.
-	ReadOnlyNote                 string
-	Initial                      string
-	ColorName, Hex, Ink, Pattern string
-	Groups                       string
-	Status, StatusLabel          string
-	LastSync                     string
-	SendEnabled, IsDefault       bool
-	NeedsReauth, Disconnected    bool
-	CanReconnect, CanEnableSend  bool
+	ReadOnlyNote                          string
+	Initial                               string
+	ColorName, Hex, Ink, Overlay, Pattern string
+	Groups                                string
+	Status, StatusLabel                   string
+	LastSync                              string
+	SendEnabled, IsDefault                bool
+	NeedsReauth, Disconnected             bool
+	CanReconnect, CanEnableSend           bool
 	// CanRefreshConsent offers a quiet "Reconnect with Google" link on a
 	// healthy account, so consent can be redone even when a failure was never
 	// recorded on the account.
@@ -150,7 +150,7 @@ func rows(accts []store.Account, approverReady, calendarEnabled bool, reg *Regis
 		if off {
 			a.Status = store.StatusProviderDisabled
 		}
-		c := palette.At(a.ColorIndex)
+		c := palette.Resolve(a.Color, a.Pattern, a.ColorIndex)
 		label := statusLabels[a.Status]
 		if label == "" {
 			label = a.Status
@@ -177,7 +177,7 @@ func rows(accts []store.Account, approverReady, calendarEnabled bool, reg *Regis
 		out = append(out, rowView{
 			ID: a.ID, Initial: initial(a.Address), Address: a.Address, DisplayName: a.DisplayName, Nickname: nick,
 			Provider: prov, ProviderLabel: providerLabel(reg, prov),
-			ColorName: c.Name, Hex: c.Hex, Ink: c.Ink, Pattern: palette.Pattern(a.ColorIndex),
+			ColorName: c.Name, Hex: c.Hex, Ink: c.Ink, Overlay: c.D.Overlay, Pattern: c.Pattern,
 			Groups: strings.Join(a.Groups, ", "), Status: a.Status, StatusLabel: label, LastSync: last,
 			SendEnabled: a.SendEnabled, IsDefault: a.IsDefault,
 			NeedsReauth:  a.Status == store.StatusNeedsReauth,
@@ -366,10 +366,7 @@ ul.accts{list-style:none;margin:0;padding:0;display:grid;gap:1rem}
 ul.accts .card{margin:0;padding:0;overflow:hidden}
 ul.accts .card.attn{border-color:var(--error);border-left-width:.25rem}
 .swatch{display:inline-grid;place-items:center;flex:none;width:2.75rem;height:2.75rem;border-radius:50%;font-weight:700;font-size:1.2rem;border:1px solid var(--border)}
-.pat-stripes{background-image:repeating-linear-gradient(45deg,rgba(0,0,0,.28) 0 4px,transparent 4px 9px)}
-.pat-dots{background-image:radial-gradient(rgba(0,0,0,.35) 2px,transparent 2px);background-size:8px 8px}
-.pat-checks{background-image:conic-gradient(rgba(0,0,0,.3) 25%,transparent 0 50%,rgba(0,0,0,.3) 0 75%,transparent 0);background-size:10px 10px}
-.badge{display:inline-block;padding:0 .5rem;border:1px solid var(--control-edge);border-radius:1rem;font-size:.833rem;font-weight:400;color:var(--muted);vertical-align:.1rem;font-family:var(--font)}
+` + palette.PatternCSS(".pat-", "--pat") + `.badge{display:inline-block;padding:0 .5rem;border:1px solid var(--control-edge);border-radius:1rem;font-size:.833rem;font-weight:400;color:var(--muted);vertical-align:.1rem;font-family:var(--font)}
 .notice{border-color:var(--success);color:var(--success);font-weight:600}
 .err{color:var(--error);font-weight:600;margin:0}
 details.help{margin:1rem 0}
@@ -436,7 +433,7 @@ var pageTmpl = template.Must(template.New("page").Parse(`<!doctype html>
 {{if .Rows}}<ul class="accts">
 {{range .Rows}}<li class="card{{if .Attention}} attn{{end}}" id="a-{{.ID}}"><section aria-labelledby="n-{{.ID}}">
  <div class="head">
-  <span class="swatch pat-{{.Pattern}}" style="background-color:{{.Hex}};color:{{.Ink}}" role="img" aria-label="Colour {{.ColorName}}" title="{{.ColorName}}">{{.Initial}}</span>
+  <span class="swatch pat-{{.Pattern}}" style="background-color:{{.Hex}};color:{{.Ink}};--pat:{{.Overlay}}" role="img" aria-label="Colour {{.ColorName}}" title="{{.ColorName}}">{{.Initial}}</span>
   <div class="ident">
    {{if .Nickname}}<h2 id="n-{{.ID}}">{{.Nickname}} <span class="badge">{{.ProviderLabel}}</span></h2>
    <p class="addr">{{.Address}}</p>{{else}}<h2 class="mono" id="n-{{.ID}}">{{.Address}} <span class="badge">{{.ProviderLabel}}</span></h2>{{end}}

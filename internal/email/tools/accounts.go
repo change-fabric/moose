@@ -33,7 +33,8 @@ type AccountOut struct {
 	Groups      []string   `json:"groups,omitempty"`
 	IsDefault   bool       `json:"is_default"`
 	ColorIndex  int        `json:"color_index"`
-	ColorName   string     `json:"color_name"`
+	ColorHex    string     `json:"color_hex"`
+	ColorName   string     `json:"color_name"` // the preset name, or "Custom"
 	Status      string     `json:"status"`
 	LastSyncAt  *time.Time `json:"last_sync_at,omitempty"`
 	LastError   string     `json:"last_error,omitempty"`
@@ -107,14 +108,14 @@ func (d Deps) accountOut(ctx context.Context, a store.Account) (AccountOut, erro
 }
 
 func accountOut(a store.Account, sent int) AccountOut {
-	c := palette.At(a.ColorIndex)
+	c := palette.Resolve(a.Color, a.Pattern, a.ColorIndex)
 	groups := a.Groups
 	if groups == nil {
 		groups = []string{}
 	}
 	out := AccountOut{
 		AccountID: a.ID, Provider: a.Provider, Address: a.Address, DisplayName: a.DisplayName,
-		Groups: groups, IsDefault: a.IsDefault, ColorIndex: a.ColorIndex, ColorName: c.Name, Status: a.Status,
+		Groups: groups, IsDefault: a.IsDefault, ColorIndex: a.ColorIndex, ColorHex: c.Hex, ColorName: c.Name, Status: a.Status,
 		LastSyncAt: a.LastSyncAt, LastError: a.LastError, SendEnabled: a.SendEnabled, Capabilities: a.Caps,
 	}
 	if a.SendEnabled {
