@@ -34,7 +34,7 @@ func (d Deps) refuseReadOnly(ctx context.Context, a store.Account) *sdk.CallTool
 	}
 	p, err := d.provider(ctx, a)
 	if err != nil {
-		return d.providerError(ctx, err)
+		return d.providerError(ctx, a, err)
 	}
 	return readOnlyRefusal(ctx, p, a)
 }

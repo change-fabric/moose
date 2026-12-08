@@ -204,7 +204,7 @@ func (d Deps) createDraft(ctx context.Context, req *sdk.CallToolRequest, in Crea
 		}
 		origAcct = a
 		if err := d.retry429(ctx, func() (e error) { orig, e = p.GetMessage(ctx, rawID); return }); err != nil {
-			return d.providerError(ctx, err), DraftOut{}, nil
+			return d.providerError(ctx, a, err), DraftOut{}, nil
 		}
 		if strings.TrimSpace(in.AccountID) == "" {
 			// Nothing is created: the caller must choose the sending account.
@@ -226,7 +226,7 @@ func (d Deps) createDraft(ctx context.Context, req *sdk.CallToolRequest, in Crea
 	}
 	p, err := d.provider(ctx, a)
 	if err != nil {
-		return d.providerError(ctx, err), DraftOut{}, nil
+		return d.providerError(ctx, a, err), DraftOut{}, nil
 	}
 	if bad := readOnlyRefusal(ctx, p, a); bad != nil {
 		return bad, DraftOut{}, nil
@@ -256,7 +256,7 @@ func (d Deps) createDraft(ctx context.Context, req *sdk.CallToolRequest, in Crea
 		draft, e = p.CreateDraft(ctx, provider.DraftInput{Raw: raw, ThreadID: threadID})
 		return
 	}); err != nil {
-		return d.providerError(ctx, err), DraftOut{}, nil
+		return d.providerError(ctx, a, err), DraftOut{}, nil
 	}
 	meta := store.DraftMeta{AccountID: a.ID, DraftID: draft.ID, ThreadID: firstNonEmpty(draft.ThreadID, threadID), Updated: d.Now().UTC()}
 	if isReply {
@@ -403,7 +403,7 @@ func (d Deps) updateDraft(ctx context.Context, req *sdk.CallToolRequest, in Upda
 	}
 	p, err := d.provider(ctx, a)
 	if err != nil {
-		return d.providerError(ctx, err), DraftOut{}, nil
+		return d.providerError(ctx, a, err), DraftOut{}, nil
 	}
 	if bad := readOnlyRefusal(ctx, p, a); bad != nil {
 		return bad, DraftOut{}, nil
@@ -413,7 +413,7 @@ func (d Deps) updateDraft(ctx context.Context, req *sdk.CallToolRequest, in Upda
 		if errors.Is(err, provider.ErrDraftTooLarge) {
 			return mcpkit.ErrorResult(ctx, "draft_too_large", "that draft is larger than 256 KB; create a shorter one"), DraftOut{}, nil
 		}
-		return d.providerError(ctx, err), DraftOut{}, nil
+		return d.providerError(ctx, a, err), DraftOut{}, nil
 	}
 	cur, err := mailmsg.Parse(raw)
 	if err != nil {
@@ -448,7 +448,7 @@ func (d Deps) updateDraft(ctx context.Context, req *sdk.CallToolRequest, in Upda
 		_, e = p.UpdateDraft(ctx, rawID, provider.DraftInput{Raw: next, ThreadID: meta.ThreadID})
 		return
 	}); err != nil {
-		return d.providerError(ctx, err), DraftOut{}, nil
+		return d.providerError(ctx, a, err), DraftOut{}, nil
 	}
 	meta.AccountID, meta.DraftID, meta.Updated = a.ID, rawID, d.Now().UTC()
 	if err := d.Store.PutDraftMeta(ctx, meta); err != nil {

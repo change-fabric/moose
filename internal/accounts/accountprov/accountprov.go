@@ -297,12 +297,7 @@ func (s *Source) writeBack(ctx context.Context, a store.Account, refresh string)
 // markReauth records needs_reauth on the stored account. A failure to record
 // it is not fatal: the caller still gets ErrAuth, and the next call retries.
 func (s *Source) markReauth(ctx context.Context, a store.Account) {
-	cur, err := s.Store.GetAccount(ctx, a.Owner, a.ID)
-	if err != nil || cur.Status == store.StatusDisconnected {
-		return
-	}
-	_ = s.Store.UpdateAccount(ctx, a.Owner, a.ID, store.AccountPatch{
-		Status: store.Ptr(store.StatusNeedsReauth), LastError: store.Ptr("invalid_grant")})
+	store.MarkNeedsReauth(ctx, s.Store, a, "invalid_grant")
 }
 
 // requestScopes is the explicit scope set for a Microsoft refresh: every scope

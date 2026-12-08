@@ -965,3 +965,29 @@ func TestInstructionsAndDescriptionsSnapshot(t *testing.T) {
 		}
 	}
 }
+
+func TestProviderAuthFailureMarksTheAccountForReconnect(t *testing.T) {
+	e := newEnv(t)
+	a := e.account("acc_a", "a@x.com", store.StatusOK)
+	a.Err = fmt.Errorf("%w: invalid_grant", provider.ErrAuth)
+	if text := errText(e.call("email_get_message", map[string]any{"id": "acc_a:m1"}, nil)); !strings.HasPrefix(text, "needs_reauth") {
+		t.Fatalf("error = %q", text)
+	}
+	got, err := e.st.GetAccount(context.Background(), "pat", "acc_a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != store.StatusNeedsReauth || got.LastError == "" {
+		t.Fatalf("account = %s %q, want needs_reauth with a reason", got.Status, got.LastError)
+	}
+}
+
+func TestProviderAuthFailureLeavesADisconnectedAccountAlone(t *testing.T) {
+	e := newEnv(t)
+	e.account("acc_a", "a@x.com", store.StatusDisconnected)
+	store.MarkNeedsReauth(context.Background(), e.st, store.Account{Owner: "pat", ID: "acc_a"}, "x")
+	got, _ := e.st.GetAccount(context.Background(), "pat", "acc_a")
+	if got.Status != store.StatusDisconnected {
+		t.Fatalf("status = %s", got.Status)
+	}
+}

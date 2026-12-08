@@ -264,7 +264,7 @@ func (r *rig) seed(nick, addr string, color int, status string) store.Account {
 	r.t.Helper()
 	a := store.Account{Owner: owner, ID: store.NewAccountID(), Provider: store.ProviderGoogle, ProviderUID: addr, Address: addr, Nickname: nick,
 		ColorIndex: color, Status: status, HourlyCap: store.DefaultHourlyCap, Created: time.Now().Add(time.Duration(color) * time.Second),
-		RefreshToken: []byte("sealed")}
+		RefreshToken: []byte("sealed"), Scopes: []string{connect.ScopeReadonly, connect.ScopeCompose}}
 	if err := r.st.CreateAccount(context.Background(), a); err != nil {
 		r.t.Fatal(err)
 	}
@@ -459,6 +459,9 @@ func TestReconnectKeepsIdentity(t *testing.T) {
 	// Through the Reconnect button.
 	res, _ := r.connectAccount("pat@x.example", url.Values{"account_id": {orig.ID}})
 	r.wantStatus(res, http.StatusSeeOther)
+	if loc := res.Header.Get("Location"); loc != "/connect/google?reconnected="+orig.ID {
+		t.Errorf("reconnect redirect = %q", loc)
+	}
 	got, _ := r.st.GetAccount(context.Background(), owner, orig.ID)
 	if got.ID != orig.ID || got.ColorIndex != orig.ColorIndex || got.Nickname != orig.Nickname || got.Status != store.StatusOK || !got.IsDefault {
 		t.Fatalf("after reconnect: %+v", got)
@@ -605,7 +608,7 @@ func TestPageRowsAndControls(t *testing.T) {
 	}
 	for _, want := range []string{
 		"alpha@x.example", palette.At(0).Name, palette.At(1).Name, palette.At(2).Name, palette.At(3).Name, // address and colour name per row
-		"Needs reconnect", "Access verified", "Disconnected", "Not used by Claude yet",
+		"Access: Needs reconnect", "Access: Access verified", "Sending: on", "Sending: off (read-only)", "Disconnected", "Not used by Claude yet",
 		">Reconnect<",
 		"/connect/accounts/" + ok.ID + "/enable-send", "/connect/accounts/" + sendOn.ID + "/disable-send",
 		"/connect/accounts/" + reauth.ID + "/disconnect", "Type <b>alpha@x.example</b> to confirm",
@@ -627,6 +630,56 @@ func TestPageRowsAndControls(t *testing.T) {
 	}
 	if strings.Contains(body, "/connect/accounts/"+delta.ID+"/disconnect") {
 		t.Error("a disconnected account offers Disconnect")
+	}
+}
+
+func TestPageOffersReconnectToHealthyAccountsAndAsksForComposeBeforeSend(t *testing.T) {
+	r := newRig(t)
+	full := r.seed("Alpha", "alpha@x.example", 0, store.StatusOK)
+	narrow := r.seed("Bravo", "bravo@x.example", 1, store.StatusOK)
+	_ = r.st.UpdateAccount(context.Background(), narrow.Owner, narrow.ID, store.AccountPatch{
+		Services: store.Ptr(map[string]store.ServiceGrant{store.ServiceMail: {Scopes: []string{connect.ScopeReadonly}}})})
+	_, body := r.get(connect.PagePath)
+	if n := strings.Count(body, ">Reconnect<"); n != 2 {
+		t.Errorf("Reconnect buttons = %d, want one per healthy account", n)
+	}
+	if !strings.Contains(body, "/connect/accounts/"+full.ID+"/enable-send") {
+		t.Error("a full grant does not offer Enable sending")
+	}
+	if strings.Contains(body, "/connect/accounts/"+narrow.ID+"/enable-send") {
+		t.Error("a grant without gmail.compose offers Enable sending")
+	}
+	if strings.Count(body, "Reconnect to grant send permission") != 1 {
+		t.Error("the narrow grant lacks the reconnect note")
+	}
+}
+
+func TestPageBannerFollowsTheRealSendingState(t *testing.T) {
+	r := newRig(t)
+	on := r.seed("Alpha", "alpha@x.example", 0, store.StatusOK)
+	_ = r.st.UpdateAccount(context.Background(), on.Owner, on.ID, store.AccountPatch{SendEnabled: store.Ptr(true)})
+	off := r.seed("Bravo", "bravo@x.example", 1, store.StatusOK)
+	if _, body := r.get(connect.PagePath + "?reconnected=" + on.ID); !strings.Contains(body, "Reconnected alpha@x.example. Sending is on.") || strings.Contains(body, "read-only until") {
+		t.Error("banner for a sending account does not say sending is on")
+	}
+	if _, body := r.get(connect.PagePath + "?connected=" + off.ID); !strings.Contains(body, "Connected bravo@x.example. Sending is off; turn it on below, approved on your phone.") {
+		t.Error("banner for a read-only account does not say sending is off")
+	}
+}
+
+func TestPageExplainsErrorCodesInPlainLanguage(t *testing.T) {
+	r := newRig(t)
+	a := r.seed("Alpha", "alpha@x.example", 0, store.StatusNeedsReauth)
+	_ = r.st.UpdateAccount(context.Background(), a.Owner, a.ID, store.AccountPatch{LastError: store.Ptr("invalid_grant")})
+	_, body := r.get(connect.PagePath)
+	if !strings.Contains(body, `<div class="err">moose lost access to this account. Reconnect with Google to restore it.</div>`) {
+		t.Error("page lacks the plain-language problem")
+	}
+	if strings.Contains(body, `<div class="err">invalid_grant`) || !strings.Contains(body, `<div class="meta">Details: invalid_grant</div>`) {
+		t.Error("raw code is not demoted to a muted detail")
+	}
+	if !(strings.Index(body, "Access: Needs reconnect") < strings.Index(body, "Sending: off") && strings.Index(body, "Sending: off") < strings.Index(body, palette.At(0).Name+"</div>")) {
+		t.Error("access and sending lines do not lead the card")
 	}
 }
 

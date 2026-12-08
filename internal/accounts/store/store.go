@@ -717,3 +717,17 @@ func NormalizeNickname(nick string) (display, slug string, err error) {
 	slug = strings.Join(strings.Fields(strings.ToLower(display)), "-")
 	return display, slug, nil
 }
+
+// MarkNeedsReauth records needs_reauth and reason on the stored account
+// unless it is already disconnected. A failure to record it is not fatal: the
+// caller still reports the auth failure, and the next call retries.
+func MarkNeedsReauth(ctx context.Context, s Store, a Account, reason string) {
+	if s == nil {
+		return
+	}
+	cur, err := s.GetAccount(ctx, a.Owner, a.ID)
+	if err != nil || cur.Status == StatusDisconnected {
+		return
+	}
+	_ = s.UpdateAccount(ctx, a.Owner, a.ID, AccountPatch{Status: Ptr(StatusNeedsReauth), LastError: Ptr(reason)})
+}
