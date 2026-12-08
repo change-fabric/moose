@@ -32,6 +32,8 @@ type s3Stub struct {
 	deletes  []string
 	sse      string
 	list     string
+	// partSeen, when set, is closed once the first part has arrived.
+	partSeen chan struct{}
 }
 
 func (s *s3Stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -46,6 +48,9 @@ func (s *s3Stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `<InitiateMultipartUploadResult><Bucket>b</Bucket><Key>k</Key><UploadId>u1</UploadId></InitiateMultipartUploadResult>`)
 	case r.Method == http.MethodPut && q.Has("partNumber"):
 		s.parts++
+		if s.parts == 1 && s.partSeen != nil {
+			close(s.partSeen)
+		}
 		w.Header().Set("ETag", `"etag`+q.Get("partNumber")+`"`)
 	case r.Method == http.MethodPost && q.Has("uploadId"):
 		s.complete++
@@ -84,11 +89,21 @@ func newS3(t *testing.T) (*attach.S3, *s3Stub) {
 	return attach.NewS3(c, "bucket", "arn:aws:kms:us-east-1:1:key/k"), stub
 }
 
-// failingReader serves n bytes of 'x' and then fails.
-type failingReader struct{ n int }
+// failingReader serves n bytes of 'x' and then fails. When after is set the
+// failure waits for it, so the error lands only once the stub holds a part.
+type failingReader struct {
+	n     int
+	after <-chan struct{}
+}
 
 func (f *failingReader) Read(p []byte) (int, error) {
 	if f.n <= 0 {
+		if f.after != nil {
+			select {
+			case <-f.after:
+			case <-time.After(10 * time.Second):
+			}
+		}
 		return 0, errors.New("connection reset")
 	}
 	k := min(len(p), f.n)
@@ -111,8 +126,11 @@ func TestS3PutSmallObjectIsOneEncryptedPut(t *testing.T) {
 
 func TestS3FailedMultipartUploadIsAborted(t *testing.T) {
 	st, stub := newS3(t)
-	// 6 MiB then a dropped connection: one 5 MiB part goes up, then the stream fails.
-	err := st.Put(context.Background(), "att/abc", &failingReader{n: 6 << 20})
+	stub.partSeen = make(chan struct{})
+	// 6 MiB then a dropped connection: one 5 MiB part goes up, then the stream
+	// fails. The failure waits for that part to reach the stub; otherwise the
+	// uploader can cancel the in-flight part before it is sent.
+	err := st.Put(context.Background(), "att/abc", &failingReader{n: 6 << 20, after: stub.partSeen})
 	if err == nil {
 		t.Fatal("want an error")
 	}
