@@ -61,13 +61,15 @@ type RequestSendIn struct {
 type RequestSendOut struct {
 	// Status is pending: the owner has to approve with a passkey. Open
 	// ApprovalURL on a phone, then call email_send_status with RequestID.
-	Status      string          `json:"status"`
-	RequestID   string          `json:"request_id"`
-	ApprovalURL string          `json:"approval_url,omitempty"`
-	Batch       bool            `json:"batch"`
-	Account     AccountRef      `json:"account"`
-	Items       []sendflow.Item `json:"items"`
-	Note        string          `json:"note"`
+	Status      string `json:"status"`
+	RequestID   string `json:"request_id"`
+	ApprovalURL string `json:"approval_url,omitempty"`
+	// WatchURL reports only the approval state; long-poll it with ?wait=20.
+	WatchURL string          `json:"watch_url,omitempty"`
+	Batch    bool            `json:"batch"`
+	Account  AccountRef      `json:"account"`
+	Items    []sendflow.Item `json:"items"`
+	Note     string          `json:"note"`
 }
 
 func (d Deps) registerRequestSend(s *sdk.Server) {
@@ -137,11 +139,12 @@ func (d Deps) requestSend(ctx context.Context, req *sdk.CallToolRequest, in Requ
 	for i := range out.Items {
 		out.Items[i].DraftID = compositeID(a.ID, out.Items[i].DraftID)
 	}
-	note := "Give the approval_url to the owner to open on their phone; they approve with their passkey. Then call email_send_status with this request_id."
+	note := "Give the approval_url to the owner to open on their phone; they approve with their passkey. Then call email_send_status with this request_id." +
+		mcpkit.WatchNote("email_send_status")
 	if out.Status != "pending" {
 		note = "These exact bytes were requested before; call email_send_status with the request_id for where it stands."
 	}
-	return nil, RequestSendOut{Status: out.Status, RequestID: out.RequestID, ApprovalURL: out.ApprovalURL, Batch: out.Batch,
+	return nil, RequestSendOut{Status: out.Status, RequestID: out.RequestID, ApprovalURL: out.ApprovalURL, WatchURL: mcpkit.WatchURL(out.ApprovalURL), Batch: out.Batch,
 		Account: refOf(a), Items: out.Items, Note: note}, nil
 }
 
@@ -218,6 +221,7 @@ type EnableSendOut struct {
 	SendEnabled bool       `json:"send_enabled"`
 	RequestID   string     `json:"request_id,omitempty"`
 	ApprovalURL string     `json:"approval_url,omitempty"`
+	WatchURL    string     `json:"watch_url,omitempty"`
 	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
 	Note        string     `json:"note,omitempty"`
 }
@@ -297,8 +301,9 @@ func (d Deps) enableSend(ctx context.Context, req *sdk.CallToolRequest, in Enabl
 	}
 	exp := res.ExpiresAt
 	return nil, EnableSendOut{
-		Status: res.Status, Account: refOf(a), RequestID: res.RequestID, ApprovalURL: res.ApprovalURL, ExpiresAt: &exp,
-		Note: "Give the approval_url to the owner to open on their phone and approve with their passkey; then call email_account_enable_send again.",
+		Status: res.Status, Account: refOf(a), RequestID: res.RequestID, ApprovalURL: res.ApprovalURL, WatchURL: mcpkit.WatchURL(res.ApprovalURL), ExpiresAt: &exp,
+		Note: "Give the approval_url to the owner to open on their phone and approve with their passkey; then call email_account_enable_send again." +
+			mcpkit.WatchNote("email_account_enable_send"),
 	}, nil
 }
 

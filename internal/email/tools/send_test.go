@@ -293,6 +293,9 @@ func TestRequestSendThenStatusEndToEnd(t *testing.T) {
 	if req.Status != "pending" || req.ApprovalURL == "" || req.RequestID == "" || req.Batch || req.Items[0].DraftID != d.DraftID {
 		t.Fatalf("request = %+v", req)
 	}
+	if req.WatchURL != req.ApprovalURL+"/state" || !strings.Contains(req.Note, "watch_url") {
+		t.Fatalf("watch_url = %q, note = %q", req.WatchURL, req.Note)
+	}
 	var st sendflow.StatusOut
 	e.call(tools.ToolSendStatus, map[string]any{"request_id": req.RequestID}, &st)
 	if st.Status != "pending" || st.ApprovalURL == "" {
@@ -423,6 +426,9 @@ func TestEnableSendThroughTheTools(t *testing.T) {
 	}
 	if out.Status != "pending" || out.ApprovalURL == "" || out.SendEnabled || out.RequestID == "" {
 		t.Fatalf("out = %+v", out)
+	}
+	if out.WatchURL != out.ApprovalURL+"/state" || !strings.Contains(out.Note, "watch_url") {
+		t.Fatalf("watch_url = %q, note = %q", out.WatchURL, out.Note)
 	}
 	kind, _, _ := e.ap.Request(out.RequestID)
 	if kind != api.KindAccountSendEnable {

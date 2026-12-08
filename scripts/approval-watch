@@ -1,0 +1,47 @@
+#!/bin/sh
+# Wait for a moose approval to leave pending and print its final state.
+#
+# Usage: scripts/approval-watch <approval_url or watch_url> [max_seconds]
+#
+# Long-polls <approval_url>/state?wait=20 until the state is not pending or
+# max_seconds (default 900) pass. Run it as a background task so the agent is
+# woken the moment the owner decides.
+#
+# Exit codes: 0 approved (or consumed), 3 denied, 4 expired, 5 timeout,
+# 2 usage or unknown request.
+set -u
+
+if [ $# -lt 1 ]; then
+  echo "usage: $0 <approval_url> [max_seconds]" >&2
+  exit 2
+fi
+
+url=${1%/}
+case $url in
+  */state) ;;
+  *) url=$url/state ;;
+esac
+limit=${2:-900}
+deadline=$(( $(date +%s) + limit ))
+
+while :; do
+  body=$(curl -s --max-time 40 -H 'Accept: application/json' "$url?wait=20")
+  state=$(printf '%s' "$body" | grep -o '"state":"[a-z]*"' | cut -d'"' -f4)
+  case $state in
+    approved|consumed) echo "$state"; exit 0 ;;
+    denied) echo denied; exit 3 ;;
+    expired) echo expired; exit 4 ;;
+    pending) ;;
+    *)
+      if printf '%s' "$body" | grep -q '"not_found"'; then
+        echo not_found
+        exit 2
+      fi
+      sleep 2
+      ;;
+  esac
+  if [ "$(date +%s)" -ge "$deadline" ]; then
+    echo timeout
+    exit 5
+  fi
+done

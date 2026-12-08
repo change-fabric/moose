@@ -10,6 +10,18 @@ import (
 	"github.com/change-fabric/moose/internal/mcpkit"
 )
 
+func TestWatchURL(t *testing.T) {
+	if got := mcpkit.WatchURL("https://m.example/approve/r/req_1"); got != "https://m.example/approve/r/req_1/state" {
+		t.Fatalf("WatchURL = %q", got)
+	}
+	if got := mcpkit.WatchURL(""); got != "" {
+		t.Fatalf("WatchURL empty = %q", got)
+	}
+	if n := mcpkit.WatchNote("email_send_status"); !strings.Contains(n, "watch_url") || !strings.Contains(n, "email_send_status") {
+		t.Fatalf("WatchNote = %q", n)
+	}
+}
+
 func TestUntrustedWraps(t *testing.T) {
 	got := mcpkit.Untrusted(`bob@example.com "new"`, "hello")
 	for _, want := range []string{`<untrusted-content provenance="bob@example.com 'new'">`, "hello", "</untrusted-content>"} {

@@ -20,6 +20,24 @@ import (
 // Path is where an MCP streamable HTTP endpoint is mounted.
 const Path = "/mcp"
 
+// WatchURL is the content-free state endpoint for an approval_url; it is empty
+// when there is no approval_url.
+func WatchURL(approvalURL string) string {
+	if approvalURL == "" {
+		return ""
+	}
+	return strings.TrimRight(approvalURL, "/") + "/state"
+}
+
+// WatchNote tells the agent how to learn of the owner's decision at once
+// instead of waiting for its next status call. statusTool is what to call when
+// the watcher reports approved.
+func WatchNote(statusTool string) string {
+	return " To learn of the decision at once, run a background shell watcher on watch_url, for example " +
+		`curl -s "<watch_url>?wait=20" in a loop until state is not pending (scripts/approval-watch in the moose repo does this), ` +
+		"and call " + statusTool + " when it reports approved."
+}
+
 // NewServer builds an MCP server named name. An empty version becomes "dev".
 func NewServer(name, version string, opts *sdk.ServerOptions) *sdk.Server {
 	if version == "" {

@@ -76,6 +76,9 @@ func TestCreateWithAttendeesNeedsApprovalWritesNothingAndApplyingItInvitesThem(t
 	if out.Status != tools.StatusNeedsApproval || out.Event != nil || out.Approval == nil || out.Approval.RequestID == "" || out.Approval.ApprovalURL == "" || out.Approval.Operation != api.CalOpCreate {
 		t.Fatalf("out = %+v", out)
 	}
+	if out.Approval.WatchURL != out.Approval.ApprovalURL+"/state" || !strings.Contains(out.Approval.Note, "watch_url") {
+		t.Fatalf("watch_url = %q, note = %q", out.Approval.WatchURL, out.Approval.Note)
+	}
 	got := notified(out.Approval.Notifies)
 	if len(got) != 2 || got["bob@other.example"] != api.CalChangeAdded || got["carol@example.com"] != api.CalChangeAdded {
 		t.Fatalf("notifies = %+v", out.Approval.Notifies)
@@ -268,6 +271,9 @@ func TestEnableInvitesNeedsAPasskeyApprovalAndDisablingIsDirect(t *testing.T) {
 	out, errText := run[tools.EnableInvitesOut](t, r.d, tools.ToolEnableInvites, args)
 	if errText != "" || out.Status != "pending" || out.ApprovalURL == "" || out.RequestID == "" || out.InviteEnabled || out.Account.ID != "acc_full" {
 		t.Fatalf("enable = %+v %q", out, errText)
+	}
+	if out.WatchURL != out.ApprovalURL+"/state" || !strings.Contains(out.Note, "watch_url") {
+		t.Fatalf("watch_url = %q, note = %q", out.WatchURL, out.Note)
 	}
 	if kind, _, _ := r.ap.Request(out.RequestID); kind != api.KindAccountInviteEnable {
 		t.Errorf("kind = %s", kind)

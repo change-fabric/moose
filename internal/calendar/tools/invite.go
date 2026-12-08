@@ -41,6 +41,7 @@ type Recipient struct {
 type ApprovalOut struct {
 	RequestID   string     `json:"request_id"`
 	ApprovalURL string     `json:"approval_url"`
+	WatchURL    string     `json:"watch_url,omitempty"`
 	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
 	// Operation is create, update or cancel.
 	Operation string `json:"operation"`
@@ -62,12 +63,12 @@ func inviteError(ctx context.Context, err error) *sdk.CallToolResult {
 }
 
 func approvalOut(out inviteflow.RequestOut) *ApprovalOut {
-	o := &ApprovalOut{RequestID: out.RequestID, ApprovalURL: out.ApprovalURL, ExpiresAt: out.ExpiresAt, Operation: out.Operation}
+	o := &ApprovalOut{RequestID: out.RequestID, ApprovalURL: out.ApprovalURL, WatchURL: mcpkit.WatchURL(out.ApprovalURL), ExpiresAt: out.ExpiresAt, Operation: out.Operation}
 	for _, r := range out.Recipients {
 		o.Notifies = append(o.Notifies, Recipient{Email: r.Email, Name: r.Name, External: r.External, Change: r.Change})
 	}
 	o.Note = "Nothing has been written. Give the approval_url to the owner to open on their phone; the page shows the full title and description and everyone who will be emailed, and they approve with their passkey. " +
-		"Then call calendar_invite_status with this request_id to apply it."
+		"Then call calendar_invite_status with this request_id to apply it." + mcpkit.WatchNote("calendar_invite_status")
 	if out.Status != "pending" {
 		o.Note = "This exact change was requested before; call calendar_invite_status with the request_id for where it stands (" + out.Status + ")."
 	}
@@ -100,6 +101,7 @@ type EnableInvitesOut struct {
 	InviteEnabled bool       `json:"invite_enabled"`
 	RequestID     string     `json:"request_id,omitempty"`
 	ApprovalURL   string     `json:"approval_url,omitempty"`
+	WatchURL      string     `json:"watch_url,omitempty"`
 	ExpiresAt     *time.Time `json:"expires_at,omitempty"`
 	Note          string     `json:"note,omitempty"`
 }
@@ -189,8 +191,9 @@ func (d Deps) enableInvites(ctx context.Context, req *sdk.CallToolRequest, in En
 	}
 	exp := res.ExpiresAt
 	return nil, EnableInvitesOut{
-		Status: res.Status, Account: refOf(a), RequestID: res.RequestID, ApprovalURL: res.ApprovalURL, ExpiresAt: &exp,
-		Note: "Give the approval_url to the owner to open on their phone and approve with their passkey; then call calendar_account_enable_invites again.",
+		Status: res.Status, Account: refOf(a), RequestID: res.RequestID, ApprovalURL: res.ApprovalURL, WatchURL: mcpkit.WatchURL(res.ApprovalURL), ExpiresAt: &exp,
+		Note: "Give the approval_url to the owner to open on their phone and approve with their passkey; then call calendar_account_enable_invites again." +
+			mcpkit.WatchNote("calendar_account_enable_invites"),
 	}, nil
 }
 
