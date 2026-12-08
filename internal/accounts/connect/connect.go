@@ -429,7 +429,11 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, "save account", err)
 		return
 	}
-	http.Redirect(w, r, PagePath+"?connected="+url.QueryEscape(acct.ID), http.StatusSeeOther)
+	key := "connected"
+	if st.ReconnectID != "" {
+		key = "reconnected"
+	}
+	http.Redirect(w, r, PagePath+"?"+key+"="+url.QueryEscape(acct.ID), http.StatusSeeOther)
 }
 
 var errWrongAccount = errors.New("wrong account")

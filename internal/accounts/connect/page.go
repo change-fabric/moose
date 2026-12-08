@@ -82,7 +82,10 @@ type rowView struct {
 	CanReconnect, CanEnableSend  bool
 	// SendScopeNote asks for a reconnect when the mail grant lacks send permission.
 	SendScopeNote string
-	LastError     string
+	// Problem is LastError in plain language; LastError stays as the raw code.
+	Problem, LastError string
+	// AccessLine and SendLine are the card's two headline facts.
+	AccessLine, SendLine string
 	// CalendarLine says where the calendar grant stands; it is empty when
 	// calendar is not offered. CanGrantCalendar shows the Grant calendar button,
 	// labelled GrantLabel.
@@ -157,6 +160,9 @@ func rows(accts []store.Account, approverReady, calendarEnabled bool, reg *Regis
 			CanReconnect:  !off,
 			CanEnableSend: !a.SendEnabled && a.Status == store.StatusOK && approverReady && !a.Caps.ReadOnly && !lacksCompose(a),
 			LastError:     a.LastError,
+			Problem:       problemText(a.LastError, providerLabel(reg, prov)),
+			AccessLine:    "Access: " + label,
+			SendLine:      sendLine(a),
 		})
 		if calendarEnabled && a.Status != store.StatusDisconnected {
 			rv := &out[len(out)-1]
@@ -172,6 +178,34 @@ func rows(accts []store.Account, approverReady, calendarEnabled bool, reg *Regis
 	// accts arrive in connect order and the sort is stable.
 	sort.SliceStable(out, func(i, j int) bool { return out[i].NeedsReauth && !out[j].NeedsReauth })
 	return out
+}
+
+// sendingSentence states the account's real sending state for the banner.
+func sendingSentence(a store.Account) string {
+	if a.SendEnabled {
+		return "Sending is on."
+	}
+	return "Sending is off; turn it on below, approved on your phone."
+}
+
+// sendLine is the card's sending headline.
+func sendLine(a store.Account) string {
+	if a.SendEnabled {
+		return "Sending: on"
+	}
+	return "Sending: off (read-only)"
+}
+
+// problemText turns a stored error code into a sentence for the owner. The
+// raw code is still shown, muted, as a detail.
+func problemText(code, label string) string {
+	switch code {
+	case "":
+		return ""
+	case "invalid_grant", "provider_auth_failed", "token_revoked", "unauthorized":
+		return "moose lost access to this account. Reconnect with " + label + " to restore it."
+	}
+	return "Something went wrong with this account. Reconnect with " + label + " to fix it."
 }
 
 // lacksCompose reports a Google account whose mail grant does not include
@@ -226,13 +260,16 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	for key, tmpl := range map[string]string{
-		"connected": "Connected %s. It is read-only until you enable send.", "sendoff": "Send is off for %s.",
+		"connected": "Connected %s.", "reconnected": "Reconnected %s.", "sendoff": "Send is off for %s.",
 		"disconnected": "Disconnected %s. Its tokens were deleted.",
 		"granted":      "Calendar access granted for %s.",
 	} {
 		if id := q.Get(key); id != "" {
 			if a, ok := findByID(accts, id); ok {
 				v.Notice = strings.Replace(tmpl, "%s", a.Address, 1)
+				if key == "connected" || key == "reconnected" {
+					v.Notice += " " + sendingSentence(a)
+				}
 				if key == "granted" && q.Get("partial") == "1" {
 					v.Notice = "Only part of the calendar access was granted for " + a.Address + ". Use Grant missing calendar access to finish."
 				}
@@ -278,6 +315,7 @@ ul.accts .card{margin:0}
 .badge{display:inline-block;padding:0 .5rem;border:1px solid var(--field);border-radius:var(--radius);font-size:.833rem;font-weight:600}
 .notice{border-color:var(--ok);color:var(--ok)}
 .err{color:var(--bad)}
+.lead{font-weight:600}
 details.help{margin:1rem 0}
 details.help>summary{display:inline-flex;align-items:center;min-height:var(--target);cursor:pointer;color:var(--accent)}
 details.help p{margin:0;color:var(--muted)}
@@ -321,14 +359,15 @@ var pageTmpl = template.Must(template.New("page").Parse(`<!doctype html>
   <span class="swatch pat-{{.Pattern}}" style="background-color:{{.Hex}};color:{{.Ink}}" role="img" aria-label="Colour {{.ColorName}}" title="{{.ColorName}}">{{.Initial}}</span>
   <div class="ident">
    <div class="mono" id="n-{{.ID}}">{{.Address}} <span class="badge">{{.ProviderLabel}}</span></div>
-   <div><span class="chip {{.Status}}">{{.StatusLabel}}</span>
-    <span class="meta">{{.LastSync}}</span></div>
-   <div class="meta">{{if .IsDefault}}Default · {{end}}{{.ColorName}} · {{if .SendEnabled}}Sending on{{else}}Read-only{{end}}</div>
+   <div class="lead"><span class="chip {{.Status}}">{{.AccessLine}}</span></div>
+   <div class="lead">{{.SendLine}}</div>
+   <div class="meta">{{.LastSync}}</div>
+   <div class="meta">{{if .IsDefault}}Default · {{end}}{{.ColorName}}</div>
    {{if .ReadOnlyNote}}<div class="meta">{{.ReadOnlyNote}}</div>{{end}}
    {{if .SendScopeNote}}<div class="meta">{{.SendScopeNote}}</div>{{end}}
    {{if .CalendarLine}}<div class="meta">{{.CalendarLine}}</div>{{end}}
    {{if .DisplayName}}<div class="meta">{{.DisplayName}}{{if .Groups}} · {{.Groups}}{{end}}</div>{{end}}
-   {{if .LastError}}<div class="err">{{.LastError}}</div>{{end}}
+   {{if .Problem}}<div class="err">{{.Problem}}</div><div class="meta">Details: {{.LastError}}</div>{{end}}
   </div>
  </div>
  <div class="bar">
