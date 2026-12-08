@@ -3,6 +3,7 @@ package approver_test
 import (
 	"context"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -236,5 +237,48 @@ func TestDenyStillRequiresPasskey(t *testing.T) {
 	}
 	if h.request(id).Status != store.StatusDenied {
 		t.Fatalf("status = %s, want denied", h.request(id).Status)
+	}
+}
+
+// The hashes a page embeds are the ones its script echoes on begin: a begin
+// built only from the rendered page's data attributes is accepted, and one
+// built from a different page's attributes is not.
+func TestPageEmbeddedHashesDriveBegin(t *testing.T) {
+	h := newHarness(t)
+	h.enroll()
+	attr := func(page, name string) string {
+		m := regexp.MustCompile(` ` + name + `="([^"]*)"`).FindStringSubmatch(page)
+		if m == nil {
+			t.Fatalf("page lacks %s", name)
+		}
+		return m[1]
+	}
+	a := h.create(sendBody(work, sendOpts{Draft: "a"})).RequestID
+	b := h.create(sendBody(work, sendOpts{Draft: "b"})).RequestID
+	pageA, pageB := h.get("/approve/r/"+a).Body, h.get("/approve/r/"+b).Body
+	fromPage := func(page string) map[string]any {
+		return map[string]any{"action": "approve", "confirm_from": []string{attr(page, "data-from")},
+			"items": []store.BoundItem{{ID: attr(page, "data-id"), PayloadSHA256: attr(page, "data-sha")}}}
+	}
+	mixed := fromPage(pageA)
+	mixed["items"] = []store.BoundItem{{ID: a, PayloadSHA256: attr(pageB, "data-sha")}}
+	if r := h.postJSON("/approve/r/"+a+"/begin", mixed); r.Code != http.StatusConflict {
+		t.Fatalf("another page's hash: %d %s", r.Code, r.Body)
+	}
+	if body, begin := h.assertionWith(a, fromPage(pageA)); body == nil {
+		t.Fatalf("a begin from the page's own attributes: %d %s", begin.Code, begin.Body)
+	}
+	batch, _, _ := h.batchOf(work, "one", "two")
+	bp := h.get("/approve/r/" + batch.RequestID).Body
+	items := []store.BoundItem{{ID: attr(bp, "data-id"), PayloadSHA256: attr(bp, "data-sha")}}
+	for _, m := range regexp.MustCompile(`class="batch-item" data-id="([^"]*)" data-sha="([^"]*)"`).FindAllStringSubmatch(bp, -1) {
+		items = append(items, store.BoundItem{ID: m[1], PayloadSHA256: m[2]})
+	}
+	if len(items) != 3 {
+		t.Fatalf("batch page items = %d, want 3", len(items))
+	}
+	in := map[string]any{"action": "approve", "confirm_from": []string{attr(bp, "data-from")}, "items": items}
+	if body, begin := h.assertionWith(batch.RequestID, in); body == nil {
+		t.Fatalf("a batch begin from the page's own attributes: %d %s", begin.Code, begin.Body)
 	}
 }
