@@ -234,11 +234,13 @@ func TestQueueAPIRequiresSessionAndCSRF(t *testing.T) {
 	// another origin, or cross-site is refused.
 	body := []byte(`{"items":[]}`)
 	for name, hdr := range map[string]map[string]string{
-		"no token":   {"X-CSRF-Token": ""},
-		"bad token":  {"X-CSRF-Token": "nope"},
-		"cross-site": {"Sec-Fetch-Site": "cross-site"},
-		"no origin":  {"Origin": ""},
-		"bad origin": {"Origin": "https://evil.example"},
+		"no token":          {"X-CSRF-Token": ""},
+		"bad token":         {"X-CSRF-Token": "nope"},
+		"cross-site":        {"Sec-Fetch-Site": "cross-site"},
+		"same-site":         {"Sec-Fetch-Site": "same-site"},
+		"no fetch metadata": {"Sec-Fetch-Site": ""},
+		"no origin":         {"Origin": ""},
+		"bad origin":        {"Origin": "https://evil.example"},
 	} {
 		if r := s.do(http.MethodPost, qapi+"bulk/begin", body, hdr); r.Code != http.StatusForbidden || errCode(t, r) != "csrf" {
 			t.Errorf("%s: %d %s, want 403 csrf", name, r.Code, r.Body)
