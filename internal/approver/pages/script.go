@@ -122,6 +122,17 @@ const script = `
     });
   });
 
+  // Sign out and Retry post the same request. Either way the server decides what
+  // the page shows next (signed out, or the unfinished notice with Retry), so
+  // the answer is a reload, never a local guess.
+  ["signout", "signout-retry"].forEach(function (id) {
+    var b = $(id);
+    if (b) b.addEventListener("click", function () {
+      b.disabled = true;
+      send("/approve/queue/signout", {}).then(reload, reload);
+    });
+  });
+
   var login = $("login");
   if (login) login.addEventListener("click", function () {
     ceremony("/approve/queue/login/begin", "/approve/queue/login/finish", {}, get, assertion, reload);

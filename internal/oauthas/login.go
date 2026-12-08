@@ -7,13 +7,14 @@ import (
 
 	"github.com/change-fabric/moose/internal/accounts/store"
 	"github.com/change-fabric/moose/internal/approver/api"
+	"github.com/change-fabric/moose/internal/workspace/session"
 )
 
 // Dashboard login. The Google connect page sits behind a dashboard session, and
 // the only way to get one is the same passkey approval the OAuth login uses: a
 // dashboard-session request to the approver, bound to a secret polling handle
 // the browser holds in a cookie. When the receipt verifies, the poll mints the
-// dashboard session instead of an authorization code.
+// workspace session instead of an authorization code.
 const (
 	// LoginPath starts a dashboard login; LoginPollPath is polled by its page.
 	LoginPath     = "/connect/login"
@@ -21,13 +22,14 @@ const (
 	// LoginContinuePath is where the approval page sends a dashboard login
 	// approved in this tab; it finishes the login like the wait page does.
 	LoginContinuePath = "/connect/login/continue"
-	// DashboardCookie is the dashboard session cookie the connect page reads.
-	DashboardCookie = "moose_session"
+	// DashboardCookie is the shared workspace session cookie (moose_ws) a
+	// dashboard login mints. Both Lambdas read it; moose_session is retired.
+	DashboardCookie = session.CookieName
 	// DashboardClientID names the dashboard in the approval the phone shows.
 	// Dynamically registered clients never get this id.
 	DashboardClientID = "moose-dashboard"
-	// DashboardTTL is how long a dashboard session lasts.
-	DashboardTTL = time.Hour
+	// DashboardTTL is the session's idle window; it slides on use up to 12 h.
+	DashboardTTL = session.IdleTTL
 	// connectPath is where a completed login lands.
 	connectPath = "/connect/google"
 
@@ -85,20 +87,16 @@ func (s *Server) loginPoll(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	now := s.d.Now()
-	token := "mds_" + randomToken(32)
-	if err := s.d.Store.CreateSession(r.Context(), store.Session{
-		Hash: store.HashSecret(token), Kind: store.SessionDashboard, Owner: txn.Owner, ClientID: DashboardClientID,
-		Created: now.UTC(), Expires: now.Add(DashboardTTL).UTC(),
-	}); err != nil {
-		s.d.Log.Error("oauthas: store dashboard session", "err", err)
+	if s.d.Guard == nil {
+		s.d.Log.Error("oauthas: no workspace session guard configured")
 		writeJSON(w, http.StatusInternalServerError, pollResponse{Status: "error"})
 		return
 	}
-	http.SetCookie(w, &http.Cookie{
-		Name: DashboardCookie, Value: token, Path: "/connect/", MaxAge: int(DashboardTTL / time.Second),
-		HttpOnly: true, Secure: !s.d.InsecureCookies, SameSite: http.SameSiteLaxMode,
-	})
+	if _, err := s.d.Guard.Start(w, txn.Owner); err != nil {
+		s.d.Log.Error("oauthas: mint workspace session", "err", err)
+		writeJSON(w, http.StatusInternalServerError, pollResponse{Status: "error"})
+		return
+	}
 	s.clearCookie(w, loginCookie, LoginPath)
 	writeJSON(w, http.StatusOK, pollResponse{Status: "approved", Redirect: txn.RedirectURI})
 }

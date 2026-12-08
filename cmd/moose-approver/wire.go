@@ -28,6 +28,7 @@ import (
 	"github.com/change-fabric/moose/internal/approver/store"
 	"github.com/change-fabric/moose/internal/approver/webauthn"
 	"github.com/change-fabric/moose/internal/config"
+	"github.com/change-fabric/moose/internal/workspace/session"
 )
 
 // wiring is everything the approver serves with, built from config.
@@ -178,11 +179,27 @@ func (w *wiring) handler() http.Handler {
 	mux.Handle(api.Prefix, (&api.Server{
 		Store: w.store, Owner: w.cfg.Owner, BaseURL: w.cfg.Origin, Secret: w.secret, Log: w.log,
 	}).Handler())
+	insecure := origin != nil && origin.Scheme != "https"
+	// The workspace session is signed with a key derived from service_hmac and
+	// checked against moose-email's revocation row on every request, over HMAC
+	// to the same public origin. No answer means signed out.
+	guard := &session.Guard{Insecure: insecure, Log: w.log}
+	if mgr, err := session.NewManager(w.secret); err == nil {
+		guard.Manager = mgr
+		guard.Revocations = &session.Remote{BaseURL: w.cfg.Origin, Secret: w.secret}
+	} else {
+		w.log.Error("moose-approver: workspace sessions disabled", "err", err)
+		guard = nil
+	}
 	mux.Handle("/approve/", (&pages.Server{
 		Store: w.store, WebAuthn: w.wa, Signer: w.signer, RPID: w.cfg.RPID, Origin: w.cfg.Origin,
-		Owner: w.cfg.Owner, Secret: w.secret, InsecureCookies: origin != nil && origin.Scheme != "https", Log: w.log,
+		Owner: w.cfg.Owner, Guard: guard, InsecureCookies: insecure, Log: w.log,
 	}).Handler())
-	return mux
+	if guard == nil {
+		return mux
+	}
+	// Every request first retries an unfinished sign-out.
+	return guard.Middleware(mux)
 }
 
 func defaultAWS(ctx context.Context) (aws.Config, error) { return awsconfig.LoadDefaultConfig(ctx) }

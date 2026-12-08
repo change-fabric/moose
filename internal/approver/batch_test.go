@@ -12,6 +12,7 @@ import (
 	"github.com/change-fabric/moose/internal/approver/receipt"
 	"github.com/change-fabric/moose/internal/approver/store"
 	"github.com/change-fabric/moose/internal/approver/webauthn"
+	"github.com/change-fabric/moose/internal/workspace/session"
 	"github.com/go-webauthn/webauthn/protocol"
 )
 
@@ -244,8 +245,10 @@ func (h *harness) queueLogin() *http.Cookie {
 		h.t.Fatalf("queue login finish: %d %s %v", fin.Code, fin.Body, fin.Cookies)
 	}
 	c := fin.Cookies[0]
-	if !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteStrictMode {
-		h.t.Fatalf("queue cookie flags: %+v", c)
+	// The shared workspace cookie: Path=/ and Lax, so the OAuth return from a
+	// provider (a top-level GET) carries it to either Lambda.
+	if c.Name != session.CookieName || !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteLaxMode || c.Path != "/" {
+		h.t.Fatalf("workspace cookie flags: %+v", c)
 	}
 	return c
 }
@@ -269,7 +272,7 @@ func TestQueueGroupsPendingApprovalsByAccount(t *testing.T) {
 	if r.Code != http.StatusUnauthorized || !strings.Contains(r.Body, "Sign in with passkey") || strings.Contains(r.Body, a1.RequestID) {
 		t.Fatalf("queue without a session: %d %s", r.Code, r.Body)
 	}
-	if r := h.get("/approve/queue", &http.Cookie{Name: "moose_approver_queue", Value: "forged.value"}); r.Code != http.StatusUnauthorized {
+	if r := h.get("/approve/queue", &http.Cookie{Name: session.CookieName, Value: "forged.value"}); r.Code != http.StatusUnauthorized {
 		t.Fatalf("a forged queue cookie: %d", r.Code)
 	}
 
@@ -300,8 +303,8 @@ func TestQueueGroupsPendingApprovalsByAccount(t *testing.T) {
 		t.Error("group headings omit the account addresses")
 	}
 
-	// The session lapses.
-	h.advance(16 * time.Minute)
+	// The session lapses after an idle hour.
+	h.advance(session.IdleTTL + time.Minute)
 	if r := h.get("/approve/queue", cookie); r.Code != http.StatusUnauthorized {
 		t.Fatalf("an expired queue session: %d", r.Code)
 	}
@@ -326,7 +329,7 @@ func TestQueueSkipsExpiredRequests(t *testing.T) {
 	h.create(sendBody(work, sendOpts{}))
 	cookie := h.queueLogin()
 	h.advance(store.RequestLifetime + time.Second)
-	// The queue session (15 minutes) has also lapsed; sign in again.
+	// The queue session has also lapsed; sign in again.
 	cookie = h.queueLogin()
 	r := h.get("/approve/queue", cookie)
 	if !strings.Contains(r.Body, "Nothing is waiting for approval") {

@@ -73,14 +73,15 @@ func TestDashboardLoginMintsASessionTheConnectPageAccepts(t *testing.T) {
 	// The cookie is the same thing connect.SessionAuth accepts.
 	req, _ := http.NewRequest("GET", e.base+"/connect/google", nil)
 	req.AddCookie(sess)
-	owner, ok := connect.SessionAuth{Store: e.st, Now: e.clock.Now}.Owner(req)
+	auth := connect.SessionAuth{Guard: e.guard}
+	owner, ok := auth.Owner(req)
 	if !ok || owner != "pat" {
 		t.Fatalf("SessionAuth = %q, %v", owner, ok)
 	}
-	// It expires.
+	// It expires after an idle hour.
 	e.clock.Advance(oauthas.DashboardTTL + time.Second)
-	if _, ok := (connect.SessionAuth{Store: e.st, Now: e.clock.Now}).Owner(req); ok {
-		t.Fatal("dashboard session outlived its TTL")
+	if _, ok := auth.Owner(req); ok {
+		t.Fatal("workspace session outlived its idle window")
 	}
 	// A login completes once.
 	if status, _ := e.loginPoll(b); status != 404 {
@@ -100,7 +101,7 @@ func TestDashboardLoginSessionCookieAttributes(t *testing.T) {
 			c = k
 		}
 	}
-	if c == nil || !c.HttpOnly || c.SameSite != http.SameSiteLaxMode || c.Path != "/connect/" || c.MaxAge <= 0 || len(c.Value) < 40 {
+	if c == nil || !c.HttpOnly || c.SameSite != http.SameSiteLaxMode || c.Path != "/" || c.MaxAge <= 0 || len(c.Value) < 40 {
 		t.Fatalf("cookie = %+v", c)
 	}
 }

@@ -91,6 +91,10 @@ func run(log *slog.Logger) error {
 		register = registerTools(w, cfg)
 	}
 	h := newHandlerAuth(version, protect, register, mounts...)
+	if w != nil && w.guard != nil {
+		// Every request, on any route, first retries an unfinished sign-out.
+		h = w.guard.Middleware(h)
+	}
 	if os.Getenv("AWS_LAMBDA_RUNTIME_API") != "" {
 		lambda.Start(httpadapter.NewV2(h).ProxyWithContext)
 		return nil

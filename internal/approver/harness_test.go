@@ -7,10 +7,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -25,6 +27,7 @@ import (
 	"github.com/change-fabric/moose/internal/approver/store"
 	"github.com/change-fabric/moose/internal/approver/webauthn"
 	"github.com/change-fabric/moose/internal/approver/webauthn/webauthntest"
+	"github.com/change-fabric/moose/internal/workspace/session"
 )
 
 const (
@@ -59,6 +62,56 @@ type harness struct {
 	now     atomic.Int64
 	// transport counts and can fail API calls.
 	calls atomic.Int32
+	// guard is the workspace session guard; rev is moose-email's revocation
+	// store behind the HMAC API the guard calls, and emailDown makes that API
+	// unreachable.
+	guard     *session.Guard
+	rev       *memRevocations
+	emailDown atomic.Bool
+}
+
+// memRevocations is moose-email's revocation record, in memory.
+type memRevocations struct {
+	mu    sync.Mutex
+	rows  map[string]time.Time
+	reads int
+}
+
+func (m *memRevocations) Revoked(_ context.Context, sid string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reads++
+	_, ok := m.rows[sid]
+	return ok, nil
+}
+
+func (m *memRevocations) Revoke(_ context.Context, sid string, until time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.rows[sid] = until
+	return nil
+}
+
+func (m *memRevocations) count() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.rows)
+}
+
+// emailTransport serves the session API of moose-email in process, or fails
+// like an unreachable Lambda.
+type emailTransport struct {
+	h    http.Handler
+	down *atomic.Bool
+}
+
+func (t emailTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if t.down.Load() {
+		return nil, errors.New("moose-email unreachable")
+	}
+	rec := httptest.NewRecorder()
+	t.h.ServeHTTP(rec, r)
+	return rec.Result(), nil
 }
 
 func (h *harness) clock() time.Time        { return time.Unix(h.now.Load(), 0).UTC() }
@@ -108,13 +161,23 @@ func newHarness(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
+	h.rev = &memRevocations{rows: map[string]time.Time{}}
+	mgr, err := session.NewManager(h.secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr.Now = h.clock
+	h.guard = &session.Guard{Manager: mgr, Revocations: &session.Remote{
+		BaseURL: origin, Secret: h.secret, Now: h.clock,
+		HTTP: &http.Client{Transport: emailTransport{h: session.ServiceHandler(h.rev, h.secret, h.clock, nil), down: &h.emailDown}},
+	}}
 	mux := http.NewServeMux()
 	mux.Handle(api.Prefix, (&api.Server{Store: h.st, Owner: owner, BaseURL: origin, Secret: h.secret, Now: h.clock}).Handler())
 	mux.Handle("/approve/", (&pages.Server{
 		Store: h.st, WebAuthn: h.wa, Signer: h.signer, RPID: rpID, Origin: origin, Owner: owner,
-		Secret: h.secret, Now: h.clock, PollInterval: 10 * time.Millisecond,
+		Guard: h.guard, Now: h.clock, PollInterval: 10 * time.Millisecond,
 	}).Handler())
-	h.handler = mux
+	h.handler = h.guard.Middleware(mux)
 	h.client = &api.Client{
 		BaseURL: origin, Secret: h.secret, Now: h.clock,
 		HTTP: &http.Client{Transport: handlerTransport{h: mux, calls: &h.calls}},

@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,6 +27,7 @@ import (
 	"github.com/change-fabric/moose/internal/accounts/store"
 	"github.com/change-fabric/moose/internal/accounts/store/sqlite"
 	"github.com/change-fabric/moose/internal/email/provider"
+	"github.com/change-fabric/moose/internal/workspace/session"
 )
 
 const owner = "pat"
@@ -66,6 +68,12 @@ type rig struct {
 	seal     envelope.Sealer
 	approver *fakeApprover
 	client   *http.Client
+	// guard authenticates the workspace session; revs is its revocation store
+	// and can be made to fail.
+	guard  *session.Guard
+	revs   *flakyRevocations
+	secret []byte
+	clock  atomic.Int64
 
 	mu        sync.Mutex
 	codes     map[string]string // auth code -> address
@@ -114,6 +122,8 @@ func newRigCalendar(t *testing.T, calendar bool) *rig {
 	}
 	r.approver = &fakeApprover{}
 
+	r.initGuard()
+
 	mux := http.NewServeMux()
 	r.app = httptest.NewServer(mux)
 	t.Cleanup(r.app.Close)
@@ -123,7 +133,7 @@ func newRigCalendar(t *testing.T, calendar bool) *rig {
 	cfg.Endpoint = oauth2.Endpoint{AuthURL: "https://accounts.example/auth", TokenURL: r.google.URL + "/token", AuthStyle: oauth2.AuthStyleInParams}
 	srv, err := connect.New(connect.Deps{
 		Store: r.st, Seal: r.seal, OAuth: cfg, BaseURL: r.app.URL, InsecureCookies: true,
-		Approver: r.approver, Auth: connect.SessionAuth{Store: r.st}, CalendarEnabled: calendar,
+		Approver: r.approver, Auth: connect.SessionAuth{Guard: r.guard}, Guard: r.guard, ServiceSecret: r.secret, CalendarEnabled: calendar,
 		Profile: func(ctx context.Context, ts oauth2.TokenSource) (connect.Profile, error) {
 			tok, err := ts.Token()
 			if err != nil {
@@ -137,7 +147,7 @@ func newRigCalendar(t *testing.T, calendar bool) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mux.Handle(connect.Prefix, srv.Handler())
+	mux.Handle(connect.Prefix, r.guard.Middleware(srv.Handler()))
 
 	jar, _ := cookiejar.New(nil)
 	r.client = &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -145,23 +155,56 @@ func newRigCalendar(t *testing.T, calendar bool) *rig {
 	return r
 }
 
-// login installs a dashboard session cookie for who.
+// initGuard builds the workspace session guard over the rig's store.
+func (r *rig) initGuard() {
+	r.t.Helper()
+	r.secret = []byte(strings.Repeat("s3cret-", 8))
+	mgr, err := session.NewManager(r.secret)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	r.clock.Store(time.Now().Unix())
+	mgr.Now = func() time.Time { return time.Unix(r.clock.Load(), 0) }
+	r.revs = &flakyRevocations{inner: session.StoreRevocations{Store: r.st}}
+	r.guard = &session.Guard{Manager: mgr, Revocations: r.revs, Insecure: true}
+}
+
+// login installs a workspace session cookie for who.
 func (r *rig) login(who string) {
 	r.t.Helper()
-	token := "session-token-" + who
-	err := r.st.CreateSession(context.Background(), store.Session{
-		Hash: store.HashSecret(token), Kind: store.SessionDashboard, Owner: who,
-		Created: time.Now(), Expires: time.Now().Add(time.Hour)})
-	if err != nil && !errors.Is(err, store.ErrConflict) {
+	_, v, err := r.guard.Manager.Mint(who)
+	if err != nil {
 		r.t.Fatal(err)
 	}
 	u, _ := url.Parse(r.app.URL)
-	r.client.Jar.SetCookies(u, []*http.Cookie{{Name: connect.SessionCookie, Value: token, Path: "/"}})
+	r.client.Jar.SetCookies(u, []*http.Cookie{{Name: connect.SessionCookie, Value: v, Path: "/"}})
 }
 
 func (r *rig) logout() {
 	u, _ := url.Parse(r.app.URL)
 	r.client.Jar.SetCookies(u, []*http.Cookie{{Name: connect.SessionCookie, Value: "", Path: "/", MaxAge: -1}})
+}
+
+// flakyRevocations is a revocation store that can be made unreachable.
+type flakyRevocations struct {
+	inner session.Revocations
+	down  atomic.Bool
+	reads atomic.Int32
+}
+
+func (f *flakyRevocations) Revoked(ctx context.Context, sid string) (bool, error) {
+	f.reads.Add(1)
+	if f.down.Load() {
+		return false, errors.New("dynamodb unreachable")
+	}
+	return f.inner.Revoked(ctx, sid)
+}
+
+func (f *flakyRevocations) Revoke(ctx context.Context, sid string, until time.Time) error {
+	if f.down.Load() {
+		return errors.New("dynamodb unreachable")
+	}
+	return f.inner.Revoke(ctx, sid, until)
 }
 
 func (r *rig) get(path string) (*http.Response, string) {
@@ -282,20 +325,25 @@ func TestEveryRouteNeedsADashboardSession(t *testing.T) {
 			t.Errorf("%s without a session = %d %q, want 401 or a redirect to sign-in", name, res.StatusCode, res.Header.Get("Location"))
 		}
 	}
-	for _, how := range []string{"no cookie", "access token kind", "revoked", "expired"} {
+	for _, how := range []string{"no cookie", "tampered", "revoked", "expired", "legacy moose_session"} {
 		r.logout()
 		u, _ := url.Parse(r.app.URL)
 		switch how {
-		case "access token kind":
-			_ = r.st.CreateSession(context.Background(), store.Session{Hash: store.HashSecret("acc"), Kind: store.SessionAccess, Owner: owner, Expires: time.Now().Add(time.Hour)})
-			r.client.Jar.SetCookies(u, []*http.Cookie{{Name: connect.SessionCookie, Value: "acc", Path: "/"}})
+		case "tampered":
+			_, v, _ := r.guard.Manager.Mint(owner)
+			r.client.Jar.SetCookies(u, []*http.Cookie{{Name: connect.SessionCookie, Value: v + "0", Path: "/"}})
 		case "revoked":
-			_ = r.st.CreateSession(context.Background(), store.Session{Hash: store.HashSecret("rev"), Kind: store.SessionDashboard, Owner: owner, Expires: time.Now().Add(time.Hour)})
-			_ = r.st.RevokeSession(context.Background(), store.HashSecret("rev"))
-			r.client.Jar.SetCookies(u, []*http.Cookie{{Name: connect.SessionCookie, Value: "rev", Path: "/"}})
+			c, v, _ := r.guard.Manager.Mint(owner)
+			_ = r.st.RevokeWorkspaceSession(context.Background(), c.SID, c.AbsoluteExpiry())
+			r.client.Jar.SetCookies(u, []*http.Cookie{{Name: connect.SessionCookie, Value: v, Path: "/"}})
 		case "expired":
-			_ = r.st.CreateSession(context.Background(), store.Session{Hash: store.HashSecret("old"), Kind: store.SessionDashboard, Owner: owner, Expires: time.Now().Add(-time.Minute)})
-			r.client.Jar.SetCookies(u, []*http.Cookie{{Name: connect.SessionCookie, Value: "old", Path: "/"}})
+			_, v, _ := r.guard.Manager.Mint(owner)
+			r.client.Jar.SetCookies(u, []*http.Cookie{{Name: connect.SessionCookie, Value: v, Path: "/"}})
+			r.clock.Add(int64(session.IdleTTL/time.Second) + 1)
+		case "legacy moose_session":
+			// The old opaque dashboard token, even backed by a live store row.
+			_ = r.st.CreateSession(context.Background(), store.Session{Hash: store.HashSecret("mds_old"), Kind: store.SessionDashboard, Owner: owner, Expires: time.Now().Add(time.Hour)})
+			r.client.Jar.SetCookies(u, []*http.Cookie{{Name: session.LegacyDashboardCookie, Value: "mds_old", Path: "/"}})
 		}
 		hit(how+" page", func() *http.Response { res, _ := r.get(connect.PagePath); return res })
 		hit(how+" callback", func() *http.Response { res, _ := r.get(connect.CallbackPath + "?state=x&code=y"); return res })
@@ -536,8 +584,6 @@ func TestCallbackRejectsReusedUnknownAndForeignState(t *testing.T) {
 	// A state started by one session cannot be completed by another owner's.
 	state2, _ := r.startConnect(nil)
 	r.login("conner")
-	u, _ := url.Parse(r.app.URL)
-	r.client.Jar.SetCookies(u, []*http.Cookie{{Name: connect.SessionCookie, Value: "session-token-conner", Path: "/"}})
 	r.codes["c3"] = "conner@x.example"
 	if res, _ := r.callback(state2, "c3"); res.StatusCode != http.StatusForbidden {
 		t.Fatalf("foreign owner's callback = %d, want 403", res.StatusCode)
@@ -711,14 +757,22 @@ func TestPageHasSecurityHeadersAndPhoneViewport(t *testing.T) {
 	if !strings.Contains(body, `name="viewport"`) || !strings.Contains(body, `<html lang="en">`) {
 		t.Error("page lacks viewport meta or lang")
 	}
-	var csrf *http.Cookie
+	var csrf, old *http.Cookie
 	for _, c := range res.Cookies() {
-		if c.Name == "moose_csrf" {
+		if c.Name == "moose_csrf" && c.MaxAge > 0 {
 			csrf = c
 		}
+		if c.Name == "moose_csrf" && c.MaxAge < 0 {
+			old = c
+		}
 	}
-	if csrf == nil || !csrf.HttpOnly || csrf.SameSite != http.SameSiteStrictMode || csrf.Path != "/connect/" {
+	// The token is Path=/ so the workspace JSON APIs see it; the old Path=/connect/
+	// cookie is expired so two copies never disagree.
+	if csrf == nil || !csrf.HttpOnly || csrf.SameSite != http.SameSiteStrictMode || csrf.Path != "/" {
 		t.Errorf("csrf cookie = %+v", csrf)
+	}
+	if old == nil || old.Path != "/connect/" {
+		t.Errorf("the old csrf cookie is not expired: %+v", old)
 	}
 }
 

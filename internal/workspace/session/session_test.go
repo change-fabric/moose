@@ -1,0 +1,252 @@
+package session_test
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/change-fabric/moose/internal/workspace/session"
+)
+
+var secret = []byte(strings.Repeat("service-hmac-", 4))
+
+type clock struct{ t time.Time }
+
+func (c *clock) now() time.Time          { return c.t }
+func (c *clock) advance(d time.Duration) { c.t = c.t.Add(d) }
+
+func newManager(t *testing.T) (*session.Manager, *clock) {
+	t.Helper()
+	m, err := session.NewManager(secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &clock{t: time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)}
+	m.Now = c.now
+	return m, c
+}
+
+func TestSessionRoundTrip(t *testing.T) {
+	m, c := newManager(t)
+	claims, value, err := m.Mint("pat@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := m.Parse(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Owner != "pat@example.com" || got.SID != claims.SID || !session.ValidSID(got.SID) ||
+		!got.IssuedAt.Equal(c.t) || !got.Expires.Equal(c.t.Add(session.IdleTTL)) {
+		t.Fatalf("claims = %+v", got)
+	}
+	_, other, _ := m.Mint("pat@example.com")
+	if other == value {
+		t.Fatal("two sessions share a value")
+	}
+	if _, _, err := m.Mint("a|b"); err == nil {
+		t.Fatal("an owner containing the field separator was accepted")
+	}
+	if _, err := session.NewManager([]byte("short")); err == nil {
+		t.Fatal("a short service secret was accepted")
+	}
+}
+
+func TestSessionKeyIsDomainSeparated(t *testing.T) {
+	m, _ := newManager(t)
+	_, value, _ := m.Mint("pat")
+	// The same secret used raw (as the approver API does) must not verify.
+	p, _, _ := strings.Cut(value, ".")
+	forged := p + "." + rawMAC(p)
+	if _, err := m.Parse(forged); !errors.Is(err, session.ErrInvalid) {
+		t.Fatalf("a MAC under the raw service secret verified: %v", err)
+	}
+}
+
+func TestSessionRejectsTamper(t *testing.T) {
+	m, _ := newManager(t)
+	_, value, _ := m.Mint("pat")
+	p, mac, _ := strings.Cut(value, ".")
+	for name, v := range map[string]string{
+		"empty":        "",
+		"no mac":       p,
+		"flipped mac":  p + "." + flip(mac),
+		"flipped body": flip(p) + "." + mac,
+		"garbage":      "x.y",
+	} {
+		if _, err := m.Parse(v); !errors.Is(err, session.ErrInvalid) {
+			t.Errorf("%s: err = %v, want ErrInvalid", name, err)
+		}
+	}
+	// A different secret does not verify.
+	other, _ := session.NewManager([]byte(strings.Repeat("another-secret-", 4)))
+	if _, err := other.Parse(value); !errors.Is(err, session.ErrInvalid) {
+		t.Errorf("another secret: %v", err)
+	}
+}
+
+func TestSessionSlidingRenewal(t *testing.T) {
+	m, c := newManager(t)
+	claims, _, _ := m.Mint("pat")
+	// Not yet half through the idle window: no reissue.
+	c.advance(20 * time.Minute)
+	if _, ok := m.Renew(claims); ok {
+		t.Fatal("reissued before half the idle window passed")
+	}
+	// Past half: reissue, idle moves to now + 1 h, session start is kept.
+	c.advance(15 * time.Minute)
+	v, ok := m.Renew(claims)
+	if !ok {
+		t.Fatal("no reissue after half the idle window")
+	}
+	got, err := m.Parse(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.IssuedAt.Equal(claims.IssuedAt) || !got.Expires.Equal(c.t.Add(session.IdleTTL)) || got.SID != claims.SID {
+		t.Fatalf("renewed = %+v", got)
+	}
+	// Unused for an hour it lapses.
+	c.advance(session.IdleTTL + time.Second)
+	if _, err := m.Parse(v); !errors.Is(err, session.ErrExpired) {
+		t.Fatalf("idle session: %v", err)
+	}
+}
+
+func TestSessionAbsoluteExpiry(t *testing.T) {
+	m, c := newManager(t)
+	claims, value, _ := m.Mint("pat")
+	// Use it every 40 minutes for 11 h 20 min; it keeps sliding.
+	for i := 0; i < 17; i++ {
+		c.advance(40 * time.Minute)
+		got, err := m.Parse(value)
+		if err != nil {
+			t.Fatalf("step %d: %v", i, err)
+		}
+		if v, ok := m.Renew(got); ok {
+			value = v
+		}
+	}
+	// The idle deadline never passes the absolute one.
+	got, _ := m.Parse(value)
+	if got.Expires.After(claims.AbsoluteExpiry()) {
+		t.Fatalf("idle deadline %v passes the absolute %v", got.Expires, claims.AbsoluteExpiry())
+	}
+	// At 12 h the session ends however recently it was used.
+	c.t = claims.AbsoluteExpiry().Add(-time.Minute)
+	if v, ok := m.Renew(got); ok {
+		value = v
+	}
+	if _, err := m.Parse(value); err != nil {
+		t.Fatalf("one minute before the absolute limit: %v", err)
+	}
+	c.advance(2 * time.Minute)
+	if _, err := m.Parse(value); !errors.Is(err, session.ErrExpired) {
+		t.Fatalf("after the absolute limit: %v", err)
+	}
+}
+
+func TestJSONCSRFRequiresHeaderAndOrigin(t *testing.T) {
+	const origin = "https://moose.example.org"
+	req := func(mut func(*http.Request)) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, origin+"/connect/api/accounts", nil)
+		r.Header.Set("Origin", origin)
+		r.Header.Set("Sec-Fetch-Site", "same-origin")
+		r.Header.Set("X-CSRF-Token", "tok")
+		r.AddCookie(&http.Cookie{Name: session.CSRFCookieName, Value: "tok"})
+		if mut != nil {
+			mut(r)
+		}
+		return r
+	}
+	if err := session.CheckJSONCSRF(req(nil), origin); err != nil {
+		t.Fatalf("a good request: %v", err)
+	}
+	for name, mut := range map[string]func(*http.Request){
+		"no header":        func(r *http.Request) { r.Header.Del("X-CSRF-Token") },
+		"wrong header":     func(r *http.Request) { r.Header.Set("X-CSRF-Token", "nope") },
+		"no cookie":        func(r *http.Request) { r.Header.Set("Cookie", "") },
+		"form field only":  func(r *http.Request) { r.Header.Del("X-CSRF-Token"); r.Form = map[string][]string{"csrf": {"tok"}} },
+		"no origin":        func(r *http.Request) { r.Header.Del("Origin") },
+		"foreign origin":   func(r *http.Request) { r.Header.Set("Origin", "https://evil.example") },
+		"null origin":      func(r *http.Request) { r.Header.Set("Origin", "null") },
+		"no fetch site":    func(r *http.Request) { r.Header.Del("Sec-Fetch-Site") },
+		"cross-site fetch": func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "cross-site") },
+		"same-site fetch":  func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "same-site") },
+	} {
+		if err := session.CheckJSONCSRF(req(mut), origin); !errors.Is(err, session.ErrCSRF) {
+			t.Errorf("%s: err = %v, want ErrCSRF", name, err)
+		}
+	}
+	get := req(func(r *http.Request) { r.Method = http.MethodGet; r.Header.Del("Origin") })
+	if err := session.CheckJSONCSRF(get, origin); err != nil {
+		t.Errorf("a GET is not checked: %v", err)
+	}
+	if err := session.CheckJSONCSRF(req(nil), ""); err == nil {
+		t.Error("an unconfigured origin accepted a request")
+	}
+}
+
+// fakeRevs is an in-memory revocation store.
+type fakeRevs struct {
+	rows map[string]time.Time
+	down bool
+}
+
+func (f *fakeRevs) Revoked(_ context.Context, sid string) (bool, error) {
+	if f.down {
+		return false, errors.New("unreachable")
+	}
+	_, ok := f.rows[sid]
+	return ok, nil
+}
+
+func (f *fakeRevs) Revoke(_ context.Context, sid string, until time.Time) error {
+	if f.down {
+		return errors.New("unreachable")
+	}
+	f.rows[sid] = until
+	return nil
+}
+
+func TestGuardFailsClosedWithoutARevocationStore(t *testing.T) {
+	m, _ := newManager(t)
+	g := &session.Guard{Manager: m}
+	_, v, _ := m.Mint("pat")
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.AddCookie(&http.Cookie{Name: session.CookieName, Value: v})
+	if _, err := g.Authenticate(httptest.NewRecorder(), r); !errors.Is(err, session.ErrUnreachable) {
+		t.Fatalf("err = %v, want ErrUnreachable", err)
+	}
+}
+
+func TestGuardCookieAttributes(t *testing.T) {
+	m, _ := newManager(t)
+	g := &session.Guard{Manager: m, Revocations: &fakeRevs{rows: map[string]time.Time{}}}
+	w := httptest.NewRecorder()
+	if _, err := g.Start(w, "pat"); err != nil {
+		t.Fatal(err)
+	}
+	cs := w.Result().Cookies()
+	if len(cs) != 1 {
+		t.Fatalf("cookies = %v", cs)
+	}
+	c := cs[0]
+	if c.Name != "moose_ws" || c.Path != "/" || !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteLaxMode {
+		t.Fatalf("cookie = %+v", c)
+	}
+}
+
+func flip(s string) string {
+	b := []byte(s)
+	if b[0] == 'a' {
+		b[0] = 'b'
+	} else {
+		b[0] = 'a'
+	}
+	return string(b)
+}

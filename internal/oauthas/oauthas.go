@@ -50,6 +50,7 @@ import (
 	"github.com/change-fabric/moose/internal/accounts/envelope"
 	"github.com/change-fabric/moose/internal/accounts/store"
 	"github.com/change-fabric/moose/internal/approver/api"
+	"github.com/change-fabric/moose/internal/workspace/session"
 )
 
 // Routes served by Handler.
@@ -132,8 +133,11 @@ type Deps struct {
 	Resources []Resource
 	// InsecureCookies drops the Secure cookie flag, for http://localhost in dev.
 	InsecureCookies bool
-	Now             func() time.Time
-	Log             *slog.Logger
+	// Guard mints the shared workspace session at dashboard login. It is
+	// required for /connect/login to finish; nil answers with an error.
+	Guard *session.Guard
+	Now   func() time.Time
+	Log   *slog.Logger
 }
 
 // Server is the authorization server.
