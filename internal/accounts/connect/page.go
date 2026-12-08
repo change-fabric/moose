@@ -80,6 +80,10 @@ type rowView struct {
 	SendEnabled, IsDefault       bool
 	NeedsReauth, Disconnected    bool
 	CanReconnect, CanEnableSend  bool
+	// CanRefreshConsent offers a quiet "Reconnect with Google" link on a
+	// healthy account, so consent can be redone even when a failure was never
+	// recorded on the account.
+	CanRefreshConsent bool
 	// SendScopeNote asks for a reconnect when the mail grant lacks send permission.
 	SendScopeNote string
 	// Problem is LastError in plain language; LastError stays as the raw code.
@@ -119,7 +123,7 @@ type pageView struct {
 }
 
 var statusLabels = map[string]string{
-	store.StatusOK:           "Access verified",
+	store.StatusOK:           "verified",
 	store.StatusNeedsReauth:  "Needs reconnect",
 	store.StatusError:        "Error",
 	store.StatusDisconnected: "Disconnected",
@@ -145,7 +149,7 @@ func rows(accts []store.Account, approverReady, calendarEnabled bool, reg *Regis
 		}
 		last := "Not used by Claude yet"
 		if a.LastSyncAt != nil {
-			last = "Last read " + a.LastSyncAt.UTC().Format("Jan 2, 15:04 UTC")
+			last = "Last used by Claude " + a.LastSyncAt.UTC().Format("Jan 2, 15:04 UTC")
 		}
 		out = append(out, rowView{
 			ID: a.ID, Initial: initial(a.Address), Address: a.Address, DisplayName: a.DisplayName,
@@ -155,14 +159,16 @@ func rows(accts []store.Account, approverReady, calendarEnabled bool, reg *Regis
 			SendEnabled: a.SendEnabled, IsDefault: a.IsDefault,
 			NeedsReauth:  a.Status == store.StatusNeedsReauth,
 			Disconnected: a.Status == store.StatusDisconnected,
-			// Reconnect is always offered while the provider is on, so consent
-			// can be redone even when the stored status still says ok.
-			CanReconnect:  !off,
-			CanEnableSend: !a.SendEnabled && a.Status == store.StatusOK && approverReady && !a.Caps.ReadOnly && !lacksCompose(a),
-			LastError:     a.LastError,
-			Problem:       problemText(a.LastError, providerLabel(reg, prov)),
-			AccessLine:    "Access: " + label,
-			SendLine:      sendLine(a),
+			// Reconnect is offered only when it fixes something: lost access, a
+			// disconnected account, or a Google grant missing send permission.
+			// Tool calls mark an account needs_reauth on any auth failure.
+			CanReconnect:      !off && needsReconnect(a),
+			CanRefreshConsent: !off && !needsReconnect(a),
+			CanEnableSend:     !a.SendEnabled && a.Status == store.StatusOK && approverReady && !a.Caps.ReadOnly && !lacksCompose(a),
+			LastError:         a.LastError,
+			Problem:           problemText(a.LastError, providerLabel(reg, prov)),
+			AccessLine:        "Access: " + label,
+			SendLine:          sendLine(a),
 		})
 		if calendarEnabled && a.Status != store.StatusDisconnected {
 			rv := &out[len(out)-1]
@@ -206,6 +212,12 @@ func problemText(code, label string) string {
 		return "moose lost access to this account. Reconnect with " + label + " to restore it."
 	}
 	return "Something went wrong with this account. Reconnect with " + label + " to fix it."
+}
+
+// needsReconnect reports an account that Reconnect would fix: lost access,
+// disconnected, or a Google grant missing send permission.
+func needsReconnect(a store.Account) bool {
+	return a.Status == store.StatusNeedsReauth || a.Status == store.StatusDisconnected || lacksCompose(a)
 }
 
 // lacksCompose reports a Google account whose mail grant does not include
@@ -336,6 +348,7 @@ details.danger-zone[open] .opened{display:inline}
 .confirm form{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
 .confirm label{flex-basis:100%}
 .confirm input{flex:1 1 12rem;min-width:0;min-height:var(--target);padding:0 .5rem;font:inherit;border:1px solid var(--field);border-radius:var(--radius);background:var(--card);color:var(--fg)}
+button.quiet{background:none;border:none;color:var(--accent);text-decoration:underline;padding:0;min-height:var(--target)}
 .confirm button.danger{background:var(--bad);color:var(--card)}
 `
 
@@ -377,6 +390,7 @@ var pageTmpl = template.Must(template.New("page").Parse(`<!doctype html>
    {{if .CanEnableSend}}<form method="post" action="/connect/accounts/{{.ID}}/enable-send"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit">Enable sending...</button></form>{{end}}
    {{if .CanGrantCalendar}}<form method="post" action="/connect/accounts/{{.ID}}/grant-calendar"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit">{{.GrantLabel}}</button></form>{{end}}
   </div>
+  {{if .CanRefreshConsent}}<form method="post" action="/connect/{{.Provider}}/start"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="account_id" value="{{.ID}}"><button class="quiet" type="submit">Reconnect with {{.ProviderLabel}}</button></form>{{end}}
   {{if not .Disconnected}}<details class="danger-zone"><summary><span class="closed">Disconnect...</span><span class="opened">Cancel</span></summary>
    <div class="card confirm">
    <p>This deletes the stored {{.ProviderLabel}} tokens for <b>{{.Address}}</b>. Claude loses access until you connect it again.</p>

@@ -991,3 +991,79 @@ func TestProviderAuthFailureLeavesADisconnectedAccountAlone(t *testing.T) {
 		t.Fatalf("status = %s", got.Status)
 	}
 }
+
+func TestToolUseRecordsWhenClaudeLastUsedTheAccount(t *testing.T) {
+	e := newEnv(t)
+	e.account("acc_a", "a@x.com", store.StatusOK)
+	e.call("email_search", map[string]any{"account": "acc_a"}, nil)
+	got, err := e.st.GetAccount(context.Background(), "pat", "acc_a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.LastSyncAt == nil {
+		t.Fatal("a successful tool call left last used unset")
+	}
+}
+
+func TestLastUsedWritesAtMostOncePerFiveMinutes(t *testing.T) {
+	e := newEnv(t)
+	e.account("acc_a", "a@x.com", store.StatusOK)
+	clock := now
+	e.d.Now = func() time.Time { return clock }
+	cs := &countingUpdates{Store: e.st}
+	e.d.Store = cs
+	e.call("email_search", map[string]any{"account": "acc_a"}, nil)
+	clock = clock.Add(time.Minute)
+	e.call("email_search", map[string]any{"account": "acc_a"}, nil)
+	if cs.n != 1 {
+		t.Fatalf("writes after two calls a minute apart = %d, want 1", cs.n)
+	}
+	clock = clock.Add(5 * time.Minute)
+	e.call("email_search", map[string]any{"account": "acc_a"}, nil)
+	if cs.n != 2 {
+		t.Fatalf("writes after a call 6 minutes later = %d, want 2", cs.n)
+	}
+}
+
+// countingUpdates counts last-used writes.
+type countingUpdates struct {
+	store.Store
+	n int
+}
+
+func (c *countingUpdates) UpdateAccount(ctx context.Context, owner, id string, p store.AccountPatch) error {
+	if p.LastSyncAt != nil {
+		c.n++
+	}
+	return c.Store.UpdateAccount(ctx, owner, id, p)
+}
+
+// failingUpdates is a store whose account writes always fail.
+type failingUpdates struct{ store.Store }
+
+func (failingUpdates) UpdateAccount(context.Context, string, string, store.AccountPatch) error {
+	return errors.New("write refused")
+}
+
+func TestALastUsedWriteFailureDoesNotFailTheTool(t *testing.T) {
+	e := newEnv(t)
+	e.account("acc_a", "a@x.com", store.StatusOK)
+	e.d.Store = failingUpdates{e.st}
+	if res := e.call("email_search", map[string]any{"account": "acc_a"}, nil); res.IsError {
+		t.Fatalf("tool failed: %s", errText(res))
+	}
+}
+
+func TestSearchAuthFailureMarksTheAccountForReconnect(t *testing.T) {
+	e := newEnv(t)
+	a := e.account("acc_a", "a@x.com", store.StatusOK)
+	a.Err = fmt.Errorf("%w: 401", provider.ErrAuth)
+	e.call("email_search", map[string]any{"account": "acc_a"}, nil)
+	got, err := e.st.GetAccount(context.Background(), "pat", "acc_a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != store.StatusNeedsReauth {
+		t.Fatalf("status = %s, want needs_reauth so Reconnect shows", got.Status)
+	}
+}

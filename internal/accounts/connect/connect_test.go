@@ -608,7 +608,7 @@ func TestPageRowsAndControls(t *testing.T) {
 	}
 	for _, want := range []string{
 		"alpha@x.example", palette.At(0).Name, palette.At(1).Name, palette.At(2).Name, palette.At(3).Name, // address and colour name per row
-		"Access: Needs reconnect", "Access: Access verified", "Sending: on", "Sending: off (read-only)", "Disconnected", "Not used by Claude yet",
+		"Access: Needs reconnect", "Access: verified", "Sending: on", "Sending: off (read-only)", "Disconnected", "Not used by Claude yet",
 		">Reconnect<",
 		"/connect/accounts/" + ok.ID + "/enable-send", "/connect/accounts/" + sendOn.ID + "/disable-send",
 		"/connect/accounts/" + reauth.ID + "/disconnect", "Type <b>alpha@x.example</b> to confirm",
@@ -628,20 +628,28 @@ func TestPageRowsAndControls(t *testing.T) {
 	if strings.Count(body, "Reconnect Alpha") != 0 {
 		t.Error("a healthy account offers Reconnect")
 	}
+	for _, id := range []string{reauth.ID, delta.ID} {
+		if !strings.Contains(body, `name="account_id" value="`+id+`"`) {
+			t.Errorf("account %s (needs_reauth or disconnected) lacks Reconnect", id)
+		}
+	}
+	if !strings.Contains(body, ">Reconnect with ") {
+		t.Error("a healthy account lacks the quiet Reconnect with link")
+	}
 	if strings.Contains(body, "/connect/accounts/"+delta.ID+"/disconnect") {
 		t.Error("a disconnected account offers Disconnect")
 	}
 }
 
-func TestPageOffersReconnectToHealthyAccountsAndAsksForComposeBeforeSend(t *testing.T) {
+func TestPageOffersReconnectOnlyWhenItFixesSomethingAndAsksForComposeBeforeSend(t *testing.T) {
 	r := newRig(t)
 	full := r.seed("Alpha", "alpha@x.example", 0, store.StatusOK)
 	narrow := r.seed("Bravo", "bravo@x.example", 1, store.StatusOK)
 	_ = r.st.UpdateAccount(context.Background(), narrow.Owner, narrow.ID, store.AccountPatch{
 		Services: store.Ptr(map[string]store.ServiceGrant{store.ServiceMail: {Scopes: []string{connect.ScopeReadonly}}})})
 	_, body := r.get(connect.PagePath)
-	if n := strings.Count(body, ">Reconnect<"); n != 2 {
-		t.Errorf("Reconnect buttons = %d, want one per healthy account", n)
+	if n := strings.Count(body, ">Reconnect<"); n != 1 {
+		t.Errorf("Reconnect buttons = %d, want 1 (only the grant missing gmail.compose)", n)
 	}
 	if !strings.Contains(body, "/connect/accounts/"+full.ID+"/enable-send") {
 		t.Error("a full grant does not offer Enable sending")

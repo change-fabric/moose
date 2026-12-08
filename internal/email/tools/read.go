@@ -91,11 +91,11 @@ func (d Deps) registerListMailboxes(s *sdk.Server) {
 		results, reports, _ := fanout.Run(ctx, d.Fanout, picked, func(ctx context.Context, a store.Account) (fanout.PerAccountResult[MailboxOut], error) {
 			p, err := d.provider(ctx, a)
 			if err != nil {
-				return fanout.PerAccountResult[MailboxOut]{}, err
+				return fanout.PerAccountResult[MailboxOut]{}, d.noteAuth(ctx, a, err)
 			}
 			var boxes []provider.Mailbox
 			if err := d.retry429(ctx, func() (e error) { boxes, e = p.ListMailboxes(ctx); return }); err != nil {
-				return fanout.PerAccountResult[MailboxOut]{}, err
+				return fanout.PerAccountResult[MailboxOut]{}, d.noteAuth(ctx, a, err)
 			}
 			var r fanout.PerAccountResult[MailboxOut]
 			for _, b := range boxes {
@@ -230,13 +230,13 @@ func (d Deps) search(ctx context.Context, req *sdk.CallToolRequest, in SearchIn)
 	results, reports, keep := fanout.Run(ctx, d.Fanout, targets, func(ctx context.Context, a store.Account) (fanout.PerAccountResult[MessageSummary], error) {
 		p, err := d.provider(ctx, a)
 		if err != nil {
-			return fanout.PerAccountResult[MessageSummary]{}, err
+			return fanout.PerAccountResult[MessageSummary]{}, d.noteAuth(ctx, a, err)
 		}
 		qa := q
 		qa.Cursor, qa.Limit = pos[a.ID], per
 		var res provider.SearchResult
 		if err := d.retry429(ctx, func() (e error) { res, e = p.Search(ctx, qa); return }); err != nil {
-			return fanout.PerAccountResult[MessageSummary]{}, err
+			return fanout.PerAccountResult[MessageSummary]{}, d.noteAuth(ctx, a, err)
 		}
 		tr := d.newTrust(a, nil)
 		r := fanout.PerAccountResult[MessageSummary]{Next: res.NextCursor}
@@ -585,7 +585,36 @@ func (d Deps) single(ctx context.Context, req *sdk.CallToolRequest, id string) (
 }
 
 func (d Deps) provider(ctx context.Context, a store.Account) (provider.Provider, error) {
-	return d.Providers.Provider(ctx, a)
+	p, err := d.Providers.Provider(ctx, a)
+	if err == nil {
+		d.markUsed(ctx, a)
+	}
+	return p, err
+}
+
+// noteAuth records needs_reauth when a fan-out provider call fails auth, so
+// the accounts page offers Reconnect, and returns err unchanged.
+func (d Deps) noteAuth(ctx context.Context, a store.Account, err error) error {
+	if errors.Is(err, provider.ErrAuth) {
+		store.MarkNeedsReauth(ctx, d.Store, a, "provider_auth_failed")
+	}
+	return err
+}
+
+// usedEvery throttles last-used writes so a burst of tool calls costs one write.
+const usedEvery = 5 * time.Minute
+
+// markUsed records when Claude last used the account, shown on the accounts
+// page. A failed write is ignored: it only affects that label.
+func (d Deps) markUsed(ctx context.Context, a store.Account) {
+	if d.Store == nil {
+		return
+	}
+	now := d.Now().UTC()
+	if a.LastSyncAt != nil && now.Sub(*a.LastSyncAt) < usedEvery {
+		return
+	}
+	_ = d.Store.UpdateAccount(ctx, a.Owner, a.ID, store.AccountPatch{LastSyncAt: &now})
 }
 
 // providerError maps a provider error to a tool error. An auth failure also
