@@ -92,3 +92,36 @@ func TestBaseIsFlatAtFourteenPixels(t *testing.T) {
 		t.Error("the shared sheet still draws a shadow; surfaces are flat")
 	}
 }
+
+// Every var(--name) in a Go file under internal/ is declared in the shared
+// sheet or in that file, so no page reads a removed name.
+func TestEveryPageTokenIsDeclared(t *testing.T) {
+	use := regexp.MustCompile(`var\((--[a-z0-9-]+)`)
+	decl := regexp.MustCompile(`(--[a-z0-9-]+):`)
+	shared := map[string]bool{}
+	for _, m := range decl.FindAllStringSubmatch(Tokens+Base, -1) {
+		shared[m[1]] = true
+	}
+	err := filepath.WalkDir("..", func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
+			return err
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		local := map[string]bool{}
+		for _, m := range decl.FindAllStringSubmatch(string(b), -1) {
+			local[m[1]] = true
+		}
+		for _, m := range use.FindAllStringSubmatch(string(b), -1) {
+			if !shared[m[1]] && !local[m[1]] {
+				t.Errorf("%s reads undeclared token %s", p, m[1])
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
