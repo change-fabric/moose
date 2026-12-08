@@ -633,8 +633,8 @@ func TestPageRowsAndControls(t *testing.T) {
 			t.Errorf("account %s (needs_reauth or disconnected) lacks Reconnect", id)
 		}
 	}
-	if strings.Contains(body, `name="account_id" value="`+ok.ID+`"`) {
-		t.Error("a healthy account offers Reconnect")
+	if !strings.Contains(body, ">Reconnect with ") {
+		t.Error("a healthy account lacks the quiet Reconnect with link")
 	}
 	if strings.Contains(body, "/connect/accounts/"+delta.ID+"/disconnect") {
 		t.Error("a disconnected account offers Disconnect")
