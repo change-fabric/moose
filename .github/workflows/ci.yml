@@ -23,6 +23,8 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: Docs check
+        run: make docs-check
       - name: Build
         run: go build ./...
       - name: Vet

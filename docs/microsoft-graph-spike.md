@@ -131,7 +131,7 @@ Phase 12 is built ahead of the spike, against documented Graph and Google Calend
 
 ## Phase 13 (calendar Terraform and release)
 
-Phase 13 adds infrastructure and docs only and no new Graph or Google behaviour, so it adds no row. It does not lift any gate: `calendar-preconditions` and the other calendar rows above stay UNVERIFIED, and `docs/acceptance/calendar.md` stays NOT RUN until the owner applies and authorizes the run. Calendar stays behind `email.calendar.enabled=false`, invites behind `email.calendar.invite.live=false` and Microsoft behind `email.microsoft.enabled=false`.
+Infrastructure only; no new row and no gate lifted.
 
 ## Rows other phases depend on
 

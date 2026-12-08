@@ -8,6 +8,17 @@
 //
 // Sign-in uses the OAuth 2.0 device code flow (no redirect URI, no secret).
 // Tokens stay in memory and are never printed or written.
+//
+// Evidence goes to internal/email/graph/testdata/spike/msa/ (-out to change;
+// use -account-type work -out .../spike/work for a work account), redacted,
+// one <row>.json per probe plus findings.json. Review it before committing.
+// -list prints the rows; -only row1,row2 runs a subset.
+//
+// A full run sends the attendee three messages from send-correlation, one
+// Bcc copy from sent-copy-fields, and one invitation then one cancellation
+// from calendar-preconditions. An update between those two means a stale-etag
+// write leaked through. Everything the spike creates is deleted at the end,
+// including after Ctrl-C between probes.
 package main
 
 import (
