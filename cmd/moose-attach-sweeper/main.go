@@ -11,6 +11,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -19,10 +20,16 @@ import (
 	"time"
 
 	"github.com/aws/aws-lambda-go/lambda"
+	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
 
+	emaildynamo "github.com/change-fabric/moose/internal/accounts/store/dynamo"
+	"github.com/change-fabric/moose/internal/approver/api"
 	"github.com/change-fabric/moose/internal/email/attach"
+	"github.com/change-fabric/moose/internal/email/outbox"
 	"github.com/change-fabric/moose/internal/email/sendflow"
 )
 
@@ -49,7 +56,8 @@ func main() {
 		if err != nil {
 			return err
 		}
-		return errors.Join(run(ctx, log, st, time.Now), runSends(ctx, log, openSendSweeper()))
+		ob, oerr := openOutboxSweeper(ctx, log)
+		return errors.Join(run(ctx, log, st, time.Now), runSends(ctx, log, openSendSweeper()), oerr, runOutbox(ctx, log, ob))
 	}
 	if os.Getenv("AWS_LAMBDA_RUNTIME_API") != "" {
 		lambda.Start(handler)
@@ -112,4 +120,84 @@ func runSends(ctx context.Context, log *slog.Logger, sw sendSweeper) error {
 		return errors.Join(errors.New("send sweep incomplete"), err)
 	}
 	return nil
+}
+
+// outboxSweeper is the outcome push step: it retries the outbox rows that the
+// inline push did not deliver (A8, P1-5). outbox.Runner implements it.
+type outboxSweeper interface {
+	Sweep(ctx context.Context) (outbox.Report, error)
+}
+
+// openOutboxSweeper builds the outbox step from the environment moose-email
+// uses: the email table, the public base URL and the approver secret. It
+// returns nil without error when none is set, as in a local run; a partial
+// setting is an error so a misconfigured sweeper is not silent.
+func openOutboxSweeper(ctx context.Context, log *slog.Logger) (outboxSweeper, error) {
+	table, base, arn := os.Getenv("MOOSE_DYNAMO_TABLE"), os.Getenv("MOOSE_EMAIL_BASE_URL"), os.Getenv("MOOSE_EMAIL_APPROVER_SECRET_ARN")
+	if table == "" && base == "" && arn == "" {
+		return nil, nil
+	}
+	if table == "" || base == "" || arn == "" {
+		return nil, errors.New("the outbox step needs MOOSE_DYNAMO_TABLE, MOOSE_EMAIL_BASE_URL and MOOSE_EMAIL_APPROVER_SECRET_ARN together")
+	}
+	cfg, err := awsconfig.LoadDefaultConfig(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("aws config: %w", err)
+	}
+	out, err := secretsmanager.NewFromConfig(cfg).GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{SecretId: aws.String(arn)})
+	if err != nil {
+		return nil, fmt.Errorf("approver secret: %w", err)
+	}
+	var secret []byte
+	switch {
+	case out.SecretString != nil:
+		secret = []byte(*out.SecretString)
+	case out.SecretBinary != nil:
+		secret = out.SecretBinary
+	default:
+		return nil, errors.New("approver secret has no value")
+	}
+	st := emaildynamo.NewStore(dynamodb.NewFromConfig(cfg), table)
+	return &outbox.Runner{Store: st, Push: &api.Client{BaseURL: base, Secret: secret}, Log: log}, nil
+}
+
+// runOutbox runs the outbox step once. A nil sweeper is not an error.
+func runOutbox(ctx context.Context, log *slog.Logger, sw outboxSweeper) error {
+	if sw == nil {
+		return nil
+	}
+	rep, err := sw.Sweep(ctx)
+	log.Info(name+" swept outcomes", "examined", rep.Examined, "pushed", rep.Pushed, "waiting", rep.Waiting,
+		"failed", rep.Failed, "escalated", rep.Escalated)
+	// One EMF line per run: OutcomePushStuck counts rows that crossed seven
+	// days this run, which the outcome_push_stuck alarm watches.
+	fmt.Println(outboxMetricLine(rep, time.Now()))
+	if err != nil {
+		return errors.Join(errors.New("outbox sweep incomplete"), err)
+	}
+	return nil
+}
+
+// outboxMetricLine renders the outbox report as one CloudWatch Embedded Metric
+// Format line, the same way the attachment metric is published.
+func outboxMetricLine(rep outbox.Report, now time.Time) string {
+	m := map[string]any{
+		"_aws": map[string]any{
+			"Timestamp": now.UnixMilli(),
+			"CloudWatchMetrics": []map[string]any{{
+				"Namespace":  "Moose/Outbox",
+				"Dimensions": [][]string{{}},
+				"Metrics": []map[string]string{
+					{"Name": "OutcomePushStuck", "Unit": "Count"},
+					{"Name": "OutcomePushFailed", "Unit": "Count"},
+					{"Name": "OutcomePushed", "Unit": "Count"},
+				},
+			}},
+		},
+		"OutcomePushStuck":  rep.Escalated,
+		"OutcomePushFailed": rep.Failed,
+		"OutcomePushed":     rep.Pushed,
+	}
+	b, _ := json.Marshal(m)
+	return string(b)
 }

@@ -119,6 +119,27 @@ func RunBackend(t *testing.T, newBackend func(t *testing.T) store.Backend) {
 		}
 	})
 
+	t.Run("ScanByPrefix", func(t *testing.T) {
+		b := newBackend(t)
+		for _, k := range [][2]string{{"A#1", "x"}, {"A#2", "x"}, {"A#2", "y"}, {"B#1", "x"}} {
+			must(t, b.Transact(ctx, []store.Op{put(store.Item{PK: k[0], SK: k[1], Data: []byte("d")}, store.Cond{})}))
+		}
+		count := func(prefix string) int {
+			n := 0
+			must(t, b.Scan(ctx, prefix, func(store.Item) error { n++; return nil }))
+			return n
+		}
+		if got := count("A#"); got != 3 {
+			t.Fatalf("scan A# saw %d rows, want 3", got)
+		}
+		if got := count(""); got != 4 {
+			t.Fatalf("scan of everything saw %d rows, want 4", got)
+		}
+		if got := count("C#"); got != 0 {
+			t.Fatalf("scan C# saw %d rows, want 0", got)
+		}
+	})
+
 	t.Run("IncrBoundsAndTTL", func(t *testing.T) {
 		b := newBackend(t)
 		ttl := time.Now().Add(2 * time.Hour).UTC().Truncate(time.Second)

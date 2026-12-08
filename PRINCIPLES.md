@@ -46,12 +46,30 @@ Enforcer: internal/webui/assets_test.go TestEmbeddedAssetsServedWithoutNode
 
 ## No stored mail content
 
-Bodies and search results pass through on request. Attachments sit in a
+Bodies and search results pass through on request. The one retained copy of
+an approval is KMS-sealed: its content (body, recipients, calendar fields) for
+`approver.history.content_days` (default 90, at most 365) and its decision
+metadata (kind, account, state, times, outcome; no content, no recipient
+addresses) for `approver.history.metadata_days` (default 365, at most 730), and
+then TTL deletes both. The live preview keeps its 24 hour cap. The request row
+holds hashes and metadata only, and no writer puts content in it. The approver
+table has no point-in-time recovery, so deletion is real within the DynamoDB
+TTL lag (up to 48 hours), and readers check expiry. Attachments sit in a
 private bucket for about an hour until the sweeper deletes them; extracted
 text is never stored. Credentials are KMS-sealed.
 
 Enforcer: cmd/moose-attach-sweeper/main_test.go TestRunDeletesOldObjectsAndPublishesTheMetric
 Enforcer: internal/accounts/envelope/envelope_test.go TestRoundTripAndNoPlaintextInBlob
+Enforcer: internal/approver/store/store_test.go TestHistoryContentSealedNoPlaintext
+Enforcer: internal/approver/store/store_test.go TestHistoryTTLFollowsConfig
+Enforcer: internal/approver/store/store_test.go TestRequestRowHoldsNoContent
+Enforcer: internal/approver/store/store_test.go TestMigrateRequestContentLeavesNoPlaintext
+Enforcer: internal/approver/store/store_test.go TestMigrateRequestContentIdempotent
+Enforcer: internal/approver/store/store_test.go TestMigrateRescanAfterDrainFailsOnLegacyContent
+Enforcer: internal/approver/store/store_test.go TestReaderAcceptsLegacyAndSealedRows
+Enforcer: internal/approver/history_test.go TestWritersEmitSealedShapeOnly
+Enforcer: internal/email/outbox/outbox_test.go TestOutboxHoldsNoPayload
+Enforcer: internal/config/config_approver_test.go TestHistoryRetentionBounds
 
 ## Every route is named in ingress.tf
 

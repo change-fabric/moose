@@ -44,6 +44,7 @@ import (
 	"github.com/change-fabric/moose/internal/accounts/store"
 	"github.com/change-fabric/moose/internal/approver/api"
 	"github.com/change-fabric/moose/internal/email/mailmsg"
+	"github.com/change-fabric/moose/internal/email/outbox"
 	"github.com/change-fabric/moose/internal/email/provider"
 )
 
@@ -82,6 +83,9 @@ type Service struct {
 	ReceiptKey []byte
 	// RPID is the relying party id every receipt must carry.
 	RPID string
+	// Outbox pushes ledger outcomes to the approver (A8). Nil queues them only;
+	// the sweeper pushes them later.
+	Outbox *outbox.Runner
 	// Live is email.send.live. While false, a fully approved send ends in
 	// would_send and nothing leaves moose.
 	Live bool

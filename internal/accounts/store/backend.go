@@ -90,6 +90,11 @@ type Backend interface {
 	Query(ctx context.Context, pk, skPrefix string) ([]Item, error)
 	// QueryIndex returns the rows whose G1 equals g1.
 	QueryIndex(ctx context.Context, g1 string) ([]Item, error)
+	// Scan calls fn for every row whose pk starts with pkPrefix, in no
+	// particular order, reading the whole table when pkPrefix is empty. It is
+	// for migrations and audits, not request paths. Rows are read page by page,
+	// so a row written during the scan may or may not be seen.
+	Scan(ctx context.Context, pkPrefix string, fn func(Item) error) error
 	// Transact applies ops atomically: all or none. A failed condition returns
 	// *CondError naming the first failing op.
 	Transact(ctx context.Context, ops []Op) error

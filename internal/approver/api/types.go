@@ -388,3 +388,27 @@ type CreateResponse struct {
 	ApprovalURL   string    `json:"approval_url"`
 	ExpiresAt     time.Time `json:"expires_at"`
 }
+
+// OutcomeBody is the body of POST /approve/api/requests/{id}/outcome: what
+// moose-email's ledger says happened to an approved request (A8). State is
+// executing, sent, failed, uncertain or expired. Seq is the ledger sequence
+// number of the transition (0 before a ledger row exists); a report older than
+// the stored one is ignored. Reason is a code, never message content. Reconcile
+// marks an operator reconcile of an uncertain send to failed.
+type OutcomeBody struct {
+	State     string `json:"state"`
+	Seq       int64  `json:"seq"`
+	Reason    string `json:"reason,omitempty"`
+	Reconcile bool   `json:"reconcile,omitempty"`
+}
+
+// OutcomeResponse answers an outcome report. Outcome is the state now stored.
+// Applied says the report changed it; Ignored says it lost to the stored state
+// (older sequence, lower terminal precedence, or executing after a terminal
+// state). A repeat of the stored report is neither, so a retry is harmless.
+type OutcomeResponse struct {
+	RequestID string `json:"request_id"`
+	Outcome   string `json:"outcome"`
+	Applied   bool   `json:"applied"`
+	Ignored   bool   `json:"ignored"`
+}

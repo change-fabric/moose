@@ -13,6 +13,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -205,6 +206,8 @@ type Approver struct {
 	SigningKeyID string `yaml:"signing_key_id"`
 	// KMSKeyID is the symmetric KMS key that wraps the data keys sealing previews.
 	KMSKeyID string `yaml:"kms_key_id"`
+	// History sets how long approval content and decision metadata are kept.
+	History ApproverHistory `yaml:"history"`
 
 	// Env-only settings (secrets).
 	// HMACSecretARN names the Secrets Manager secret shared with moose-email
@@ -216,6 +219,61 @@ type Approver struct {
 	// DevSigningKey is a PEM EC private key standing in for the KMS signing key
 	// in dev; when empty in dev, an ephemeral key is generated at start.
 	DevSigningKey string `yaml:"-"`
+}
+
+// History retention bounds, in days (D1).
+const (
+	DefaultHistoryContentDays  = 90
+	DefaultHistoryMetadataDays = 365
+	MinHistoryContentDays      = 1
+	MaxHistoryContentDays      = 365
+	MaxHistoryMetadataDays     = 730
+)
+
+// ApproverHistory is approver.history: how long the KMS-sealed content of an
+// approval (body, recipients, calendar fields) and its decision metadata
+// (kind, account, state, times, outcome) are kept before TTL deletes them.
+// Zero means the default.
+type ApproverHistory struct {
+	ContentDays  int `yaml:"content_days"`
+	MetadataDays int `yaml:"metadata_days"`
+}
+
+// ContentRetention returns the sealed-content retention, defaulting to 90 days.
+func (h ApproverHistory) ContentRetention() time.Duration {
+	d := h.ContentDays
+	if d == 0 {
+		d = DefaultHistoryContentDays
+	}
+	return time.Duration(d) * 24 * time.Hour
+}
+
+// MetadataRetention returns the metadata retention, defaulting to 365 days.
+func (h ApproverHistory) MetadataRetention() time.Duration {
+	d := h.MetadataDays
+	if d == 0 {
+		d = DefaultHistoryMetadataDays
+	}
+	return time.Duration(d) * 24 * time.Hour
+}
+
+func (h ApproverHistory) validate() []error {
+	var errs []error
+	content := h.ContentDays
+	if content == 0 {
+		content = DefaultHistoryContentDays
+	}
+	if content < MinHistoryContentDays || content > MaxHistoryContentDays {
+		errs = append(errs, fmt.Errorf("approver.history.content_days %d must be between %d and %d", h.ContentDays, MinHistoryContentDays, MaxHistoryContentDays))
+	}
+	meta := h.MetadataDays
+	if meta == 0 {
+		meta = DefaultHistoryMetadataDays
+	}
+	if meta < content || meta > MaxHistoryMetadataDays {
+		errs = append(errs, fmt.Errorf("approver.history.metadata_days %d must be between content_days (%d) and %d", h.MetadataDays, content, MaxHistoryMetadataDays))
+	}
+	return errs
 }
 
 // Default returns the built-in defaults. Per-server sections are nil: a
@@ -608,6 +666,7 @@ func (c Config) ValidateApprover() error {
 	case c.Env == EnvProd && !strings.HasPrefix(a.Origin, "https://"):
 		errs = append(errs, fmt.Errorf("approver.origin %q must start with https:// when env is prod", a.Origin))
 	}
+	errs = append(errs, a.History.validate()...)
 	return joinErrs(errs)
 }
 

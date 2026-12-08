@@ -140,3 +140,11 @@ func (c *Client) Consume(ctx context.Context, id, claimant string) (StatusRespon
 	}
 	return out, err
 }
+
+// PushOutcome reports a ledger outcome of an approved request. It is idempotent:
+// the same report again changes nothing, so a retry after a timeout is safe.
+func (c *Client) PushOutcome(ctx context.Context, id string, in OutcomeBody) (OutcomeResponse, error) {
+	var out OutcomeResponse
+	_, err := c.do(ctx, http.MethodPost, Prefix+"requests/"+url.PathEscape(id)+"/outcome", in, &out)
+	return out, err
+}

@@ -3,6 +3,7 @@ package config
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 const approverBase = "approver: {rp_id: moose.example.org, origin: 'https://moose.example.org', owner: pat%s}\n"
@@ -79,5 +80,50 @@ func TestApproverSettingsComeFromTheEnvironment(t *testing.T) {
 	if a.RPID != "moose.example.org" || a.Origin != "https://moose.example.org" || a.Owner != "pat" ||
 		a.SigningKeyID != "alias/receipts" || a.KMSKeyID != "alias/seal" || a.HMACSecretARN != "arn:x" {
 		t.Fatalf("env overrides not applied: %+v", a)
+	}
+}
+
+func TestHistoryRetentionDefaults(t *testing.T) {
+	cfg := load(t, strings.Replace(approverBase, "%s", "", 1), nil)
+	if err := cfg.ValidateApprover(); err != nil {
+		t.Fatal(err)
+	}
+	h := cfg.Approver.History
+	if got := h.ContentRetention(); got != 90*24*time.Hour {
+		t.Errorf("default content retention = %v, want 90 days", got)
+	}
+	if got := h.MetadataRetention(); got != 365*24*time.Hour {
+		t.Errorf("default metadata retention = %v, want 365 days", got)
+	}
+	set := load(t, strings.Replace(approverBase, "%s", ", history: {content_days: 30, metadata_days: 200}", 1), nil)
+	if err := set.ValidateApprover(); err != nil {
+		t.Fatal(err)
+	}
+	if got := set.Approver.History.ContentRetention(); got != 30*24*time.Hour {
+		t.Errorf("content retention = %v, want 30 days", got)
+	}
+	if got := set.Approver.History.MetadataRetention(); got != 200*24*time.Hour {
+		t.Errorf("metadata retention = %v, want 200 days", got)
+	}
+}
+
+func TestHistoryRetentionBounds(t *testing.T) {
+	for name, tc := range map[string]struct{ history, want string }{
+		"content below the floor":               {"{content_days: -1}", "content_days"},
+		"content above the ceiling":             {"{content_days: 366, metadata_days: 400}", "content_days"},
+		"metadata below content":                {"{content_days: 90, metadata_days: 30}", "metadata_days"},
+		"metadata above the ceiling":            {"{metadata_days: 731}", "metadata_days"},
+		"default metadata below a long content": {"{content_days: 400}", "content_days"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := load(t, strings.Replace(approverBase, "%s", ", history: "+tc.history, 1), nil)
+			wantErr(t, cfg.ValidateApprover(), tc.want)
+		})
+	}
+	for name, h := range map[string]string{"ceilings": "{content_days: 365, metadata_days: 730}", "floor": "{content_days: 1, metadata_days: 1}"} {
+		cfg := load(t, strings.Replace(approverBase, "%s", ", history: "+h, 1), nil)
+		if err := cfg.ValidateApprover(); err != nil {
+			t.Fatalf("the %s themselves are valid: %v", name, err)
+		}
 	}
 }

@@ -5,10 +5,18 @@
 // local runs), so every conditional write here is atomic on both.
 //
 // Retention rules the tests pin down:
-//   - a preview (headers, body text) lives only in its own sealed row, with a
+//   - the live preview (headers, body text) lives in its own sealed row, with a
 //     ttl of at most 24 hours from creation, and is deleted on deny, on expiry
 //     and on consume;
-//   - request rows keep hashes and metadata only;
+//   - the full content of a request (canonical payload and preview) is also
+//     kept KMS-sealed in a history content row for content_days (default 90),
+//     and the decision metadata (kind, account, state, times, outcome, no
+//     content, no recipient addresses) in a history metadata row for
+//     metadata_days (default 365); TTL deletes both, readers check expiry;
+//   - request rows keep hashes and metadata only, from Deploy 1 on. Readers
+//     still accept a legacy row that holds the unsealed payload until
+//     cmd/moose-migrate-request-content has sealed it;
+//   - every mutation bumps the owner's version counter in the same Transact;
 //   - challenges and enrollment tokens are consumed by a conditional delete
 //     before they are honoured, so a replay finds nothing.
 package store
@@ -58,11 +66,16 @@ const (
 	ReceiptLifetime = 15 * time.Minute // a receipt is valid for this long after approval
 	PreviewMaxTTL   = 24 * time.Hour
 	RequestKeep     = 7 * 24 * time.Hour // request rows (hashes only) outlive previews
-	ChallengeTTL    = 5 * time.Minute
-	EnrollTTL       = 15 * time.Minute
+	// Defaults for history retention (D1), overridden by approver.history in moose.yaml.
+	DefaultContentRetention  = 90 * 24 * time.Hour
+	DefaultMetadataRetention = 365 * 24 * time.Hour
+	ChallengeTTL             = 5 * time.Minute
+	EnrollTTL                = 15 * time.Minute
 )
 
-// Request is one approval request. It holds no message content.
+// Request is one approval request. It holds no message content: Payload is
+// only ever set on a legacy row written before Deploy 1, or in memory by
+// Hydrate.
 type Request struct {
 	ID             string `json:"id"`
 	Owner          string `json:"owner"`
@@ -75,7 +88,7 @@ type Request struct {
 	// OrigPayloadSHA256 keeps the hash it was created with.
 	PayloadSHA256     string          `json:"payload_sha256"`
 	OrigPayloadSHA256 string          `json:"orig_payload_sha256,omitempty"`
-	Payload           json.RawMessage `json:"payload"`
+	Payload           json.RawMessage `json:"payload,omitempty"`
 	Status            string          `json:"status"`
 	Created           time.Time       `json:"created"`
 	Expires           time.Time       `json:"expires"`
@@ -92,6 +105,19 @@ type Request struct {
 	// ApprovalExpires is when the approval stops being consumable: the
 	// receipt's expiry, also for an item approved through a batch.
 	ApprovalExpires *time.Time `json:"approval_expires,omitempty"`
+	// AccountColor, AccountPattern and AccountColorIndex are the sender
+	// account's look when the request was made. They are display metadata, not
+	// content.
+	AccountColor      string `json:"account_color,omitempty"`
+	AccountPattern    string `json:"account_pattern,omitempty"`
+	AccountColorIndex int    `json:"account_color_index,omitempty"`
+	// Outcome is what moose-email reported after approval: executing, sent,
+	// failed, uncertain or expired (see ApplyOutcome). Empty means authorized,
+	// nothing reported yet. OutcomeSeq is the ledger sequence of that report.
+	Outcome       string     `json:"outcome,omitempty"`
+	OutcomeSeq    int64      `json:"outcome_seq,omitempty"`
+	OutcomeReason string     `json:"outcome_reason,omitempty"`
+	OutcomeAt     *time.Time `json:"outcome_at,omitempty"`
 }
 
 // Open reports whether the request still counts as outstanding.
@@ -140,6 +166,8 @@ type Store struct {
 	b    estore.Backend
 	seal envelope.Sealer
 	now  func() time.Time
+	// content and meta are how long history content and metadata rows live.
+	content, meta time.Duration
 }
 
 // New returns a Store over b. seal encrypts previews.
@@ -147,7 +175,20 @@ func New(b estore.Backend, seal envelope.Sealer) *Store { return NewWithClock(b,
 
 // NewWithClock is New with an injectable clock.
 func NewWithClock(b estore.Backend, seal envelope.Sealer, now func() time.Time) *Store {
-	return &Store{b: b, seal: seal, now: now}
+	return &Store{b: b, seal: seal, now: now, content: DefaultContentRetention, meta: DefaultMetadataRetention}
+}
+
+// WithRetention sets how long history content and history metadata live
+// (approver.history.content_days and metadata_days). A zero duration keeps the
+// default. It returns s for chaining and must be called before the store is used.
+func (s *Store) WithRetention(content, metadata time.Duration) *Store {
+	if content > 0 {
+		s.content = content
+	}
+	if metadata > 0 {
+		s.meta = metadata
+	}
+	return s
 }
 
 // Close closes the backend.
@@ -247,6 +288,13 @@ func lost(err error) bool {
 	return errors.As(err, &ce)
 }
 
+// withSide appends the owner queue and history metadata writes for next and one
+// version bump to ops, so the counter moves in the same Transact as the change.
+func (s *Store) withSide(next Request, ops ...estore.Op) []estore.Op {
+	ops = append(ops, s.sideOps(next)...)
+	return append(ops, s.verOp(next.Owner))
+}
+
 // retry runs fn until it commits or fails for a reason other than a lost race.
 func retry(fn func() (stop bool, err error)) error {
 	for range 10 {
@@ -269,17 +317,28 @@ func (s *Store) CreateRequest(ctx context.Context, r Request, preview []byte) (R
 	}
 	r.Status = StatusPending
 	r.OrigPayloadSHA256 = r.PayloadSHA256
+	r.AccountColor, r.AccountPattern, r.AccountColorIndex = previewLook(preview)
+	payload := r.Payload
+	r.Payload = nil // the request row never holds content (A13); it goes to the sealed history row
 	sealed, err := s.seal.Seal(ctx, preview, previewCtx(r.Owner, r.ID))
+	if err != nil {
+		return Request{}, false, err
+	}
+	hist, err := s.contentOp(ctx, r, payload, preview)
 	if err != nil {
 		return Request{}, false, err
 	}
 	keep := r.Created.Add(RequestKeep)
 	ptr, _ := json.Marshal(map[string]string{"request_id": r.ID, "payload_sha256": r.PayloadSHA256})
-	err = s.b.Transact(ctx, []estore.Op{
+	ops := []estore.Op{
 		{Kind: estore.OpPut, Item: estore.Item{PK: reqPK(r.ID), SK: metaSK, G1: openKey(r.Owner), Data: encode(r), TTL: keep}, Cond: estore.Cond{Kind: estore.CondAbsent}},
 		{Kind: estore.OpPut, Item: estore.Item{PK: reqPK(r.ID), SK: previewSK, Data: sealed, TTL: r.Created.Add(PreviewMaxTTL)}},
 		{Kind: estore.OpPut, Item: estore.Item{PK: idemPK(r.Owner), SK: Hash(r.IdempotencyKey), Data: ptr, TTL: keep}, Cond: estore.Cond{Kind: estore.CondAbsent}},
-	})
+		hist,
+	}
+	ops = append(ops, s.sideOps(r)...)
+	ops = append(ops, s.verOp(r.Owner))
+	err = s.b.Transact(ctx, ops)
 	var ce *estore.CondError
 	switch {
 	case err == nil:
@@ -329,7 +388,7 @@ func (s *Store) Fresh(ctx context.Context, id string, now time.Time) (Request, e
 		}
 		next := l.req
 		next.Status = StatusExpired
-		err = s.b.Transact(ctx, []estore.Op{l.putOp(next), previewDelete(id)})
+		err = s.b.Transact(ctx, s.withSide(next, l.putOp(next), previewDelete(id)))
 		if lost(err) {
 			return false, nil
 		}
@@ -374,7 +433,7 @@ func (s *Store) mutate(ctx context.Context, id string, fn func(Request) (Request
 			out = l.req
 			return true, err
 		}
-		err = s.b.Transact(ctx, append([]estore.Op{l.putOp(next)}, extra...))
+		err = s.b.Transact(ctx, s.withSide(next, append([]estore.Op{l.putOp(next)}, extra...)...))
 		if lost(err) {
 			return false, nil
 		}
@@ -489,13 +548,25 @@ func (s *Store) ApproveBatch(ctx context.Context, id string, now time.Time, kept
 		if err != nil {
 			return true, err
 		}
-		b.Payload, b.PayloadSHA256 = payload, sha
+		b.PayloadSHA256 = sha
+		// The approved list is sealed into the batch's history content row,
+		// keeping the preview it already had; the request row holds none of it.
+		preview, perr := s.currentPreview(ctx, b)
+		if perr != nil {
+			return true, perr
+		}
+		b.Payload = nil
+		contentOp, err := s.contentOp(ctx, b, payload, preview)
+		if err != nil {
+			return true, err
+		}
 		rc, err := sign(b)
 		if err != nil {
 			return true, err
 		}
 		b.Receipt, b.ApprovalExpires = &rc, &rc.Body.ExpiresAt
-		ops := []estore.Op{l.putOp(b)}
+		ops := []estore.Op{l.putOp(b), contentOp}
+		ops = append(ops, s.sideOps(b)...)
 		for _, group := range []struct {
 			ids  []string
 			keep bool
@@ -517,7 +588,12 @@ func (s *Store) ApproveBatch(ctx context.Context, id string, now time.Time, kept
 					next.Status, next.DeniedAt = StatusDenied, &t
 					ops = append(ops, c.putOp(next), previewDelete(cid))
 				}
+				ops = append(ops, s.sideOps(next)...)
 			}
+		}
+		ops = append(ops, s.verOp(b.Owner))
+		if len(ops) > maxTransactOps {
+			return true, ErrBatchTooLarge
 		}
 		err = s.b.Transact(ctx, ops)
 		if lost(err) {
@@ -529,13 +605,39 @@ func (s *Store) ApproveBatch(ctx context.Context, id string, now time.Time, kept
 	return out, err
 }
 
-// ListOpen returns the owner's pending and approved requests, oldest first.
+// currentPreview returns the preview to carry into a rewritten content row: the
+// one already sealed there, else the live preview row of a legacy request.
+func (s *Store) currentPreview(ctx context.Context, r Request) ([]byte, error) {
+	if c, err := s.loadContent(ctx, r); err == nil {
+		return c.preview(), nil
+	} else if !errors.Is(err, ErrNotFound) {
+		return nil, err
+	}
+	it, ok, err := s.b.Get(ctx, reqPK(r.ID), previewSK)
+	if err != nil || !ok || !s.live(it) {
+		return nil, err
+	}
+	return s.seal.Open(ctx, it.Data, previewCtx(r.Owner, r.ID))
+}
+
+// ListOpen returns the owner's pending and approved requests, oldest first. It
+// reads the strongly consistent owner queue and adds anything only the sparse
+// index knows (a legacy row not yet migrated), after confirming that row is
+// still open, because the index may lag a change. The rows carry no content;
+// Hydrate fills it.
 func (s *Store) ListOpen(ctx context.Context, owner string) ([]Request, error) {
+	out, err := s.ListOwnerQueue(ctx, owner)
+	if err != nil {
+		return nil, err
+	}
+	have := make(map[string]bool, len(out))
+	for _, r := range out {
+		have[r.ID] = true
+	}
 	items, err := s.b.QueryIndex(ctx, openKey(owner))
 	if err != nil {
 		return nil, err
 	}
-	var out []Request
 	for _, it := range items {
 		if it.SK != metaSK {
 			continue
@@ -544,7 +646,19 @@ func (s *Store) ListOpen(ctx context.Context, owner string) ([]Request, error) {
 		if err := json.Unmarshal(it.Data, &r); err != nil {
 			return nil, err
 		}
-		out = append(out, r)
+		if have[r.ID] {
+			continue
+		}
+		cur, err := s.GetRequest(ctx, r.ID)
+		if err != nil {
+			if errors.Is(err, ErrNotFound) {
+				continue
+			}
+			return nil, err
+		}
+		if cur.Open() {
+			out = append(out, stripped(cur))
+		}
 	}
 	slices.SortStableFunc(out, func(a, b Request) int { return a.Created.Compare(b.Created) })
 	return out, nil
@@ -583,6 +697,14 @@ func (s *Store) Sweep(ctx context.Context, owner string, now time.Time) (SweepRe
 					return res, err
 				}
 				res.PreviewsDeleted++
+			}
+			// Approved, never consumed, receipt lapsed: authorized -> expired.
+			// The approver knows this itself, so it records the outcome (seq 0,
+			// before any ledger row) and a later sent or failed report outranks it.
+			if r.Outcome == "" {
+				if _, err := s.ApplyOutcome(ctx, r.ID, OutcomeReport{State: OutcomeExpired, Seq: 0, Reason: "receipt_lapsed"}, now); err != nil && !errors.Is(err, ErrInvalidTransition) {
+					return res, err
+				}
 			}
 		}
 	}

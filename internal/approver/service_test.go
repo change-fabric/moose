@@ -107,6 +107,10 @@ func TestReceiptPayloadsCoverAccountAndFromAddress(t *testing.T) {
 			t.Fatalf("%s: %+v, %v", name, st, err)
 		}
 		req, _ := h.st.GetRequest(context.Background(), created.RequestID)
+		req, err = h.st.Hydrate(context.Background(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
 		var payload map[string]any
 		if err := json.Unmarshal(req.Payload, &payload); err != nil {
 			t.Fatal(err)
