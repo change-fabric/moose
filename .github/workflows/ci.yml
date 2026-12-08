@@ -93,6 +93,16 @@ jobs:
           go-version-file: go.mod
       - name: Flows, keyboard, forms, layout and p95 (Google-only and microsoft.enabled)
         run: make e2e-web E2E_PROJECTS="${{ matrix.browser }}-google ${{ matrix.browser }}-microsoft"
+      - name: Upload the report, p95 results and failure traces
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-results-${{ matrix.browser }}-${{ github.sha }}
+          path: |
+            test/web/results
+            test/web/test-results
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Screenshot matrix
         if: ${{ !cancelled() }}
         run: make screens E2E_PROJECTS="${{ matrix.browser }}-google ${{ matrix.browser }}-microsoft"
@@ -103,16 +113,6 @@ jobs:
           name: screenshots-${{ matrix.browser }}-${{ github.sha }}
           path: test/web/screenshots
           if-no-files-found: warn
-          retention-days: 14
-      - name: Upload the report, p95 results and failure traces
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: e2e-results-${{ matrix.browser }}-${{ github.sha }}
-          path: |
-            test/web/results
-            test/web/test-results
-          if-no-files-found: ignore
           retention-days: 14
 
   terraform:
