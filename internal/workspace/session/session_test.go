@@ -228,7 +228,7 @@ func TestGuardCookieAttributes(t *testing.T) {
 	m, _ := newManager(t)
 	g := &session.Guard{Manager: m, Revocations: &fakeRevs{rows: map[string]time.Time{}}}
 	w := httptest.NewRecorder()
-	if _, err := g.Start(w, "pat"); err != nil {
+	if _, err := g.Start(w, nil, "pat"); err != nil {
 		t.Fatal(err)
 	}
 	cs := w.Result().Cookies()
@@ -336,5 +336,50 @@ func TestUnsignedPendingCookieIgnored(t *testing.T) {
 	}
 	if len(revs.rows) != 0 {
 		t.Fatalf("an unsigned pending cookie wrote revocations: %v", revs.rows)
+	}
+}
+
+// Repeated failed sign-outs never lose a sid: once the pending cookie could
+// overflow, sign-in is refused, and after recovery every session is revoked.
+func TestRepeatedFailedSignOutsLoseNoSID(t *testing.T) {
+	m, _ := newManager(t)
+	revs := &fakeRevs{rows: map[string]time.Time{}, down: true}
+	g := &session.Guard{Manager: m, Revocations: revs}
+	var pending *http.Cookie
+	var sids []string
+	for i := 0; i < 5; i++ {
+		r := httptest.NewRequest(http.MethodPost, "/", nil)
+		if pending != nil {
+			r.AddCookie(pending)
+		}
+		w := httptest.NewRecorder()
+		c, err := g.Start(w, r, "pat")
+		if err != nil {
+			if !errors.Is(err, session.ErrTooManyPending) || len(sids) != session.MaxPendingSIDs-1 {
+				t.Fatalf("sign-in %d: err %v with %d pending", i, err, len(sids))
+			}
+			break
+		}
+		sids = append(sids, c.SID)
+		r = httptest.NewRequest(http.MethodPost, "/", nil)
+		r.AddCookie(w.Result().Cookies()[0])
+		if pending != nil {
+			r.AddCookie(pending)
+		}
+		w = httptest.NewRecorder()
+		_ = g.SignOut(w, r)
+		pending = pendingOf(t, w)
+	}
+	if got := m.ParsePending(pending.Value); len(got) != len(sids) {
+		t.Fatalf("pending holds %d sids, want all %d", len(got), len(sids))
+	}
+	revs.down = false
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.AddCookie(pending)
+	g.Middleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})).ServeHTTP(httptest.NewRecorder(), r)
+	for _, sid := range sids {
+		if _, ok := revs.rows[sid]; !ok {
+			t.Errorf("sid %s was never revoked", sid)
+		}
 	}
 }

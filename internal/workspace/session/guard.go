@@ -52,8 +52,15 @@ func (g *Guard) SessionCookie(value string) *http.Cookie {
 	return g.cookie(CookieName, value, "/", int(AbsoluteTTL/time.Second), http.SameSiteLaxMode)
 }
 
-// Start mints a session for owner and sets its cookie.
-func (g *Guard) Start(w http.ResponseWriter, owner string) (Claims, error) {
+// ErrTooManyPending refuses a sign-in while the pending-revocation cookie is
+// full, so a later failed sign-out never has to drop an unrevoked sid.
+var ErrTooManyPending = errors.New("session: too many unfinished sign-outs; retry sign-out first")
+
+// Start mints a session for owner and sets its cookie. r may be nil.
+func (g *Guard) Start(w http.ResponseWriter, r *http.Request, owner string) (Claims, error) {
+	if r != nil && len(g.pendingSIDs(r)) >= MaxPendingSIDs-1 {
+		return Claims{}, ErrTooManyPending
+	}
 	c, v, err := g.Manager.Mint(owner)
 	if err != nil {
 		return Claims{}, err

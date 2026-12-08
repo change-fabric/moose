@@ -92,7 +92,7 @@ func (s *Server) loginPoll(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, pollResponse{Status: "error"})
 		return
 	}
-	if _, err := s.d.Guard.Start(w, txn.Owner); err != nil {
+	if _, err := s.d.Guard.Start(w, r, txn.Owner); err != nil {
 		s.d.Log.Error("oauthas: mint workspace session", "err", err)
 		writeJSON(w, http.StatusInternalServerError, pollResponse{Status: "error"})
 		return

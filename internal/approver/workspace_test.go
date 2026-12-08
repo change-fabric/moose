@@ -64,7 +64,7 @@ func TestSignOutRevokesOnBothLambdas(t *testing.T) {
 
 	// A session minted by moose-email, signed out there, is dead on the approver.
 	w := httptest.NewRecorder()
-	if _, err := email.Start(w, owner); err != nil {
+	if _, err := email.Start(w, nil, owner); err != nil {
 		t.Fatal(err)
 	}
 	c2 := w.Result().Cookies()[0]

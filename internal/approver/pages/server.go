@@ -644,7 +644,7 @@ func (s *Server) queueLoginFinish(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusServiceUnavailable, "no_session_service", "workspace sessions are not configured")
 		return
 	}
-	if _, err := s.Guard.Start(w, s.Owner); err != nil {
+	if _, err := s.Guard.Start(w, r, s.Owner); err != nil {
 		s.logf("queue login session", err)
 		jsonErr(w, http.StatusInternalServerError, "internal", "")
 		return
