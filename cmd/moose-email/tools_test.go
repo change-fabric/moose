@@ -104,7 +104,7 @@ func TestDashboardLoginIsMountedOnTheAuthorizationServer(t *testing.T) {
 	for _, m := range oauthMounts(w.oauth) {
 		got[m.pattern] = true
 	}
-	for _, p := range []string{"/connect/login", "/connect/login/poll"} {
+	for _, p := range []string{"/connect/login", "/connect/login/poll", "/connect/login/continue"} {
 		if !got[p] {
 			t.Errorf("oauthMounts lacks %s", p)
 		}
