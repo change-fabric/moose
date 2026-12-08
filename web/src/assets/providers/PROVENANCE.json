@@ -1,0 +1,34 @@
+{
+  "retrieved": "2026-12-08",
+  "note": "Vendor marks are committed as retrieved: unmodified bytes, no tracing, no recolor, no resize. TestProviderArtworkMatchesProvenance recomputes each sha256.",
+  "marks": [
+    {
+      "file": "google-g.svg",
+      "provider": "google",
+      "source_url": "https://developers.google.com/static/identity/images/signin-assets.zip",
+      "source_member": "Android + Web/SVG/Light/Theme=Light, Show text=No, Shape=Square, Platform=Android+Web.svg",
+      "guidelines_url": "https://developers.google.com/identity/branding-guidelines",
+      "retrieved": "2026-12-08",
+      "sha256": "6587b180203a99da15c0a041018e15c94ffd9556c4b9855bdc69806081a93791",
+      "terms": "Google offers these as \"pre-approved Sign in with Google buttons provided in PNG and SVG formats\". The guidelines say: \"Don't Use the Google icon or logo by itself without the button boundary\", \"Don't Use monochrome versions of the Google \\\"G\\\"\", and \"Don't Create your own icon for the button or use an outdated Google \\\"G\\\"\". The file is the icon-only light button, so the G keeps its button boundary and its standard colors; it is never dimmed."
+    },
+    {
+      "file": "microsoft-mssymbol.svg",
+      "provider": "microsoft",
+      "source_url": "https://learn.microsoft.com/en-us/entra/identity-platform/media/howto-add-branding-in-apps/ms-symbollockup_mssymbol_19.svg",
+      "guidelines_url": "https://learn.microsoft.com/en-us/entra/identity-platform/howto-add-branding-in-apps",
+      "retrieved": "2026-12-08",
+      "sha256": "929f48f88c8ca7f3f5d294be47ec4caf51acc28ac25340c19a903125d7ecd84a",
+      "terms": "Microsoft's branding guidance for apps that use Microsoft identity says: \"DON'T alter the Microsoft logo.\" The file is the four-square symbol exactly as the page serves it."
+    }
+  ],
+  "not_shipped": [
+    {
+      "provider": "proton",
+      "artwork_gate": "not_passed",
+      "source_url": "https://proton.me/media/kit",
+      "retrieved": "2026-12-08",
+      "terms": "The media kit says: \"These images and brand assets may be freely used, provided the accompanying media refers back to proton.me.\" It does not address showing the mark inside a third-party product's own UI, and an official SVG of the Proton Mail mark was not confirmed. Until media@proton.me confirms both, Proton is a text-only row."
+    }
+  ]
+}
