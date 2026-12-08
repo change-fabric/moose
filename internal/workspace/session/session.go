@@ -27,10 +27,12 @@ const (
 	// CookieName is the workspace session cookie.
 	CookieName = "moose_ws"
 	// PendingCookieName holds the signed sids (at most MaxPendingSIDs) of
-	// sign-outs whose revocation rows were not written yet. HttpOnly, Strict, Path=/, ten minutes.
+	// sign-outs whose revocation rows were not written yet. HttpOnly, Strict, Path=/, PendingMaxAge.
 	PendingCookieName = "moose_ws_revoke"
-	// PendingMaxAge is the pending-revocation cookie's lifetime in seconds.
-	PendingMaxAge = 600
+	// PendingMaxAge is the pending-revocation cookie's lifetime in seconds: the
+	// absolute session limit, so an unfinished revocation stays retryable for
+	// as long as any copy of the session could still be accepted.
+	PendingMaxAge = int(AbsoluteTTL / time.Second)
 	// CSRFCookieName is the double-submit token cookie shared with the JSON APIs.
 	CSRFCookieName = "moose_csrf"
 	// LegacyDashboardCookie and LegacyQueueCookie are the pre-workspace cookies.

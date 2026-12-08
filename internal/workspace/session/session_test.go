@@ -384,23 +384,30 @@ func TestRepeatedFailedSignOutsLoseNoSID(t *testing.T) {
 	}
 }
 
-// The known limit: if the pending cookie expires before any retry, a copy of
-// the session held elsewhere is still accepted until its own expiry.
-func TestCopiedSessionLivesAfterPendingCookieExpires(t *testing.T) {
+// A revocation that failed stays retryable for the whole absolute window:
+// hours later the pending cookie still revokes the sid, and a copy dies.
+func TestPendingRevocationRetryableUntilAbsoluteExpiry(t *testing.T) {
 	m, c := newManager(t)
 	revs := &fakeRevs{rows: map[string]time.Time{}, down: true}
 	g := &session.Guard{Manager: m, Revocations: revs}
 	_, v, _ := m.Mint("pat")
 	r := httptest.NewRequest(http.MethodPost, "/", nil)
 	r.AddCookie(&http.Cookie{Name: session.CookieName, Value: v})
-	if err := g.SignOut(httptest.NewRecorder(), r); !errors.Is(err, session.ErrSignOutNotFinished) {
+	w := httptest.NewRecorder()
+	if err := g.SignOut(w, r); !errors.Is(err, session.ErrSignOutNotFinished) {
 		t.Fatalf("err = %v", err)
 	}
+	p := pendingOf(t, w)
+	if time.Duration(p.MaxAge)*time.Second < session.AbsoluteTTL {
+		t.Fatalf("pending cookie lives %ds, less than the %v absolute limit", p.MaxAge, session.AbsoluteTTL)
+	}
 	revs.down = false
-	c.advance(time.Duration(session.PendingMaxAge+1) * time.Second) // the browser drops the pending cookie
-	copied := httptest.NewRequest(http.MethodGet, "/", nil)
-	copied.AddCookie(&http.Cookie{Name: session.CookieName, Value: v})
-	if _, err := g.Authenticate(httptest.NewRecorder(), copied); err != nil {
-		t.Fatalf("copied session = %v; this test pins the documented limit", err)
+	c.advance(session.IdleTTL / 2) // a copy keeps renewing meanwhile
+	c.advance(11 * time.Hour)
+	r = httptest.NewRequest(http.MethodGet, "/", nil)
+	r.AddCookie(p)
+	g.Middleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})).ServeHTTP(httptest.NewRecorder(), r)
+	if len(revs.rows) != 1 {
+		t.Fatal("the pending revocation was not retried hours later")
 	}
 }
