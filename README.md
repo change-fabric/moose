@@ -33,6 +33,14 @@ make build test vet        # Makefile recipes use $(GO), default ./scripts/go
 make license-check         # every dependency must be MIT-compatible
 ```
 
+The web app in `web/` (React, TypeScript, Vite) runs only through `./scripts/node` (a pinned `node` image). It is built at build time and committed under `internal/webui/app`, which the Go binaries embed; nothing runs Node in production. After changing `web/`, run `make web-build` and commit the output, since `make web-drift` (and CI) fails on any difference:
+
+```sh
+make web-install web-typecheck web-test   # npm ci, tsc, vitest
+make web-build web-drift web-size         # rebuild, fail on any diff under internal/webui/app, initial JS gzip under 100 KB
+make web-prev                             # at release prep: copy the last released bundle into app/prev
+```
+
 Run a local dev hub on plain HTTP with a fixed identity (refused when `MOOSE_ENV=prod`), then get a first token with the CLI. `MOOSE_CREDENTIALS` keeps the CLI's credentials in the mounted repo, since each `./scripts/go` run is a fresh container:
 
 ```sh

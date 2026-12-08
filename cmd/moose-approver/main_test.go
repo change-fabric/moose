@@ -24,6 +24,7 @@ import (
 	"github.com/change-fabric/moose/internal/approver/store"
 	"github.com/change-fabric/moose/internal/approver/webauthn/webauthntest"
 	"github.com/change-fabric/moose/internal/config"
+	"github.com/change-fabric/moose/internal/webui"
 )
 
 var (
@@ -219,5 +220,54 @@ func TestBuildFailsWithoutLoadingAWSInDev(t *testing.T) {
 	cfg.Approver.KMSKeyID = "alias/seal"
 	if _, err := build(context.Background(), cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), noAWS); err == nil || !strings.Contains(err.Error(), "aws config") {
 		t.Fatalf("a KMS key must load AWS config: %v", err)
+	}
+}
+
+// Every asset either manifest names (the current build and the previous
+// release) is served by the approver handler, under a Google-only config and
+// under one with microsoft.enabled: the bundle holds no provider logic.
+func TestEveryManifestAssetServed(t *testing.T) {
+	bundle, err := webui.Embedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	configs := map[string]func(*config.Config){
+		"google only": func(*config.Config) {},
+		"microsoft enabled": func(c *config.Config) {
+			c.Email = &config.Email{Providers: []string{"google", "microsoft"}, Microsoft: config.EmailMicrosoft{Enabled: true}}
+		},
+	}
+	for name, mutate := range configs {
+		t.Run(name, func(t *testing.T) {
+			cfg := devConfig(t)
+			mutate(&cfg)
+			if err := cfg.ValidateApproverServe(); err != nil {
+				t.Fatal(err)
+			}
+			w, err := build(context.Background(), cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), noAWS)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = w.store.Close() })
+			srv := httptest.NewServer(w.handler())
+			defer srv.Close()
+			files := append(bundle.Current.Files(), bundle.Prev.Files()...)
+			for _, f := range files {
+				for _, enc := range []string{"gzip", ""} {
+					req, _ := http.NewRequest(http.MethodGet, srv.URL+"/"+f, nil)
+					req.Header.Set("Accept-Encoding", enc)
+					req.Header.Set("Cookie", "") // assets are public: no session
+					res, err := (&http.Client{Transport: &http.Transport{DisableCompression: true}}).Do(req)
+					if err != nil {
+						t.Fatal(err)
+					}
+					n, _ := io.Copy(io.Discard, res.Body)
+					_ = res.Body.Close()
+					if res.StatusCode != 200 || n == 0 {
+						t.Errorf("%s (accept %q): status %d, %d bytes", f, enc, res.StatusCode, n)
+					}
+				}
+			}
+		})
 	}
 }

@@ -28,6 +28,7 @@ import (
 	"github.com/change-fabric/moose/internal/approver/store"
 	"github.com/change-fabric/moose/internal/approver/webauthn"
 	"github.com/change-fabric/moose/internal/config"
+	"github.com/change-fabric/moose/internal/webui"
 	"github.com/change-fabric/moose/internal/workspace/session"
 )
 
@@ -176,6 +177,13 @@ func (w *wiring) handler() http.Handler {
 		rw.Header().Set("Content-Type", "application/json")
 		_, _ = rw.Write([]byte(`{"ok":true}`))
 	})
+	// The embedded web bundle: hashed, immutable, gzip-negotiated files for the
+	// workspace shell. Public by design; it holds no data.
+	if bundle, err := webui.Embedded(); err == nil {
+		mux.Handle("GET /assets/{name}", bundle.Assets())
+	} else {
+		w.log.Error("moose-approver: web bundle unavailable", "err", err)
+	}
 	mux.Handle(api.Prefix, (&api.Server{
 		Store: w.store, Owner: w.cfg.Owner, BaseURL: w.cfg.Origin, Secret: w.secret, Log: w.log,
 	}).Handler())

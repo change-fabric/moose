@@ -53,6 +53,19 @@ jobs:
       - name: Approver pages (axe-core in browserless Chromium)
         run: make a11y-approver
 
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # scripts/node runs the pinned node image; the host needs only Docker.
+      - name: Install, typecheck, test, rebuild, drift and size
+        run: make web-install web-typecheck web-test web-drift web-size
+      - name: npm license check
+        run: make web-licenses
+
   terraform:
     runs-on: ubuntu-latest
     timeout-minutes: 10

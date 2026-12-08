@@ -8,7 +8,7 @@ change_policy:
       review_required: false
       self_review_allowed: true
       require_change_pass: false
-      ci_gate: "ci.yml: build, vet, test, store conformance, license, approver page axe, format"
+      ci_gate: "ci.yml: build, vet, test, store conformance, license, approver page axe, format, web build, drift, bundle size, npm license"
       ci_skippable: false
   # Only a phone passkey approval with a console receipt stands for a step
   # approval, an override or an autopilot window. The pins are the enrolled

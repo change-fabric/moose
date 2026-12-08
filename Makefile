@@ -20,7 +20,7 @@ OTHER_CMDS := $(filter-out $(addprefix cmd/,$(SERVER_CMDS) $(SPIKE_CMDS)),$(wild
 GOLANGCI_IMAGE ?= golangci/golangci-lint:v2.15.0
 ALLOWED_LICENSES := MIT,BSD-2-Clause,BSD-3-Clause,Apache-2.0,ISC,MPL-2.0
 
-.PHONY: docs-check build test vet lint license-check test-store clean link-secrets up down logs ps lambda-drive lambda-email lambda-calendar lambda-approver lambda-sweeper approver-enroll a11y-approver relay-proxy tf-validate tf-plan e2e
+.PHONY: docs-check build test vet lint license-check test-store clean link-secrets up down logs ps lambda-drive lambda-email lambda-calendar lambda-approver lambda-sweeper approver-enroll a11y-approver relay-proxy tf-validate tf-plan e2e web-install web-typecheck web-test web-build web-prev web-drift web-size web-licenses
 
 build:
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o dist/ $(addprefix ./,$(OTHER_CMDS))
@@ -164,3 +164,51 @@ clean:
 # MOOSE_E2E_QUERY, and MOOSE_E2E_DOC_ID; builds the CLI first unless MOOSE_BIN is set.
 e2e:
 	@if [ -z "$$MOOSE_BIN" ]; then $(MAKE) build && MOOSE_BIN="$(CURDIR)/dist/moose" ./test/e2e/smoke.sh; else ./test/e2e/smoke.sh; fi
+
+# The web bundle (web/) is built in the pinned node image (scripts/node), committed
+# under internal/webui/app and embedded in the Go binaries; nothing runs Node in
+# production.
+NODE ?= ./scripts/node
+WEB_APP := internal/webui/app
+# Initial JS (the entry chunk and its static imports) must stay under this many gzip bytes.
+WEB_JS_BUDGET ?= 102400
+
+web-install:
+	MOOSE_NODE_NETWORK=1 $(NODE) npm ci
+
+web-typecheck:
+	$(NODE) npx tsc --noEmit
+
+web-test:
+	$(NODE) npx vitest run
+
+# Builds into $(WEB_APP) with gzip siblings and a sorted manifest. prev/ (the
+# previous release) is left alone; see web-prev.
+web-build:
+	$(NODE) npx vite build
+
+# Copies the last released bundle into $(WEB_APP)/prev so a tab opened before a
+# deploy still finds its hashed files. Run at release prep, after the last tag
+# is cut, and commit the result. WEB_PREV_REF picks the ref (default: newest email/v* tag).
+WEB_PREV_REF ?= $(shell git describe --tags --match 'email/v*' --abbrev=0 2>/dev/null)
+web-prev:
+	rm -rf $(WEB_APP)/prev
+	@if [ -n "$(WEB_PREV_REF)" ] && git cat-file -e "$(WEB_PREV_REF):$(WEB_APP)/manifest.json" 2>/dev/null; then \
+	  mkdir -p $(WEB_APP)/prev && \
+	  git archive "$(WEB_PREV_REF)" $(WEB_APP)/manifest.json $(WEB_APP)/assets | tar -x -C $(WEB_APP)/prev --strip-components=3 && \
+	  echo "web-prev: copied $(WEB_PREV_REF)"; \
+	else echo "web-prev: no released bundle at '$(WEB_PREV_REF)', prev/ left empty"; fi
+
+# Rebuilds and fails on any output under $(WEB_APP): modified, deleted or untracked files.
+web-drift: web-build
+	@out="$$(git status --porcelain --untracked-files=all -- $(WEB_APP))"; \
+	if [ -n "$$out" ]; then echo "web-drift: committed bundle differs from a fresh build:"; echo "$$out"; exit 1; fi; \
+	echo "web-drift: ok"
+
+web-size:
+	@$(NODE) node size.mjs ../$(WEB_APP) $(WEB_JS_BUDGET)
+
+# Every production dependency, transitive ones included, must carry an allowed license.
+comma := ,
+web-licenses:
+	MOOSE_NODE_NETWORK=1 $(NODE) npx --yes license-checker@25.0.1 --production --excludePrivatePackages --onlyAllow "$(subst $(comma),;,$(ALLOWED_LICENSES))"

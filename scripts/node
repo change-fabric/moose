@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Run the Node toolchain inside the pinned node image. Node is never installed
+# on the host, and nothing in production runs Node: the web bundle is built
+# here, committed, and embedded in the Go binaries.
+#
+#   ./scripts/node --version
+#   ./scripts/node npm ci
+#   ./scripts/node npx vite build
+#
+# The container has no network unless MOOSE_NODE_NETWORK=1 (set by the
+# web-install and web-licenses targets, the only steps that fetch packages).
+set -euo pipefail
+
+NODE_IMAGE="${MOOSE_NODE_IMAGE:-node:22.12.0-bookworm-slim@sha256:35531c52ce27b6575d69755c73e65d4468dba93a25644eed56dc12879cae9213}"
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+uid="$(id -u)"
+gid="$(id -g)"
+
+# The npm cache lives in a named volume. A new volume is root-owned, so hand it
+# to the host user once before the real run.
+docker run --rm -u 0 -v moose-npm:/npm-cache --entrypoint chown "$NODE_IMAGE" "$uid:$gid" /npm-cache >/dev/null
+
+net=(--network none)
+if [[ "${MOOSE_NODE_NETWORK:-}" == "1" ]]; then net=(); fi
+
+tty_args=()
+if [[ -t 0 ]]; then tty_args=(-i); fi
+if [[ -t 0 && -t 1 ]]; then tty_args=(-it); fi
+
+# A bare flag such as --version goes to node itself.
+cmd=("$@")
+if [[ "${1:-}" == -* ]]; then cmd=(node "$@"); fi
+
+exec docker run --rm ${tty_args[@]+"${tty_args[@]}"} \
+  -u "$uid:$gid" \
+  -v "$repo:/src" \
+  -v moose-npm:/npm-cache \
+  -w /src/web \
+  -e HOME=/tmp \
+  -e npm_config_cache=/npm-cache \
+  -e npm_config_update_notifier=false \
+  -e npm_config_fund=false \
+  -e npm_config_audit=false \
+  ${net[@]+"${net[@]}"} \
+  "$NODE_IMAGE" "${cmd[@]}"
