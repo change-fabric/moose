@@ -26,7 +26,9 @@ import (
 	"github.com/change-fabric/moose/internal/approver/store"
 )
 
-var t0 = time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
+// t0 tracks the wall clock: rows carry ttl stamps derived from it, and
+// DynamoDB Local's ttl reaper deletes rows whose stamp is already past.
+var t0 = time.Now().UTC().Truncate(time.Second)
 
 // clock is a settable clock shared by a store and its test.
 type clock struct{ t atomic.Int64 }
