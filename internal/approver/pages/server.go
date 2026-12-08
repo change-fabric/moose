@@ -52,6 +52,9 @@ type Server struct {
 	InsecureCookies bool
 	Now             func() time.Time
 	Log             *slog.Logger
+	// PollInterval is how often a long-polled state request rereads the
+	// store; zero means one second.
+	PollInterval time.Duration
 
 	css string
 }
@@ -74,6 +77,7 @@ func (s *Server) Handler() http.Handler {
 	s.css = css()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /approve/r/{id}", s.page)
+	mux.HandleFunc("GET /approve/r/{id}/state", s.state)
 	mux.HandleFunc("POST /approve/r/{id}/from", s.confirmFrom)
 	mux.HandleFunc("POST /approve/r/{id}/begin", s.begin)
 	mux.HandleFunc("POST /approve/r/{id}/finish", s.finish)

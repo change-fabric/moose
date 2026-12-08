@@ -112,7 +112,7 @@ func newHarness(t *testing.T) *harness {
 	mux.Handle(api.Prefix, (&api.Server{Store: h.st, Owner: owner, BaseURL: origin, Secret: h.secret, Now: h.clock}).Handler())
 	mux.Handle("/approve/", (&pages.Server{
 		Store: h.st, WebAuthn: h.wa, Signer: h.signer, RPID: rpID, Origin: origin, Owner: owner,
-		Secret: h.secret, Now: h.clock,
+		Secret: h.secret, Now: h.clock, PollInterval: 10 * time.Millisecond,
 	}).Handler())
 	h.handler = mux
 	h.client = &api.Client{
