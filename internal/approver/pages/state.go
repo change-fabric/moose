@@ -10,8 +10,9 @@ import (
 	"github.com/change-fabric/moose/internal/approver/store"
 )
 
-// maxStateWait caps the long poll below the 29 second API Gateway limit.
-const maxStateWait = 25 * time.Second
+// maxStateWait keeps a long poll under the 25 second approver duration alarm
+// (deploy/terraform/email/alarms.tf), well inside the 29 second API limit.
+const maxStateWait = 20 * time.Second
 
 func stateJSON(w http.ResponseWriter, code int, v map[string]string) {
 	w.WriteHeader(code)
@@ -20,7 +21,7 @@ func stateJSON(w http.ResponseWriter, code int, v map[string]string) {
 
 // state answers GET /approve/r/{id}/state with the request state only, never
 // its content, so an agent can watch an approval without the API secret. With
-// ?wait=N it holds the request up to N seconds (capped at 25) until the state
+// ?wait=N it holds the request up to N seconds (capped at 20) until the state
 // leaves pending.
 func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")

@@ -34,7 +34,7 @@ func WatchURL(approvalURL string) string {
 // the watcher reports approved.
 func WatchNote(statusTool string) string {
 	return " To learn of the decision at once, run a background shell watcher on watch_url, for example " +
-		`curl -s "<watch_url>?wait=25" in a loop until state is not pending (scripts/approval-watch in the moose repo does this), ` +
+		`curl -s "<watch_url>?wait=20" in a loop until state is not pending (scripts/approval-watch in the moose repo does this), ` +
 		"and call " + statusTool + " when it reports approved."
 }
 
