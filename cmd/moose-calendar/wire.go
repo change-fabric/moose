@@ -28,6 +28,7 @@ import (
 	"github.com/change-fabric/moose/internal/approver/api"
 	"github.com/change-fabric/moose/internal/calendar/inviteflow"
 	"github.com/change-fabric/moose/internal/config"
+	"github.com/change-fabric/moose/internal/email/outbox"
 	"github.com/change-fabric/moose/internal/oauthas"
 )
 
@@ -188,8 +189,10 @@ func (w *wiring) buildInvites(ctx context.Context, e config.Email, seal envelope
 	if len(key) < 32 {
 		return errors.New("the approver service secret must be at least 32 bytes")
 	}
+	client := &api.Client{BaseURL: serviceBase(e), Secret: key}
 	w.invites = &inviteflow.Service{
-		Store: w.tools, Seal: seal, Approver: &api.Client{BaseURL: serviceBase(e), Secret: key}, Providers: w.providers,
+		Outbox: &outbox.Runner{Store: w.tools, Push: client, Log: log},
+		Store:  w.tools, Seal: seal, Approver: client, Providers: w.providers,
 		ReceiptKey: []byte(e.ReceiptPublicKey), RPID: e.RPID, Live: e.Calendar.Invite.Live, Log: log,
 		AccountsURL: accountspage.URL(e.BaseURL),
 	}

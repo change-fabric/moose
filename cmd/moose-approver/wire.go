@@ -129,7 +129,7 @@ func build(ctx context.Context, cfg config.Config, log *slog.Logger, loadAWS fun
 		return fail(errors.New("the service API secret must be at least 32 bytes"))
 	}
 
-	w.store = store.New(backend, seal)
+	w.store = store.New(backend, seal).WithRetention(a.History.ContentRetention(), a.History.MetadataRetention())
 	w.wa, err = webauthn.New(webauthn.Config{RPID: a.RPID, Origin: a.Origin}, w.store, time.Now)
 	if err != nil {
 		return fail(err)

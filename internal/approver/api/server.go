@@ -30,7 +30,9 @@ const (
 	MaxSkew         = 5 * time.Minute
 	maxBody         = 1 << 20
 	// maxPreview keeps a sealed preview under DynamoDB's 400 KB item limit.
-	maxPreview = 350_000
+	maxPreview = 300_000
+	// maxPayload keeps the sealed history content (payload plus preview) under it too.
+	maxPayload = 90_000
 )
 
 // Sign returns the hex HMAC-SHA256 for a request.
@@ -82,6 +84,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST "+Prefix+"requests", s.create)
 	mux.HandleFunc("GET "+Prefix+"requests/{id}", s.status)
 	mux.HandleFunc("POST "+Prefix+"requests/{id}/consume", s.consume)
+	mux.HandleFunc("POST "+Prefix+"requests/{id}/outcome", s.outcome)
 	return s.authenticate(mux)
 }
 
@@ -166,6 +169,10 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusUnprocessableEntity, err.code, err.msg)
 			return
 		}
+	}
+	if len(p.Canonical) > maxPayload {
+		fail(w, http.StatusUnprocessableEntity, "payload_too_large", "the payload is too large to store")
+		return
 	}
 	rawPreview, _ := json.Marshal(pv)
 	if len(rawPreview) > maxPreview {
@@ -296,7 +303,11 @@ func (s *Server) respond(r store.Request, req *http.Request) StatusResponse {
 		}
 	}
 	if r.Kind == KindEmailSendBatch {
-		out.Payload = r.Payload
+		if h, err := s.Store.Hydrate(req.Context(), r); err == nil {
+			out.Payload = h.Payload
+		} else {
+			s.logf("hydrate batch payload", err)
+		}
 	}
 	return out
 }
@@ -349,5 +360,35 @@ func (s *Server) consume(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, "internal", "")
 	default:
 		writeJSON(w, http.StatusOK, s.respond(req, r))
+	}
+}
+
+// maxReason bounds the reason code of an outcome report.
+const maxReason = 64
+
+func (s *Server) outcome(w http.ResponseWriter, r *http.Request) {
+	var in OutcomeBody
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&in); err != nil {
+		fail(w, http.StatusBadRequest, "bad_request", "body is not valid JSON of the outcome shape")
+		return
+	}
+	if !store.ValidOutcome(in.State) || in.Seq < 0 || len(in.Reason) > maxReason {
+		fail(w, http.StatusUnprocessableEntity, "invalid_outcome", "state must be executing, sent, failed, uncertain or expired, seq at least 0, reason at most 64 characters")
+		return
+	}
+	id := r.PathValue("id")
+	res, err := s.Store.ApplyOutcome(r.Context(), id, store.OutcomeReport{State: in.State, Seq: in.Seq, Reason: in.Reason, Reconcile: in.Reconcile}, s.now())
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		fail(w, http.StatusNotFound, "not_found", "")
+	case errors.Is(err, store.ErrInvalidTransition):
+		fail(w, http.StatusConflict, "invalid_transition", err.Error())
+	case err != nil:
+		s.logf("outcome", err)
+		fail(w, http.StatusInternalServerError, "internal", "")
+	default:
+		writeJSON(w, http.StatusOK, OutcomeResponse{RequestID: id, Outcome: res.Request.Outcome, Applied: res.Applied, Ignored: res.Ignored})
 	}
 }

@@ -29,6 +29,11 @@ type API interface {
 	TransactWriteItems(context.Context, *dynamodb.TransactWriteItemsInput, ...func(*dynamodb.Options)) (*dynamodb.TransactWriteItemsOutput, error)
 }
 
+// Scanner is the optional Scan call a client may offer; Backend.Scan needs it.
+type Scanner interface {
+	Scan(context.Context, *dynamodb.ScanInput, ...func(*dynamodb.Options)) (*dynamodb.ScanOutput, error)
+}
+
 // Backend is a DynamoDB store.Backend.
 type Backend struct {
 	api   API
@@ -187,6 +192,33 @@ func (b *Backend) QueryIndex(ctx context.Context, g1 string) ([]store.Item, erro
 		KeyConditionExpression:    aws.String("g1 = :g"),
 		ExpressionAttributeValues: attrs{":g": &types.AttributeValueMemberS{Value: g1}},
 	})
+}
+
+func (b *Backend) Scan(ctx context.Context, pkPrefix string, fn func(store.Item) error) error {
+	sc, ok := b.api.(Scanner)
+	if !ok {
+		return errors.New("emailstore dynamo: the client cannot scan")
+	}
+	in := &dynamodb.ScanInput{TableName: aws.String(b.table), ConsistentRead: aws.Bool(true)}
+	if pkPrefix != "" {
+		in.FilterExpression = aws.String("begins_with(pk, :p)")
+		in.ExpressionAttributeValues = attrs{":p": &types.AttributeValueMemberS{Value: pkPrefix}}
+	}
+	for {
+		res, err := sc.Scan(ctx, in)
+		if err != nil {
+			return err
+		}
+		for _, a := range res.Items {
+			if err := fn(fromAttrs(a)); err != nil {
+				return err
+			}
+		}
+		if len(res.LastEvaluatedKey) == 0 {
+			return nil
+		}
+		in.ExclusiveStartKey = res.LastEvaluatedKey
+	}
 }
 
 // transactRetries bounds retries of TransactionConflict, which DynamoDB

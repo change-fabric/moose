@@ -58,3 +58,6 @@ drive:
 # approver:
 #   rp_id: moose.example.org
 #   origin: https://moose.example.org
+#   history:                   # how long approval history is kept, then TTL deletes it
+#     content_days: 90         # KMS-sealed content (body, recipients, calendar fields); 1 to 365
+#     metadata_days: 365       # decision metadata, no content; content_days to 730

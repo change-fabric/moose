@@ -350,6 +350,13 @@ func (s *Server) begin(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusConflict, "not_pending", "request is "+req.Status)
 		return
 	}
+	if req.Kind == api.KindEmailSendBatch {
+		if req, err = s.Store.Hydrate(r.Context(), req); err != nil {
+			s.logf("hydrate batch", err)
+			jsonErr(w, http.StatusInternalServerError, "internal", "")
+			return
+		}
+	}
 	live, ok, err := s.liveItems(r, req)
 	if err != nil {
 		s.logf("begin items", err)
@@ -432,6 +439,13 @@ func (s *Server) finish(w http.ResponseWriter, r *http.Request) {
 	if req.Status != store.StatusPending {
 		jsonErr(w, http.StatusConflict, "not_pending", "request is "+req.Status)
 		return
+	}
+	if req.Kind == api.KindEmailSendBatch {
+		if req, err = s.Store.Hydrate(r.Context(), req); err != nil {
+			s.logf("hydrate batch", err)
+			jsonErr(w, http.StatusInternalServerError, "internal", "")
+			return
+		}
 	}
 	c, err := s.WebAuthn.FinishAssertion(r.Context(), req.Owner, body, func(c store.Challenge) error {
 		if c.RequestID != req.ID {
@@ -687,7 +701,8 @@ func (s *Server) queue(w http.ResponseWriter, r *http.Request) {
 			order = append(order, key)
 		}
 		detail := ""
-		if p, err := api.ParsePayload(req.Kind, req.Payload); err == nil {
+		hreq, _ := s.Store.Hydrate(r.Context(), req)
+		if p, err := api.ParsePayload(req.Kind, hreq.Payload); err == nil {
 			switch {
 			case p.Email != nil:
 				detail = count(len(p.Email.Recipients), "recipient")

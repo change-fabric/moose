@@ -73,6 +73,25 @@ func terminal(state string) bool {
 // dispatches it. It is safe to call any number of times, concurrently: the
 // ledger decides who writes, and a change is made at most once.
 func (s *Service) Status(ctx context.Context, owner, requestID string) (StatusOut, error) {
+	out, err := s.statusLedger(ctx, owner, requestID)
+	s.pushOutcomes(ctx, requestID)
+	return out, err
+}
+
+// pushOutcomes sends the outbox rows of one request after its status is known:
+// best effort, retried by the sweeper (A8).
+func (s *Service) pushOutcomes(ctx context.Context, requestID string) {
+	if s.Outbox == nil {
+		return
+	}
+	var upTo int64
+	if row, err := s.Store.GetCalendarRequest(ctx, requestID); err == nil {
+		upTo = row.Seq
+	}
+	s.Outbox.Drain(ctx, requestID, upTo)
+}
+
+func (s *Service) statusLedger(ctx context.Context, owner, requestID string) (StatusOut, error) {
 	ap, err := s.Store.GetApproval(ctx, requestID)
 	if errors.Is(err, store.ErrNotFound) || (err == nil && (ap.Owner != owner || ap.Kind != store.KindCalendarInvite)) {
 		return StatusOut{}, errf(CodeNotFound, "no invite request %q", requestID)

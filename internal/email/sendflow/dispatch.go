@@ -139,7 +139,17 @@ func (s *Service) fromRow(ap store.Approval, a store.Account, row store.SendRow)
 	return o
 }
 
+// statusItem answers one send's status and then pushes whatever outcomes its
+// ledger transitions queued (A8). The push is best effort and runs after the
+// answer is known, so a slow or failing approver never changes it; the sweeper
+// retries what did not land.
 func (s *Service) statusItem(ctx context.Context, ap store.Approval) (StatusOut, error) {
+	out, err := s.statusLedger(ctx, ap)
+	s.pushOutcomes(ctx, ap.ID)
+	return out, err
+}
+
+func (s *Service) statusLedger(ctx context.Context, ap store.Approval) (StatusOut, error) {
 	a, err := s.account(ctx, ap)
 	if err != nil {
 		return StatusOut{}, err
@@ -199,11 +209,13 @@ func (s *Service) statusItem(ctx context.Context, ap store.Approval) (StatusOut,
 	// 3. Verify the receipt against what moose stored when it made the request.
 	if err := s.verify(ctx, ap, st); err != nil {
 		s.logf("receipt rejected", "request", ap.ID, "err", err.Error())
+		s.reportEarly(ctx, ap.ID, "receipt_invalid")
 		return s.out(ap, StatusReceiptInvalid, "The approval's receipt did not verify against the stored request, so nothing was sent."), nil
 	}
 
 	// 4. Recheck the kill switch, send_enabled and the account status.
 	if e := s.blocked(ctx, a); e != nil {
+		s.reportEarly(ctx, ap.ID, "blocked")
 		o := s.out(ap, StatusBlocked, e.Msg)
 		o.FromAddress = a.Address
 		return o, nil
@@ -223,6 +235,7 @@ func (s *Service) statusItem(ctx context.Context, ap store.Approval) (StatusOut,
 		}
 		return o, nil
 	case errors.Is(err, store.ErrRateLimited):
+		s.reportEarly(ctx, ap.ID, "rate_limited")
 		return s.out(ap, StatusRateLimited, "The account's hourly send cap is reached; nothing was claimed. Call again once the hour has turned. An approval stays valid for 15 minutes, so if the cap does not clear in time, request the send again."), nil
 	case err != nil:
 		return StatusOut{}, errf(CodeInternal, "could not claim the send")
@@ -643,4 +656,27 @@ func (s *Service) statusBatch(ctx context.Context, ap store.Approval) (StatusOut
 		}
 	}
 	return out, nil
+}
+
+// pushOutcomes sends the outbox rows of one request: sequence 0 (a report made
+// before any ledger row) up to the ledger's current sequence.
+func (s *Service) pushOutcomes(ctx context.Context, requestID string) {
+	if s.Outbox == nil {
+		return
+	}
+	var upTo int64
+	if row, err := s.Store.GetSend(ctx, requestID); err == nil {
+		upTo = row.Seq
+	}
+	s.Outbox.Drain(ctx, requestID, upTo)
+}
+
+// reportEarly queues a failed outcome for an approval that was refused before
+// the ledger claimed it (receipt invalid, blocked, rate limited). A later send
+// that does go through reports a higher outcome, which replaces it.
+func (s *Service) reportEarly(ctx context.Context, requestID, reason string) {
+	row := store.OutboxRow{RequestID: requestID, Seq: 0, State: store.PushFailed, Reason: reason}
+	if err := s.Store.EnqueueOutcome(ctx, row, s.now()); err != nil {
+		s.logf("queue an outcome", "request", requestID, "err", err.Error())
+	}
 }

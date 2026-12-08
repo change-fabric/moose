@@ -30,6 +30,7 @@ import (
 	"github.com/change-fabric/moose/internal/approver/api"
 	"github.com/change-fabric/moose/internal/config"
 	"github.com/change-fabric/moose/internal/email/attach"
+	"github.com/change-fabric/moose/internal/email/outbox"
 	"github.com/change-fabric/moose/internal/email/sendflow"
 	"github.com/change-fabric/moose/internal/oauthas"
 	"github.com/change-fabric/moose/internal/webui"
@@ -57,6 +58,8 @@ type wiring struct {
 	// accounts are hidden from every tool while their credentials are kept.
 	tools   store.Store
 	connect *connect.Server
+	// outbox pushes send outcomes to the approver; nil without the OAuth server.
+	outbox *outbox.Runner
 	// oauth is nil unless the email: section configures the OAuth server.
 	oauth *oauthas.Server
 	// providers builds the mailbox provider for a stored account, with the
@@ -193,8 +196,10 @@ func buildConnect(ctx context.Context, cfg config.Config, log *slog.Logger, load
 		if w.oauth, err = buildOAuth(*e, key, st, seal, guard, log, base.Scheme != "https"); err != nil {
 			return fail(err)
 		}
+		w.outbox = &outbox.Runner{Store: st, Push: client, Log: log}
 		w.send = &sendflow.Service{
-			Store: gated, Seal: seal, Approver: client, Providers: w.providers,
+			Outbox: w.outbox,
+			Store:  gated, Seal: seal, Approver: client, Providers: w.providers,
 			ReceiptKey: []byte(e.ReceiptPublicKey), RPID: e.RPID, Live: e.Send.Live, Log: log,
 			AccountsURL: accountspage.URL(e.BaseURL),
 		}

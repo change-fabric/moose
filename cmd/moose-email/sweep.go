@@ -12,6 +12,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 
 	"github.com/change-fabric/moose/internal/config"
+	"github.com/change-fabric/moose/internal/email/outbox"
 )
 
 // runSweepSends implements `moose-email sweep-sends`: one pass of the native
@@ -39,5 +40,15 @@ func runSweepSends(ctx context.Context, out io.Writer, loadAWS func(context.Cont
 	rep, err := w.send.SweepSends(ctx)
 	b, _ := json.Marshal(rep)
 	fmt.Fprintln(out, string(b))
-	return err
+	// The outcome outbox: push what the ledger transitions queued and the inline
+	// push did not deliver (A8). It runs here until the sweeper Lambda is given
+	// the table and the approver secret.
+	var oerr error
+	if w.outbox != nil {
+		var orep outbox.Report
+		orep, oerr = w.outbox.Sweep(ctx)
+		ob, _ := json.Marshal(orep)
+		fmt.Fprintln(out, string(ob))
+	}
+	return errors.Join(err, oerr)
 }

@@ -130,6 +130,19 @@ func (b *Backend) QueryIndex(ctx context.Context, g1 string) ([]store.Item, erro
 	return b.query(ctx, `SELECT `+cols+` FROM email_items WHERE g1 = ? ORDER BY pk, sk`, g1)
 }
 
+func (b *Backend) Scan(ctx context.Context, pkPrefix string, fn func(store.Item) error) error {
+	items, err := b.query(ctx, `SELECT `+cols+` FROM email_items WHERE substr(pk, 1, length(?1)) = ?1 ORDER BY pk, sk`, pkPrefix)
+	if err != nil {
+		return err
+	}
+	for _, it := range items {
+		if err := fn(it); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Transact applies ops in one SQL transaction, checking each op's condition
 // against the state left by the ops before it.
 func (b *Backend) Transact(ctx context.Context, ops []store.Op) error {

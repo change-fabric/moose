@@ -143,5 +143,49 @@ for 24 hours, then reports `needs_operator`). `submitted` means Exchange
 accepted it and the Sent copy is not seen yet. `sent_mismatch` logs
 `ALARM sent_mismatch` and turns the Microsoft kill switch on for the owner.
 
+Approval history. The approver keeps the full content of each approval
+(body, recipients, calendar fields) KMS-sealed for `approver.history.content_days`
+(default 90, 1 to 365) and its decision metadata (no content, no recipient
+addresses) for `approver.history.metadata_days` (default 365, from
+`content_days` to 730), set in `moose.yaml` and checked at startup. TTL deletes
+both. The approver table keeps point-in-time recovery off on purpose: a
+point-in-time copy would hold sealed content past its retention, so deletion is
+real within the DynamoDB TTL lag (up to 48 hours) and readers check expiry.
+Do not turn it on without amending PRINCIPLES.md.
+
+Request rows hold hashes and metadata only from Deploy 1 on; the content moves
+to the sealed history row. Existing rows written before Deploy 1 still hold it
+in the clear until `moose-migrate-request-content` seals them. Run it after the
+approver is deployed, with the approver's environment (`MOOSE_CONFIG`,
+`MOOSE_DYNAMO_TABLE`, the KMS key id) and a role that can scan the table:
+
+```
+moose-migrate-request-content --dry-run   # counts the legacy rows, writes nothing
+moose-migrate-request-content             # seals them, waits 30 minutes, re-scans
+```
+
+It is idempotent. The 30 minute drain window is longer than the 15 minute
+receipt life and the 5 minute challenge life, so no Lambda instance from before
+the deploy can still be writing; the re-scan then fails the run (non-zero exit)
+if any unsealed content remains, and running it again clears that.
+
+Rollback. After Deploy 1, rolling the approver back to a pre-redesign binary is
+unsupported for requests created after Deploy 1: that binary reads
+`Request.Payload`, which new rows no longer carry. Roll forward, or roll back to
+the Deploy 1 build itself. A pre-redesign binary ignores the new row prefixes
+(`HIST#`, `OWNQ#`, `VER#`), so rows from before Deploy 1 stay readable by it.
+
+Outcomes. moose-email tells the approver what happened to an approved request
+(`POST /approve/api/requests/{id}/outcome`, signed with the service secret), so
+history can say `sent`, not just `approved`. The ledger transition and an
+`OUTBOX#<request id>#<seq>` row in the email table are one transaction; the push
+runs inline after the status call and deletes the row, and the sweeper retries
+the rest with exponential backoff (30 seconds doubling to 6 hours) for up to 7
+days, then logs `ALARM outcome_push_stuck`. Rows never hold message content. A
+late or conflicting report resolves by precedence sent, uncertain, failed,
+expired; `uncertain` moves to `failed` only through an operator reconcile
+(`ResolveUnknown`). The sweeper Lambda reads the email table and the service
+secret for this; `moose-email sweep-sends` runs the same step by hand.
+
 Attachments live about an hour and the sweeper runs every 15 minutes.
 Teardown: set `deletion_protection = false` and apply before destroying.

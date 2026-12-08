@@ -32,6 +32,8 @@ type CalendarRow struct {
 	// Operation is create, update or cancel.
 	Operation string `json:"operation"`
 	State     string `json:"state"`
+	// Seq counts the row's state changes, as SendRow.Seq does.
+	Seq int64 `json:"seq,omitempty"`
 	// DedupeKey is the provider-side create dedupe key (a client-supplied event
 	// id, or a transaction id), written before the provider call so an unknown
 	// outcome can be reconciled by looking the event up.
@@ -142,16 +144,17 @@ func (s *impl) GetCalendarRequest(ctx context.Context, requestID string) (Calend
 }
 
 func (s *impl) AdvanceCalendarRequest(ctx context.Context, requestID, from, to, eventID string, now time.Time) (CalendarRow, error) {
-	return modify(ctx, s.b, calReqPK(requestID), "META", func(r *CalendarRow) error {
+	return modifyWith(ctx, s.b, calReqPK(requestID), "META", func(r *CalendarRow) error {
 		if r.State != from {
 			return fmt.Errorf("%w: calendar row is %s, not %s", ErrConflict, r.State, from)
 		}
 		r.State, r.Updated = to, now.UTC()
+		r.Seq++
 		if eventID != "" {
 			r.ProviderEventID = eventID
 		}
 		return nil
-	})
+	}, func(r CalendarRow) []Op { return calendarOutbox(r, from) })
 }
 
 func (s *impl) FailCalendarRequest(ctx context.Context, requestID, from, reason string, now time.Time) error {
@@ -168,12 +171,13 @@ func (s *impl) FailCalendarRequest(ctx context.Context, requestID, from, reason 
 			return fmt.Errorf("emailstore: calendar ledger hour %q: %w", row.Hour, err)
 		}
 		row.State, row.Reason, row.Updated = CalendarFailed, reason, now.UTC()
+		row.Seq++
 		next := it
 		next.Data, next.Ver = encode(row), it.Ver+1
-		err = s.b.Transact(ctx, []Op{
+		err = s.b.Transact(ctx, append([]Op{
 			{Kind: OpPut, Item: next, Cond: Cond{Kind: CondVer, Ver: it.Ver}},
 			capOp(row.AccountID, hour, -1, 0),
-		})
+		}, calendarOutbox(row, from)...))
 		if i, failed := condIndex(err); failed {
 			if i == 0 {
 				continue

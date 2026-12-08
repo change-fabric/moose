@@ -85,6 +85,12 @@ var errSkip = errors.New("emailstore: skip write")
 // written and modify returns the record as fn left it with that error (errSkip
 // means no error).
 func modify[T any](ctx context.Context, b Backend, pk, sk string, fn func(*T) error) (T, error) {
+	return modifyWith(ctx, b, pk, sk, fn, nil)
+}
+
+// modifyWith is modify with extra writes derived from the updated record, made
+// in the same transaction as the row (the outbox row of a ledger transition).
+func modifyWith[T any](ctx context.Context, b Backend, pk, sk string, fn func(*T) error, extra func(T) []Op) (T, error) {
 	var zero T
 	for range 10 {
 		it, ok, err := b.Get(ctx, pk, sk)
@@ -107,7 +113,11 @@ func modify[T any](ctx context.Context, b Backend, pk, sk string, fn func(*T) er
 		next := it
 		next.Data = encode(v)
 		next.Ver = it.Ver + 1
-		err = b.Transact(ctx, []Op{{Kind: OpPut, Item: next, Cond: Cond{Kind: CondVer, Ver: it.Ver}}})
+		ops := []Op{{Kind: OpPut, Item: next, Cond: Cond{Kind: CondVer, Ver: it.Ver}}}
+		if extra != nil {
+			ops = append(ops, extra(v)...)
+		}
+		err = b.Transact(ctx, ops)
 		if _, lost := condIndex(err); lost {
 			continue
 		}
@@ -806,16 +816,17 @@ func (s *impl) GetSend(ctx context.Context, requestID string) (SendRow, error) {
 }
 
 func (s *impl) AdvanceSend(ctx context.Context, requestID, from, to, providerMessageID string, now time.Time) (SendRow, error) {
-	return modify(ctx, s.b, sendPK(requestID), "META", func(r *SendRow) error {
+	return modifyWith(ctx, s.b, sendPK(requestID), "META", func(r *SendRow) error {
 		if r.State != from {
 			return fmt.Errorf("%w: ledger row is %s, not %s", ErrConflict, r.State, from)
 		}
 		r.State, r.Updated = to, now.UTC()
+		r.Seq++
 		if providerMessageID != "" {
 			r.ProviderMessageID = providerMessageID
 		}
 		return nil
-	})
+	}, func(r SendRow) []Op { return sendOutbox(r, from) })
 }
 
 func (s *impl) FailSend(ctx context.Context, requestID, from string, now time.Time) error {
@@ -832,12 +843,13 @@ func (s *impl) FailSend(ctx context.Context, requestID, from string, now time.Ti
 			return fmt.Errorf("emailstore: ledger hour %q: %w", row.Hour, err)
 		}
 		row.State, row.Updated = SendFailed, now.UTC()
+		row.Seq++
 		next := it
 		next.Data, next.Ver = encode(row), it.Ver+1
-		err = s.b.Transact(ctx, []Op{
+		err = s.b.Transact(ctx, append([]Op{
 			{Kind: OpPut, Item: next, Cond: Cond{Kind: CondVer, Ver: it.Ver}},
 			capOp(row.AccountID, hour, -1, 0),
-		})
+		}, sendOutbox(row, from)...))
 		if i, failed := condIndex(err); failed {
 			if i == 0 {
 				continue
@@ -868,6 +880,9 @@ func (s *impl) PatchSend(ctx context.Context, requestID, from, to string, patch 
 			return r, fmt.Errorf("%w: ledger row is %s, not %s", ErrConflict, r.State, from)
 		}
 		r.State, r.Updated = to, now.UTC()
+		if to != from {
+			r.Seq++
+		}
 		if patch.StagingID != "" {
 			r.StagingID = patch.StagingID
 		}
@@ -895,7 +910,11 @@ func (s *impl) PatchSend(ctx context.Context, requestID, from, to string, patch 
 		if r.StagingID != "" && !r.SweepDone {
 			next.G1 = sendSweepIndex
 		}
-		err = s.b.Transact(ctx, []Op{{Kind: OpPut, Item: next, Cond: Cond{Kind: CondVer, Ver: it.Ver}}})
+		ops := []Op{{Kind: OpPut, Item: next, Cond: Cond{Kind: CondVer, Ver: it.Ver}}}
+		if to != from {
+			ops = append(ops, sendOutbox(r, from)...)
+		}
+		err = s.b.Transact(ctx, ops)
 		if _, lost := condIndex(err); lost {
 			continue
 		}

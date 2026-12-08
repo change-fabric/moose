@@ -46,6 +46,7 @@ import (
 	"github.com/change-fabric/moose/internal/accounts/store"
 	"github.com/change-fabric/moose/internal/approver/api"
 	"github.com/change-fabric/moose/internal/calendar/provider"
+	"github.com/change-fabric/moose/internal/email/outbox"
 )
 
 // Approver is the part of the approver's service API the engine uses. The HMAC
@@ -82,6 +83,9 @@ type Service struct {
 	ReceiptKey []byte
 	// RPID is the relying party id every receipt must carry.
 	RPID string
+	// Outbox pushes ledger outcomes to the approver (A8). Nil queues them only;
+	// the sweeper pushes them later.
+	Outbox *outbox.Runner
 	// Live is calendar.invite.live. While false, a fully approved change ends in
 	// would_apply and nothing reaches the provider.
 	Live bool

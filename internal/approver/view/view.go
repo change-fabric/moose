@@ -173,6 +173,8 @@ type Item struct {
 type Source interface {
 	Fresh(ctx context.Context, id string, now time.Time) (store.Request, error)
 	Preview(ctx context.Context, r store.Request) ([]byte, error)
+	// Hydrate fills Payload from the sealed history row (or a legacy row).
+	Hydrate(ctx context.Context, r store.Request) (store.Request, error)
 }
 
 // NotFound is the view of an id that names no request.
@@ -239,6 +241,9 @@ func Build(ctx context.Context, src Source, req store.Request, now time.Time) (*
 		v.PayloadSHA256, v.ExpiresAt, v.NeedsFrom = "", nil, false
 		return v, nil
 	}
+	if req, err = src.Hydrate(ctx, req); err != nil {
+		return nil, fmt.Errorf("view: stored payload: %w", err)
+	}
 	parsed, err := api.ParsePayload(req.Kind, req.Payload)
 	if err != nil {
 		return nil, fmt.Errorf("view: stored payload: %w", err)
@@ -287,6 +292,9 @@ func Build(ctx context.Context, src Source, req store.Request, now time.Time) (*
 			}
 			if err != nil || child.Status != store.StatusPending {
 				return unavailableBatch(v), nil
+			}
+			if child, err = src.Hydrate(ctx, child); err != nil {
+				return nil, fmt.Errorf("view: stored batch item payload: %w", err)
 			}
 			cp, err := api.ParsePayload(api.KindEmailSend, child.Payload)
 			if err != nil {

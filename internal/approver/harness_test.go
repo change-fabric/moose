@@ -20,6 +20,7 @@ import (
 	"github.com/go-webauthn/webauthn/protocol"
 
 	"github.com/change-fabric/moose/internal/accounts/envelope"
+	estore "github.com/change-fabric/moose/internal/accounts/store"
 	"github.com/change-fabric/moose/internal/accounts/store/sqlite"
 	"github.com/change-fabric/moose/internal/approver/api"
 	"github.com/change-fabric/moose/internal/approver/pages"
@@ -55,6 +56,7 @@ var (
 type harness struct {
 	t       *testing.T
 	st      *store.Store
+	b       estore.Backend
 	handler http.Handler
 	client  *api.Client
 	secret  []byte
@@ -151,7 +153,7 @@ func newHarness(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &harness{t: t}
+	h := &harness{t: t, b: b}
 	h.now.Store(t0.Unix())
 	h.st = store.NewWithClock(b, seal, h.clock)
 	h.signer, err = receipt.GenerateLocalSigner()
@@ -351,6 +353,9 @@ func (h *harness) rendered(id string) []store.BoundItem {
 	}
 	items := []store.BoundItem{{ID: req.ID, PayloadSHA256: req.PayloadSHA256}}
 	if req.Kind == api.KindEmailSendBatch {
+		if req, err = h.st.Hydrate(context.Background(), req); err != nil {
+			h.t.Fatal(err)
+		}
 		p, err := api.ParsePayload(req.Kind, req.Payload)
 		if err != nil {
 			h.t.Fatal(err)

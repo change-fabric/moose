@@ -150,6 +150,29 @@ data "aws_iam_policy_document" "sweeper" {
     actions   = ["sqs:SendMessage"]
     resources = [aws_sqs_queue.sweeper_dlq.arn]
   }
+
+  # The outcome outbox step (cmd/moose-attach-sweeper, internal/email/outbox)
+  # reads the OUTBOX rows of the email table through the g1 index, deletes the
+  # ones it pushes and rewrites the retry state of the ones it does not, and
+  # signs its calls to the approver with the service secret. Nothing else of the
+  # table is read by name, and it has no key on the data or the preview.
+  statement {
+    sid = "OutcomeOutbox"
+    actions = [
+      "dynamodb:GetItem",
+      "dynamodb:PutItem",
+      "dynamodb:UpdateItem",
+      "dynamodb:DeleteItem",
+      "dynamodb:Query",
+    ]
+    resources = [aws_dynamodb_table.email.arn, "${aws_dynamodb_table.email.arn}/index/*"]
+  }
+
+  statement {
+    sid       = "ServiceSecret"
+    actions   = ["secretsmanager:GetSecretValue"]
+    resources = [aws_secretsmanager_secret.service_hmac.arn]
+  }
 }
 
 module "sweeper" {
@@ -168,7 +191,10 @@ module "sweeper" {
   dead_letter_target_arn = aws_sqs_queue.sweeper_dlq.arn
 
   environment = {
-    MOOSE_EMAIL_ATTACH_BUCKET = aws_s3_bucket.attachments.bucket
+    MOOSE_EMAIL_ATTACH_BUCKET       = aws_s3_bucket.attachments.bucket
+    MOOSE_DYNAMO_TABLE              = aws_dynamodb_table.email.name
+    MOOSE_EMAIL_BASE_URL            = local.origin
+    MOOSE_EMAIL_APPROVER_SECRET_ARN = aws_secretsmanager_secret.service_hmac.arn
   }
 }
 

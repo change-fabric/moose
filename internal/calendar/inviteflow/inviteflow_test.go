@@ -19,6 +19,7 @@ import (
 	"github.com/change-fabric/moose/internal/calendar/fake"
 	"github.com/change-fabric/moose/internal/calendar/inviteflow"
 	"github.com/change-fabric/moose/internal/calendar/provider"
+	"github.com/change-fabric/moose/internal/email/outbox"
 	"github.com/change-fabric/moose/internal/email/sendflow/flowtest"
 )
 
@@ -1202,4 +1203,44 @@ func (r *rig) disabledAccount() store.Account {
 	must(r.t, err)
 	r.acct = a
 	return a
+}
+
+// The invite engine pushes its ledger outcomes to the approver like the send
+// engine does (A8): executing when dispatch begins, sent when it applied, the
+// push after the status is known, and a failing approver never changes it.
+func TestInvitePushesOutcomesAndNeverWaitsOnTheApprover(t *testing.T) {
+	r := newRig(t, true)
+	var got []string
+	var down bool
+	r.svc.Outbox = &outbox.Runner{Store: r.st, Now: r.clk.Now, Push: pushFunc(func(id string, in api.OutcomeBody) error {
+		if down {
+			return errors.New("approver down")
+		}
+		got = append(got, in.State)
+		return nil
+	})}
+	id := r.approved(r.create("Planning", "me@example.com", "bob@other.example"))
+	down = true
+	if out := r.status(id); out.Status != "applied" {
+		t.Fatalf("status = %+v", out)
+	}
+	if len(got) != 0 {
+		t.Fatalf("a down approver received %v", got)
+	}
+	rows, _ := r.st.ListOutbox(ctx)
+	if len(rows) != 2 {
+		t.Fatalf("outbox = %+v, want executing and sent waiting", rows)
+	}
+	down = false
+	r.clk.Advance(time.Hour)
+	r.status(id) // a replay of the terminal row drains what is queued
+	if len(got) != 2 || got[0] != "executing" || got[1] != "sent" {
+		t.Fatalf("pushed %v, want executing then sent", got)
+	}
+}
+
+type pushFunc func(id string, in api.OutcomeBody) error
+
+func (f pushFunc) PushOutcome(_ context.Context, id string, in api.OutcomeBody) (api.OutcomeResponse, error) {
+	return api.OutcomeResponse{}, f(id, in)
 }

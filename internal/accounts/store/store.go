@@ -341,6 +341,10 @@ type SendRow struct {
 	// latest.
 	ReconcileAttempts int       `json:"reconcile_attempts,omitempty"`
 	LastReconcile     time.Time `json:"last_reconcile,omitempty"`
+	// Seq counts the row's state changes. Each transition that moves a request
+	// towards an outcome writes an outbox row with this number (P1-5), and the
+	// approver ignores a report older than the one it holds.
+	Seq int64 `json:"seq,omitempty"`
 	// SweepDone is set once the sweeper has nothing more to do for the row, which
 	// takes it out of the sweep index.
 	SweepDone bool `json:"sweep_done,omitempty"`
@@ -422,6 +426,7 @@ type Store interface {
 	AuthTxns
 	Approvals
 	SendLedger
+	Outbox
 	HourlyCap
 	CalendarLedger
 	Contacts

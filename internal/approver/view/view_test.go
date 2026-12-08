@@ -43,6 +43,8 @@ func (f *fake) Fresh(_ context.Context, id string, _ time.Time) (store.Request, 
 	return r, nil
 }
 
+func (f *fake) Hydrate(_ context.Context, r store.Request) (store.Request, error) { return r, nil }
+
 func (f *fake) Preview(_ context.Context, r store.Request) ([]byte, error) {
 	p, ok := f.previews[r.ID]
 	if !ok {
