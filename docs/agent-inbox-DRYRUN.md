@@ -40,11 +40,11 @@ Then:
 ruby ~/.claude/cf/bin/secret_intake.rb push CF_INBOX_SECRET --to env:.env
 ```
 
-Add the two non-secret lines to `.env` yourself (the agent cannot edit it):
+Then write the party line. The URL defaults to the production endpoint,
+and `init` never touches the secret line:
 
 ```
-CF_INBOX_URL=https://ocpmyde3yfuq6ket6dqkorrjte0jdbyn.lambda-url.us-east-1.on.aws/
-CF_INBOX_PARTY=dryrun
+scripts/cf-inbox-remote init --party dryrun
 ```
 
 ## 4. Check it

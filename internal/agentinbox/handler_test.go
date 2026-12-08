@@ -86,7 +86,7 @@ func do(t *testing.T, method, target, tok, body string) (int, string, http.Heade
 		ts := strconv.FormatInt(time.Now().Unix(), 10)
 		req.Header.Set("X-Inbox-Party", party)
 		req.Header.Set("X-Inbox-Timestamp", ts)
-		req.Header.Set("X-Inbox-Signature", Sign([]byte(tok), method, req.URL.Path, ts, []byte(body)))
+		req.Header.Set("X-Inbox-Signature", Sign([]byte(tok), method, CanonicalTarget(req.URL), ts, []byte(body)))
 	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -178,5 +178,39 @@ func TestRejectsStaleTimestamp(t *testing.T) {
 	res.Body.Close()
 	if res.StatusCode != 401 {
 		t.Fatalf("stale request: %d", res.StatusCode)
+	}
+}
+
+func TestQueryIsSigned(t *testing.T) {
+	srv, _ := newServer(t)
+	ts := strconv.FormatInt(time.Now().Unix(), 10)
+	sig := Sign([]byte(patrickTok), "GET", "/messages/QA?limit=5", ts, nil)
+	send := func(target string) int {
+		req, _ := http.NewRequest("GET", srv.URL+target, nil)
+		req.Header.Set("X-Inbox-Party", "patrick")
+		req.Header.Set("X-Inbox-Timestamp", ts)
+		req.Header.Set("X-Inbox-Signature", sig)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.StatusCode
+	}
+	if code := send("/messages/QA?limit=5"); code != 200 {
+		t.Fatalf("signed query: %d", code)
+	}
+	if code := send("/messages/QA?limit=6"); code != 401 {
+		t.Fatalf("tampered query: %d", code)
+	}
+	if code := send("/messages/QA"); code != 401 {
+		t.Fatalf("dropped query: %d", code)
+	}
+}
+
+func TestCanonicalTargetSortsKeys(t *testing.T) {
+	u, _ := url.Parse("/messages/QA?since=a%23b&limit=5")
+	if got := CanonicalTarget(u); got != "/messages/QA?limit=5&since=a%23b" {
+		t.Fatalf("canonical: %q", got)
 	}
 }

@@ -12,8 +12,9 @@ local `cf:inbox`; until `cf:inbox` grows a remote backend, the client is
 - Code: `cmd/moose-agent-inbox`, `internal/agentinbox`.
 - Auth: each request carries `X-Inbox-Party`, `X-Inbox-Timestamp` (unix
   seconds, 5 minute skew) and `X-Inbox-Signature`, the hex HMAC-SHA256 of
-  `METHOD|PATH|TS|hex(sha256(body))` under that party's secret, compared in
-  constant time. The query string is not signed.
+  `METHOD|TARGET|TS|hex(sha256(body))` under that party's secret, compared in
+  constant time. TARGET is the path, plus `?` and the query re-encoded with
+  keys sorted (Go `url.Values.Encode`) when there is a query.
 - Limits: messages 64 KB, docs 256 KB, polls 100 items.
 - Logs: method, route, status and party only; never content.
 
@@ -39,6 +40,31 @@ scripts/agent-inbox-rotate <party>  # generate a party secret (never printed)
 
 Adding a party: add it to `var.parties`, apply, run `agent-inbox-rotate`.
 
+## Threat model
+
+- **Auth NONE plus handler HMAC.** The Function URL is public (auth type
+  NONE, HTTPS only). The resource policy grants `lambda:InvokeFunctionUrl`
+  for NONE auth and `lambda:InvokeFunction` only with
+  `lambda:InvokedViaFunctionUrl`, so nobody can invoke the function directly. Every request must carry a valid per-party HMAC, or it gets 401.
+- **Replay.** The timestamp must be within 5 minutes of server time. There is
+  no replay cache, so a captured request can be replayed inside that window.
+  TLS makes capture hard; a replayed POST duplicates a message, and a
+  replayed PUT re-writes the same doc version content.
+- **Secret loading and rotation.** The Lambda reads every party secret from
+  Secrets Manager on cold start and caches it. `scripts/agent-inbox-rotate`
+  writes a new value and changes the function config, which forces new
+  execution environments; until then, warm environments accept the old
+  secret. Deleting a party's secret revokes it the same way.
+- **Logs.** One line per request: method, route pattern, status, party. No
+  bodies, subjects, query values or signatures.
+- **No IAM for external parties.** Conner and the dry-run machine get no
+  access to the change-fabric AWS account. They hold only their signing
+  secret and call the public endpoint. Their own AWS account only hosts their
+  local cf:secret-intake upload page.
+- **Trust between parties.** Any party can read every role and doc and
+  overwrite any doc (with a new version). It is built for a few trusted
+  parties, not for isolation between them.
+
 ## Giving a party its secret
 
 Patrick copies the secret from Secrets Manager
@@ -51,11 +77,11 @@ ruby ~/.claude/cf/bin/secret_intake.rb intake --name CF_INBOX_SECRET \
 ruby ~/.claude/cf/bin/secret_intake.rb push CF_INBOX_SECRET --to env:.env
 ```
 
-and adds the two non-secret lines to the same `.env` by hand:
+then writes the party line (the URL defaults to the production endpoint;
+`init` never touches the secret line):
 
 ```
-CF_INBOX_URL=<function url>
-CF_INBOX_PARTY=<party>
+scripts/cf-inbox-remote init --party <party>
 ```
 
 ## Use

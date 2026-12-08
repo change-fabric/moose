@@ -10,7 +10,7 @@ terraform {
   required_providers {
     aws = {
       source  = "hashicorp/aws"
-      version = "~> 5.100"
+      version = "~> 6.20"
     }
   }
 }
@@ -149,7 +149,9 @@ resource "aws_lambda_function_url" "fn" {
 }
 
 # A NONE-auth Function URL still needs a resource policy allowing the public
-# principal; newer accounts also require lambda:InvokeFunction.
+# principal. AWS now also requires lambda:InvokeFunction; that grant is
+# conditioned on lambda:InvokedViaFunctionUrl, so it cannot be used to invoke
+# the function directly.
 resource "aws_lambda_permission" "url" {
   statement_id           = "FunctionURLAllowPublicAccess"
   action                 = "lambda:InvokeFunctionUrl"
@@ -158,11 +160,12 @@ resource "aws_lambda_permission" "url" {
   function_url_auth_type = "NONE"
 }
 
-resource "aws_lambda_permission" "invoke" {
-  statement_id  = "FunctionURLAllowInvokeAction"
-  action        = "lambda:InvokeFunction"
-  function_name = aws_lambda_function.fn.function_name
-  principal     = "*"
+resource "aws_lambda_permission" "invoke_via_url" {
+  statement_id             = "FunctionURLAllowInvokeViaUrl"
+  action                   = "lambda:InvokeFunction"
+  function_name            = aws_lambda_function.fn.function_name
+  principal                = "*"
+  invoked_via_function_url = true
 }
 
 output "url" {

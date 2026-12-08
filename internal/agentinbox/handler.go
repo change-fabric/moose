@@ -14,6 +14,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"time"
@@ -94,7 +95,17 @@ func partyOf(r *http.Request) string { s, _ := r.Context().Value(partyKey{}).(st
 // MaxSkew is how far a request timestamp may drift from the server clock.
 const MaxSkew = 5 * time.Minute
 
-// Sign returns the hex HMAC-SHA256 of method|path|ts|hex(sha256(body)).
+// CanonicalTarget is the path plus, when present, "?" and the query re-encoded
+// with keys sorted (url.Values.Encode), so the query is signed too.
+func CanonicalTarget(u *url.URL) string {
+	if q := u.Query().Encode(); q != "" {
+		return u.Path + "?" + q
+	}
+	return u.Path
+}
+
+// Sign returns the hex HMAC-SHA256 of method|target|ts|hex(sha256(body)),
+// where target is CanonicalTarget.
 func Sign(secret []byte, method, path, ts string, body []byte) string {
 	bh := sha256.Sum256(body)
 	m := hmac.New(sha256.New, secret)
@@ -121,7 +132,7 @@ func (h *Handler) authenticate(r *http.Request) string {
 		return ""
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
-	want := Sign(secret, r.Method, r.URL.Path, ts, body)
+	want := Sign(secret, r.Method, CanonicalTarget(r.URL), ts, body)
 	if !hmac.Equal([]byte(want), []byte(r.Header.Get("X-Inbox-Signature"))) {
 		return ""
 	}
