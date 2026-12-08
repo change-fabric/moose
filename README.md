@@ -25,7 +25,7 @@ Content is pass-through: every search and fetch goes live to the source, and moo
 
 ## Development
 
-Go is not installed on the host. `./scripts/go` runs the Go toolchain in the official `golang` Docker image with the repo mounted, so use it wherever you would type `go`:
+Go runs only through `./scripts/go` (the `golang` Docker image); see [`AGENTS.md`](AGENTS.md).
 
 ```sh
 ./scripts/go test ./...
@@ -135,16 +135,9 @@ Terraform root in [`deploy/terraform/drive`](deploy/terraform/drive): a Go Lambd
 
 Idle cost is roughly $11-12 a month: the relay about $3, one-AZ interface endpoint about $7-8, secrets $0.80; Lambda, API Gateway, and DynamoDB are near zero at pre-alpha volume. The one-hour Tailscale auth key is stored in Terraform state, so keep the state bucket private.
 
-### moose-email on AWS (vertical slice)
+### moose-email and moose-calendar on AWS
 
-Terraform root in [`deploy/terraform/email`](deploy/terraform/email): one HTTP API on your own domain in front of two Lambdas (`moose-email` for `/mcp`, the OAuth server and the Google connect page; `moose-approver` for passkey approvals under `/approve`), two DynamoDB tables, three KMS keys (only the approver role can `kms:Sign`), Secrets Manager entries, the Route53 records, a GitHub deploy role that can only update function code, and a budget. Send is off: `email.send.live` is `false` and the only tool is `email_list_accounts`.
-
-1. Copy `backend.tf.example` to `backend.tf` and `env/prod.tfvars.example` to `env/prod.tfvars` (both gitignored) and fill them in. A second tenant sets its own `domain_name`, `route53_zone_id`, state bucket and Google OAuth client.
-2. `make build lambda-email lambda-approver`, then `terraform -chdir=deploy/terraform/email init`, `plan -var-file=env/prod.tfvars -out=tf.plan`, review, and `apply tf.plan`.
-3. Register `https://<domain>/connect/google/callback` on your Google OAuth client, then store the client with the `google_oauth_secret_put` output command. The Lambdas retry their start-up until the secret has a value.
-4. `make approver-enroll` prints a one-time link; open it on the phone that will hold your passkey.
-5. Open `https://<domain>/connect/login`, approve the sign-in with the passkey, and connect your Google account.
-6. Add the connector: `claude mcp add --transport http moose-email https://<domain>/mcp`, or the same URL in Claude.ai.
+Terraform root in [`deploy/terraform/email`](deploy/terraform/email). The full runbook is [`docs/email-tenant.md`](docs/email-tenant.md).
 
 ## Clients
 
@@ -214,8 +207,7 @@ CI checks out full history and tags so these versions resolve. Override a versio
 - `moose-approver enroll` prints a link that enrolls the first passkey. The token is stored only as a sha256, works once and expires in 15 minutes.
 - `moose-approver pubkey` prints the receipt public key to pin in moose-email. `moose-approver sweep` expires overdue requests and deletes their previews; on Lambda an EventBridge schedule runs it.
 - Config: the `approver:` section (`rp_id`, `origin`, `owner`, `signing_key_id`, `kms_key_id`) plus `MOOSE_APPROVER_HMAC_SECRET_ARN`. For local runs set `MOOSE_APPROVER_DEV_KEY` (base64, 32 bytes) and `MOOSE_APPROVER_HMAC_SECRET` (32+ characters); without a signing key the dev server makes an ephemeral one and logs its public key.
-- `make lambda-approver` builds the Lambda zip. `make a11y-approver` renders every page and runs axe-core over them in a browserless Chromium container (needs Docker).
-- Routes for API Gateway: `/approve/r/{proxy+}`, `/approve/register/{proxy+}`, `/approve/api/{proxy+}` and `/approve/queue` with `/approve/queue/{proxy+}`.
+- `make lambda-approver` builds the Lambda zip. `make a11y-approver` runs axe-core over every page in a browserless Chromium container.
 
 ## License
 

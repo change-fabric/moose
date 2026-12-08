@@ -1,0 +1,43 @@
+# moose
+
+Self-hostable data access for coding agents. Go services expose MCP servers,
+a REST API and a CLI over live sources: `moose-drive` (Google Drive, on the
+tailnet), `moose-email` and `moose-calendar` (Gmail, Google Calendar and,
+behind a flag, Microsoft Graph), and `moose-approver` (passkey approvals for
+anything irreversible). Content passes through on request; moose keeps no copy.
+
+Read first:
+
+1. `README.md`: surfaces, package map, Mac Mini and Drive deploys, releases.
+2. `PRINCIPLES.md`: the rules this repo holds, each with its enforcer.
+3. `docs/email-tenant.md`: the moose-email and calendar deploy runbook.
+4. `docs/microsoft-graph-spike.md` and `docs/acceptance/`: the UNVERIFIED
+   provider assumptions and the runs that gate the off-by-default flags.
+
+## Must know
+
+1. Go is never installed on the host. Run it only through `./scripts/go`,
+   which uses the `golang` Docker image: `./scripts/go test ./...`, or
+   `make build test vet` (the Makefile defaults `GO` to `./scripts/go`).
+2. The production Terraform root is `deploy/terraform/email`. Build the zips
+   first (`make lambda-email lambda-calendar lambda-approver lambda-sweeper`),
+   then `plan -var-file=env/prod.tfvars -out=tf.plan` and `apply tf.plan`.
+3. Live switches ship off in `deploy/lambda/*.yaml`: `email.send.live`,
+   `email.microsoft.enabled`, `email.calendar.invite.live`. Turning one on is
+   its own PR, after the matching acceptance run passes.
+4. Squash merge. One concern per PR.
+
+## Merge bar
+
+An agent may merge (auto mode or admin bypass) only when all of these hold:
+
+1. The branch is rebased clean on `main`.
+2. CI is green at head. If CI itself is broken (for example Actions minutes
+   are overrun), a local run of the CI steps at head, posted as a PR comment
+   with the commit sha and the output, stands in.
+3. No unresolved P0 or P1 finding from `cf:code-review` or the ChatGPT Codex
+   review bot.
+4. Zero unresolved review threads.
+5. The PR title and body went through `cf:roast` with no P0 or P1 left.
+
+Anything short of that waits for the owner.
