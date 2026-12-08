@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/change-fabric/moose/internal/accounts/connect"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -21,6 +22,20 @@ func TestHealthz(t *testing.T) {
 	b, _ := io.ReadAll(res.Body)
 	if res.StatusCode != 200 || string(b) != `{"ok":true}` {
 		t.Fatalf("%d %q", res.StatusCode, b)
+	}
+}
+
+func TestRootRedirectsToAccountsPage(t *testing.T) {
+	srv := httptest.NewServer(newHandler("t"))
+	defer srv.Close()
+	c := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, err := c.Get(srv.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusFound || res.Header.Get("Location") != connect.PagePath {
+		t.Fatalf("%d %q", res.StatusCode, res.Header.Get("Location"))
 	}
 }
 

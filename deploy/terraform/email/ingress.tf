@@ -111,6 +111,7 @@ locals {
   # The route map. Every route is listed: there is no catch-all, so a path that
   # is not named here is a 404 from API Gateway and never reaches a function.
   email_routes = [
+    "GET /",
     "GET /healthz",
     "ANY /email/mcp",
     "ANY /.well-known/{proxy+}",

@@ -138,6 +138,11 @@ func newHandlerAuth(version string, protect func(http.Handler) http.Handler, reg
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	})
+	// The bare domain is what people type; send them to the accounts page
+	// instead of a raw API Gateway 404.
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, connect.PagePath, http.StatusFound)
+	})
 	var opts *sdk.ServerOptions
 	if register != nil {
 		opts = tools.ServerOptions()
