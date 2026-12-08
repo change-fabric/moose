@@ -28,11 +28,11 @@ func css() string {
 // baseCSS is the shared webui modules plus what only the approver has: the
 // FROM banner (R7), the look-alike warning and the message body.
 var baseCSS = webui.Tokens + webui.Base + `
-.banner{border-radius:var(--radius);overflow:hidden;margin:1rem 0;border:2px solid var(--fg)}
-.banner .strip{height:.75rem;background-color:var(--fg);color:var(--card)}
-.banner .strip.pat-stripes{background-image:repeating-linear-gradient(45deg,var(--card) 0 .4rem,transparent .4rem .8rem)}
-.banner .strip.pat-dots{background-image:radial-gradient(var(--card) 28%,transparent 30%);background-size:.75rem .75rem}
-.banner .strip.pat-checks{background-image:conic-gradient(var(--card) 25%,transparent 0 50%,var(--card) 0 75%,transparent 0);background-size:1.5rem 1.5rem}
+.banner{border-radius:var(--radius);overflow:hidden;margin:1rem 0;border:2px solid var(--ink)}
+.banner .strip{height:.75rem;background-color:var(--ink);color:var(--surface)}
+.banner .strip.pat-stripes{background-image:repeating-linear-gradient(45deg,var(--surface) 0 .4rem,transparent .4rem .8rem)}
+.banner .strip.pat-dots{background-image:radial-gradient(var(--surface) 28%,transparent 30%);background-size:.75rem .75rem}
+.banner .strip.pat-checks{background-image:conic-gradient(var(--surface) 25%,transparent 0 50%,var(--surface) 0 75%,transparent 0);background-size:1.5rem 1.5rem}
 .banner .strip.pat-none{display:none}
 .banner-body{display:flex;gap:1rem;align-items:center;padding:1rem}
 .monogram{flex:none;width:3.5rem;height:3.5rem;border-radius:50%;border:3px solid currentColor;display:flex;align-items:center;justify-content:center;font-size:1.728rem;font-weight:700}
@@ -43,38 +43,38 @@ var baseCSS = webui.Tokens + webui.Base + `
 .addr .domain{font-weight:700}
 .addr.lead{font-size:clamp(1.2rem,5.5vw,1.44rem)}
 .dn,.ctx{margin:.25rem 0 0}
-.lookalike{overflow-wrap:anywhere;background:var(--warn-bg);color:var(--warn-fg);border:2px solid var(--warn-fg);border-radius:var(--radius);padding:1rem;margin:1rem 0}
+.lookalike{overflow-wrap:anywhere;background:var(--error-soft);color:var(--error);border:2px solid var(--error);border-radius:var(--radius);padding:1rem;margin:1rem 0}
 .lookalike p{margin:.25rem 0}
 .lookalike h2{margin:0 0 .25rem;font-size:1.2rem}
 .lookalike .match{border-top:1px solid currentColor;margin-top:.5rem;padding-top:.5rem}
 .lookalike .why::first-letter{text-transform:uppercase}
 .lookalike dt{color:inherit;font-size:.833rem}
-mark{background:var(--warn-fg);color:var(--card);padding:0 .1rem;border-radius:.25rem}
-pre.body{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);border:1px solid var(--line);border-radius:var(--radius);padding:1rem;margin:1rem 0 0;font:1rem/1.5 var(--mono);max-height:28rem;overflow:auto}
-.chip{color:var(--warn-fg);background:var(--warn-bg);margin:0 .25rem .25rem 0}
+mark{background:var(--error);color:var(--surface);padding:0 .1rem;border-radius:.25rem}
+pre.body{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--canvas);border:1px solid var(--border);border-radius:var(--radius);padding:1rem;margin:1rem 0 0;font:1rem/1.5 var(--mono);max-height:28rem;overflow:auto}
+.chip{color:var(--error);background:var(--error-soft);margin:0 .25rem .25rem 0}
 .sha{font-family:var(--mono);font-size:.833rem;overflow-wrap:anywhere}
 .actions.confirm button,#decide #approve,#register,#login{width:100%;min-height:3.5rem;font-size:1.2rem}
 #decide{flex-direction:column;align-items:stretch}
 #decide #deny{align-self:center;min-width:8rem}
-.error{color:var(--bad);font-weight:600}
+.error{color:var(--error);font-weight:600}
 details.tech{margin:1rem 0 0}
 details.tech>summary{display:inline-flex;align-items:center;min-height:var(--target);cursor:pointer;color:var(--accent)}
 .status{min-height:1.5rem}
 label.item{display:flex;gap:.5rem;align-items:center;min-height:var(--target)}
 label.item input{width:1.5rem;height:1.5rem;flex:none;margin:0}
-.swatch{display:inline-block;width:1.25rem;height:1.25rem;border-radius:.25rem;vertical-align:-.2rem;margin-right:.5rem;border:1px solid var(--fg)}
+.swatch{display:inline-block;width:1.25rem;height:1.25rem;border-radius:.25rem;vertical-align:-.2rem;margin-right:.5rem;border:1px solid var(--ink)}
 .group h2{margin:0 0 .5rem}
 .group h2+.note{margin:-.25rem 0 .5rem}
 ul.plain{list-style:none;margin:0;padding:0}
-ul.plain li{padding:.5rem 0;border-top:1px solid var(--line)}
+ul.plain li{padding:.5rem 0;border-top:1px solid var(--border)}
 ul.plain li .note{display:block}
-.batch-item+.batch-item{border-top:1px solid var(--line);margin-top:1rem;padding-top:1rem}
-.untrusted{border:1px dashed var(--fg);border-radius:var(--radius);padding:.5rem .75rem;margin:.25rem 0;overflow-wrap:anywhere;white-space:pre-wrap}
+.batch-item+.batch-item{border-top:1px solid var(--border);margin-top:1rem;padding-top:1rem}
+.untrusted{border:1px dashed var(--ink);border-radius:var(--radius);padding:.5rem .75rem;margin:.25rem 0;overflow-wrap:anywhere;white-space:pre-wrap}
 .untrusted-note{margin:0 0 .5rem}
-.changed-row{border-left:.35rem solid var(--warn-fg);padding-left:.75rem}
-.changed-row dt::after{content:" (changed)";color:var(--warn-fg);font-weight:700}
-.was{margin:.25rem 0 0;color:var(--muted,var(--fg));text-decoration:line-through;overflow-wrap:anywhere;white-space:pre-wrap}
-.recipient{padding:.5rem 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.changed-row{border-left:.35rem solid var(--error);padding-left:.75rem}
+.changed-row dt::after{content:" (changed)";color:var(--error);font-weight:700}
+.was{margin:.25rem 0 0;color:var(--muted,var(--ink));text-decoration:line-through;overflow-wrap:anywhere;white-space:pre-wrap}
+.recipient{padding:.5rem 0;border-top:1px solid var(--border);overflow-wrap:anywhere}
 .recipient .note{display:block}
 @media (max-width:30rem){.banner-body{flex-direction:column;align-items:flex-start}}
 `

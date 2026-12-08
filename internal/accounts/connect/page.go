@@ -364,15 +364,15 @@ var css = webui.Tokens + webui.Base + `
 .top p{margin:.25rem 0 0}
 form{margin:0}
 ul.accts{list-style:none;margin:0;padding:0;display:grid;gap:1rem}
-ul.accts .card{margin:0;padding:0;overflow:hidden;box-shadow:0 1px 2px color-mix(in srgb,var(--ink) 8%,transparent)}
-ul.accts .card.attn{border-color:var(--bad);border-left-width:.25rem}
-.swatch{display:inline-grid;place-items:center;flex:none;width:2.75rem;height:2.75rem;border-radius:50%;font-weight:700;font-size:1.2rem;border:1px solid var(--line)}
+ul.accts .card{margin:0;padding:0;overflow:hidden}
+ul.accts .card.attn{border-color:var(--error);border-left-width:.25rem}
+.swatch{display:inline-grid;place-items:center;flex:none;width:2.75rem;height:2.75rem;border-radius:50%;font-weight:700;font-size:1.2rem;border:1px solid var(--border)}
 .pat-stripes{background-image:repeating-linear-gradient(45deg,rgba(0,0,0,.28) 0 4px,transparent 4px 9px)}
 .pat-dots{background-image:radial-gradient(rgba(0,0,0,.35) 2px,transparent 2px);background-size:8px 8px}
 .pat-checks{background-image:conic-gradient(rgba(0,0,0,.3) 25%,transparent 0 50%,rgba(0,0,0,.3) 0 75%,transparent 0);background-size:10px 10px}
-.badge{display:inline-block;padding:0 .5rem;border:1px solid var(--field);border-radius:1rem;font-size:.833rem;font-weight:400;color:var(--muted);vertical-align:.1rem;font-family:var(--font)}
-.notice{border-color:var(--ok);color:var(--ok);font-weight:600}
-.err{color:var(--bad);font-weight:600;margin:0}
+.badge{display:inline-block;padding:0 .5rem;border:1px solid var(--control-edge);border-radius:1rem;font-size:.833rem;font-weight:400;color:var(--muted);vertical-align:.1rem;font-family:var(--font)}
+.notice{border-color:var(--success);color:var(--success);font-weight:600}
+.err{color:var(--error);font-weight:600;margin:0}
 details.help{margin:1rem 0}
 details.help>summary{display:inline-flex;align-items:center;min-height:var(--target);cursor:pointer;color:var(--accent)}
 details.help p{margin:0 0 .5rem;color:var(--muted)}
@@ -381,14 +381,14 @@ details.help p{margin:0 0 .5rem;color:var(--muted)}
 .ident h2{margin:0;font-size:1.2rem;overflow-wrap:anywhere}
 .ident h2.mono{font-size:1rem}
 .ident .addr{margin:0;color:var(--muted);font-family:var(--mono);font-size:.833rem;overflow-wrap:anywhere}
-.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(5.5rem,1fr));gap:0;margin:0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(5.5rem,1fr));gap:0;margin:0;border-top:1px solid var(--border);border-bottom:1px solid var(--border)}
 .facts>div{padding:.5rem 1rem}
-.facts>div+div{border-left:1px solid var(--line)}
+.facts>div+div{border-left:1px solid var(--border)}
 .facts dt{font-size:.833rem;color:var(--muted);margin:0}
 .facts dd{font-weight:600;display:flex;align-items:center;gap:.5rem;white-space:nowrap}
 .facts dd::before{content:"";flex:none;width:.5rem;height:.5rem;border-radius:50%;border:1px solid currentColor}
-.facts dd.ok::before{background:var(--ok);border-color:var(--ok)}
-.facts dd.bad{color:var(--bad)}.facts dd.bad::before{background:var(--bad)}
+.facts dd.ok::before{background:var(--success);border-color:var(--success)}
+.facts dd.bad{color:var(--error)}.facts dd.bad::before{background:var(--error)}
 .facts dd.off{color:var(--muted)}
 .more{padding:.5rem 1rem 0;display:grid;gap:.25rem}
 .meta{color:var(--muted);font-size:.833rem}
@@ -396,25 +396,25 @@ details.help p{margin:0 0 .5rem;color:var(--muted)}
 .group{display:flex;flex-wrap:wrap;gap:.5rem}
 .bar{justify-content:flex-end}.bar>.group{margin-right:auto}.bar>.group:has(form){flex-basis:100%}
 button.quiet{background:none;border-color:transparent;color:var(--accent);font-weight:600}
-details.danger-zone>summary{list-style:none;display:inline-flex;align-items:center;min-height:var(--target);padding:.5rem 1rem;border:1px solid transparent;border-radius:var(--radius);color:var(--bad);font-weight:600;cursor:pointer}
+details.danger-zone>summary{list-style:none;display:inline-flex;align-items:center;min-height:var(--target);padding:.5rem 1rem;border:1px solid transparent;border-radius:var(--radius);color:var(--error);font-weight:600;cursor:pointer}
 details.danger-zone>summary::-webkit-details-marker{display:none}
 details.danger-zone[open]{flex-basis:100%}
-details.danger-zone[open]>summary{color:var(--fg);border-color:var(--field)}
+details.danger-zone[open]>summary{color:var(--ink);border-color:var(--control-edge)}
 details.danger-zone .opened,details.danger-zone[open] .closed{display:none}
 details.danger-zone[open] .opened{display:inline}
-.confirm{margin:.5rem 0 0;padding:1rem;border-color:var(--bad)}
-.confirm p{color:var(--bad);margin-top:0}
+.confirm{margin:.5rem 0 0;padding:1rem;border-color:var(--error)}
+.confirm p{color:var(--error);margin-top:0}
 .confirm form{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
 .confirm label{flex-basis:100%}
-.confirm input{flex:1 1 12rem;min-width:0;min-height:var(--target);padding:0 .5rem;font:inherit;border:1px solid var(--field);border-radius:var(--radius);background:var(--card);color:var(--fg)}
-.confirm button.danger{background:var(--bad);color:var(--card)}
+.confirm input{flex:1 1 12rem;min-width:0;min-height:var(--target);padding:0 .5rem;font:inherit;border:1px solid var(--control-edge);border-radius:var(--radius);background:var(--surface);color:var(--ink)}
+.confirm button.danger{background:var(--error);color:var(--surface)}
 .empty{text-align:center;padding:1.5rem 1rem}
 .glance{padding:.5rem 1rem}
 .glance table{width:100%;border-collapse:collapse}
-.glance th,.glance td{text-align:left;padding:.5rem .5rem .5rem 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.glance th,.glance td{text-align:left;padding:.5rem .5rem .5rem 0;border-top:1px solid var(--border);overflow-wrap:anywhere}
 .glance thead th{border-top:0;font-size:.833rem;font-weight:400;color:var(--muted)}
 .glance a{display:inline-flex;align-items:center;min-height:1.5rem}
-.glance td{font-weight:600}.glance td.bad{color:var(--bad)}.glance td.off{color:var(--muted)}
+.glance td{font-weight:600}.glance td.bad{color:var(--error)}.glance td.off{color:var(--muted)}
 ul.accts .card{scroll-margin-top:1rem}
 .empty h2{margin-top:0}
 @media (max-width:30rem){.facts>div{padding:.5rem}.facts>div:first-child{padding-left:1rem}.facts dd{white-space:normal;font-size:.833rem}.top>.group,.top form,.top button{width:100%}.bar>.group{flex:1 1 100%}.bar>.group form{flex:1 1 auto}.bar>.group button{width:100%}}

@@ -1,0 +1,68 @@
+package webui
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+func TestTokensCarryHandoffNamesAndPlum(t *testing.T) {
+	for _, want := range []string{
+		"--canvas:", "--surface:", "--surface-subtle:", "--ink:", "--muted:", "--border:",
+		"--accent:", "--on-accent:", "--accent-soft:", "--success:", "--success-soft:",
+		"--error:", "--error-soft:", "--warning:", "--warning-soft:", "--warning-border:",
+		"--focus:var(--accent)", "--radius-sm:", "--radius-lg:", "--space-1:", "--space-8:",
+		"--text-xs:", "--text-3xl:", "--rail:", "--content-max:", "--queue-width:",
+		"--nav-height:", "--gutter:", "--target:44px", "--font:", "--mono:",
+	} {
+		if !strings.Contains(Tokens, want) {
+			t.Errorf("tokens.css lacks %q", want)
+		}
+	}
+	light, dark, ok := strings.Cut(Tokens, "@media (prefers-color-scheme:dark)")
+	if !ok {
+		t.Fatal("tokens.css has no dark block")
+	}
+	if !strings.Contains(light, "--accent:#714C8C") {
+		t.Error("light accent is not #714C8C")
+	}
+	if !strings.Contains(dark, "--accent:#B690CE") {
+		t.Error("dark accent is not #B690CE")
+	}
+}
+
+func TestSystemFontsOnly(t *testing.T) {
+	for _, bad := range []string{"@import", "@font-face", "url(", "fonts.googleapis"} {
+		if strings.Contains(Tokens+Base, bad) {
+			t.Errorf("the shared stylesheet uses %q; system font stack only", bad)
+		}
+	}
+}
+
+// The old token names are gone from the shared sheets and from every Go page.
+func TestNoLegacyTokenNames(t *testing.T) {
+	legacy := regexp.MustCompile(`--(bg|card|fg|line|field|ok|bad|warn-fg|warn-bg|accent-ink|blue|blue-soft|paper)\b[^-]`)
+	files := []string{
+		"../approver/pages/views.go", "../approver/pages/invite.go",
+		"../accounts/connect/page.go", "../oauthas/authorize.go",
+	}
+	srcs := map[string]string{"tokens.css": Tokens, "tokens.go Base": Base}
+	for _, f := range files {
+		b, err := os.ReadFile(filepath.FromSlash(f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		srcs[f] = string(b)
+	}
+	for name, src := range srcs {
+		if name == "tokens.css" {
+			// --accent-ink is a color_check audit name there, declared once.
+			src = strings.ReplaceAll(src, "--accent-ink:", "")
+		}
+		if m := legacy.FindString(src); m != "" {
+			t.Errorf("%s still uses the legacy token %q", name, m)
+		}
+	}
+}
