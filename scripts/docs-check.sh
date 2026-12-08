@@ -39,7 +39,7 @@ for c in 'google_redirect_uri' '/connect/microsoft/callback' \
   grep -qF "$c" "$tenant" || miss "$tenant lacks command: $c"
 done
 
-if git grep -n 'graph-spike-runbook' -- . >/dev/null; then miss "a file still links the deleted graph-spike-runbook"; fi
+if git grep -n 'graph-spike-runbook' -- . ':!scripts/docs-check.sh' >/dev/null; then miss "a file still links the deleted graph-spike-runbook"; fi
 grep -q '](docs/email-tenant.md)' README.md || miss "README.md does not link docs/email-tenant.md"
 
 [ "$fail" = 0 ] && echo "docs-check: ok"

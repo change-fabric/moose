@@ -101,8 +101,9 @@ The first apply waits a few minutes on ACM DNS validation.
    `calendar_mcp_url`. Each signs in separately.
 5. `email_list_accounts` should list every account with `send_enabled: false`.
 
-Calendar stays off (`email.calendar.enabled`, `email.calendar.invite.live`)
-until `docs/acceptance/calendar.md` passes.
+Calendar reads and solo events are on for Google (`email.calendar.enabled`).
+Invites to other people stay off (`email.calendar.invite.live`) until
+`docs/acceptance/calendar.md` passes.
 
 ## 6. Turning on sending
 
