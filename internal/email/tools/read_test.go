@@ -1053,3 +1053,17 @@ func TestALastUsedWriteFailureDoesNotFailTheTool(t *testing.T) {
 		t.Fatalf("tool failed: %s", errText(res))
 	}
 }
+
+func TestSearchAuthFailureMarksTheAccountForReconnect(t *testing.T) {
+	e := newEnv(t)
+	a := e.account("acc_a", "a@x.com", store.StatusOK)
+	a.Err = fmt.Errorf("%w: 401", provider.ErrAuth)
+	e.call("email_search", map[string]any{"account": "acc_a"}, nil)
+	got, err := e.st.GetAccount(context.Background(), "pat", "acc_a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != store.StatusNeedsReauth {
+		t.Fatalf("status = %s, want needs_reauth so Reconnect shows", got.Status)
+	}
+}
