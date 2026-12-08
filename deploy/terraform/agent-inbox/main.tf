@@ -27,7 +27,7 @@ variable "aws_profile" {
 
 variable "parties" {
   type    = list(string)
-  default = ["patrick", "conner"]
+  default = ["patrick", "conner", "dryrun"]
 }
 
 variable "lambda_zip" {
