@@ -140,7 +140,11 @@ func (t handlerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	return rec.Result(), nil
 }
 
-func newHarness(t *testing.T) *harness {
+func newHarness(t *testing.T) *harness { return newHarnessOn(t, nil) }
+
+// newHarnessOn is newHarness with the approver store running on wrap(backend),
+// for tests that count or fail storage calls.
+func newHarnessOn(t *testing.T, wrap func(estore.Backend) estore.Backend) *harness {
 	t.Helper()
 	b, err := sqlite.Open(context.Background(), filepath.Join(t.TempDir(), "approver.db"))
 	if err != nil {
@@ -155,7 +159,11 @@ func newHarness(t *testing.T) *harness {
 	}
 	h := &harness{t: t, b: b}
 	h.now.Store(t0.Unix())
-	h.st = store.NewWithClock(b, seal, h.clock)
+	var sb estore.Backend = b
+	if wrap != nil {
+		sb = wrap(b)
+	}
+	h.st = store.NewWithClock(sb, seal, h.clock)
 	h.signer, err = receipt.GenerateLocalSigner()
 	if err != nil {
 		t.Fatal(err)
@@ -293,6 +301,8 @@ type sendOpts struct {
 	Body     string
 	// Semantic marks a provider that re-serialises on send (Microsoft).
 	Semantic bool
+	// HourlyCap and Sent are the account's cap and sends this hour.
+	HourlyCap, Sent int
 }
 
 // sendBody builds an email-send create body for account a.
@@ -321,7 +331,7 @@ func sendBody(a acct, o sendOpts) api.CreateBody {
 	preview, _ := json.Marshal(api.Preview{
 		AccountID: a.ID, Nickname: a.Nick, FromAddress: a.Addr, DisplayName: a.Display, ColorIndex: a.Color, Color: a.Hex, Pattern: a.Pattern,
 		AccountStatus: o.Status, SendEnabled: &on, Siblings: o.Siblings, LastSent: o.Last,
-		Message: &api.Message{From: a.Addr, To: o.To, Subject: "Friday", Body: o.Body}, SemanticMatch: o.Semantic,
+		Message: &api.Message{From: a.Addr, To: o.To, Subject: "Friday", Body: o.Body}, SemanticMatch: o.Semantic, HourlyCap: o.HourlyCap, SentThisHour: o.Sent,
 	})
 	return api.CreateBody{IdempotencyKey: o.Key, Kind: api.KindEmailSend, Payload: payload, Preview: preview}
 }

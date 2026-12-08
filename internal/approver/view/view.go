@@ -249,6 +249,17 @@ func Build(ctx context.Context, src Source, req store.Request, now time.Time) (*
 		return nil, fmt.Errorf("view: stored payload: %w", err)
 	}
 	v.State = StatePending
+	out, err := fillContent(ctx, src, v, req, pv, parsed, now)
+	if err != nil || out != v {
+		return out, err
+	}
+	return v, nil
+}
+
+// fillContent adds the kind's content to v. A nil src leaves a batch without
+// its messages (history keeps no child content). It returns a different view
+// when the request cannot be shown after all.
+func fillContent(ctx context.Context, src Source, v *ApprovalView, req store.Request, pv api.Preview, parsed api.Parsed, now time.Time) (*ApprovalView, error) {
 	if v.NeedsFrom {
 		v.From, v.Warnings = newFrom(pv, req.AccountID, req.FromAddress, req.Kind, now)
 		v.RequiresAck = len(v.Warnings) > 0
@@ -284,6 +295,9 @@ func Build(ctx context.Context, src Source, req store.Request, now time.Time) (*
 		v.Dashboard = &Dashboard{ClientName: d.ClientName, ClientID: d.ClientID, RedirectHost: d.RedirectURIHost}
 	case api.KindEmailSendBatch:
 		v.Title, v.Heading = "Approve batch", fmt.Sprintf("Approve %d emails from one account", len(parsed.Batch.Items))
+		if src == nil {
+			break
+		}
 		for _, it := range parsed.Batch.Items {
 			child, err := src.Fresh(ctx, it.RequestID, now)
 			var cpv api.Preview
@@ -453,4 +467,34 @@ func recipients(list []string, flags []Flag) []Recipient {
 		out = append(out, r)
 	}
 	return out
+}
+
+// BuildHistory is the view of a decided request from its sealed history
+// content: the payload and preview kept for content_days. State is the
+// request's status. A batch shows no messages, since their content is kept
+// with each message's own row. It is never used to decide anything.
+func BuildHistory(req store.Request, payload, preview []byte, now time.Time) (*ApprovalView, error) {
+	v := &ApprovalView{
+		Version: Version, ID: req.ID, Kind: req.Kind, Workspace: req.Kind != api.KindDashboardSession,
+		State: req.Status, Title: "Approval request", Heading: "Approval request",
+		PayloadSHA256: req.PayloadSHA256, NeedsFrom: api.FromKinds(req.Kind),
+	}
+	var pv api.Preview
+	if len(preview) > 0 {
+		if err := json.Unmarshal(preview, &pv); err != nil {
+			return nil, fmt.Errorf("view: history preview: %w", err)
+		}
+	}
+	parsed, err := api.ParsePayload(req.Kind, payload)
+	if err != nil {
+		return nil, fmt.Errorf("view: history payload: %w", err)
+	}
+	if req.FromAddress == "" {
+		req.FromAddress = pv.FromAddress
+	}
+	out, err := fillContent(context.Background(), nil, v, req, pv, parsed, now)
+	if out != nil {
+		out.RequiresAck = false // nothing is decided from a history view
+	}
+	return out, err
 }

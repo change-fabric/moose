@@ -584,6 +584,9 @@ func (s *Service) accountPreview(ctx context.Context, a store.Account, action st
 		}
 		pv.Siblings = append(pv.Siblings, api.Sibling{AccountID: o.ID, Nickname: on, Address: o.Address, DisplayName: o.DisplayName})
 	}
+	if n, err := s.Store.HourlyCount(ctx, a.ID, s.now()); err == nil {
+		pv.HourlyCap, pv.SentThisHour = a.HourlyCap, n
+	}
 	if evs, err := s.Store.ListAudit(ctx, a.Owner, s.now().Add(-30*24*time.Hour), 200); err == nil {
 		for _, ev := range evs {
 			if ev.AccountID == a.ID && ev.Tool == toolSendStatus && ev.Detail == store.SendSent {

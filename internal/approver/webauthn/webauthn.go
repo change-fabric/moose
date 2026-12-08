@@ -33,6 +33,8 @@ const (
 	PurposeDeny       = "deny"
 	PurposeRegister   = "register"
 	PurposeQueueLogin = "queue-login"
+	// PurposeBulkApprove approves a set of requests with one assertion.
+	PurposeBulkApprove = "bulk-approve"
 )
 
 // Errors compared with errors.Is.
@@ -135,6 +137,13 @@ type Binding struct {
 	// challenge. It is called with the request as it is inside that write and
 	// may refuse it.
 	ConfirmFrom func(store.Request) error
+	// Acks are the requests whose look-alike warning the owner acknowledged.
+	Acks []string
+	// BulkConfirm, when set, makes this begin store a bulk challenge for
+	// Items and record the FROM confirmation of every request that confirm
+	// reports, in one write. It is called with each request as it is inside
+	// that write and may refuse it.
+	BulkConfirm func(store.Request) (confirm bool, err error)
 }
 
 // BeginAssertion issues an assertion challenge for owner bound to b.
@@ -156,11 +165,14 @@ func (s *Service) BeginAssertion(ctx context.Context, owner string, b Binding) (
 	}
 	c := store.Challenge{
 		Hash: store.Hash(sd.Challenge), Purpose: b.Purpose, Owner: owner, RequestID: b.RequestID,
-		PayloadSHA256: b.PayloadSHA256, Drops: b.Drops, Items: b.Items, Session: raw, Expires: s.now().Add(store.ChallengeTTL),
+		PayloadSHA256: b.PayloadSHA256, Drops: b.Drops, Items: b.Items, Acks: b.Acks, Session: raw, Expires: s.now().Add(store.ChallengeTTL),
 	}
-	if b.ConfirmFrom != nil {
+	switch {
+	case b.BulkConfirm != nil:
+		err = s.st.PutBulkChallengeConfirmingFrom(ctx, c, s.now(), b.BulkConfirm)
+	case b.ConfirmFrom != nil:
 		_, err = s.st.PutChallengeConfirmingFrom(ctx, c, s.now(), b.ConfirmFrom)
-	} else {
+	default:
 		err = s.st.PutChallenge(ctx, c)
 	}
 	if err != nil {
