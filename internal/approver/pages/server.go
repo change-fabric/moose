@@ -711,6 +711,7 @@ func (s *Server) queue(w http.ResponseWriter, r *http.Request) {
 					}
 					look := palette.Resolve(pv.Color, pv.Pattern, pv.ColorIndex)
 					g.Class, g.Rule, g.ColorName = fmt.Sprintf("ag%d", g.N), accountRule(fmt.Sprintf("ag%d", g.N), look), look.Name
+					g.PatternClass = "pat-" + look.Pattern
 				}
 			}
 			groups[key] = g

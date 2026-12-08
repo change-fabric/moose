@@ -607,7 +607,7 @@ func (s *Server) saveAccount(ctx context.Context, owner string, ad Adapter, st s
 	}
 	used := make([]string, len(accts))
 	for i, o := range accts {
-		used[i] = o.Color
+		used[i] = palette.UsedColor(o.Color, o.ColorIndex)
 	}
 	color, pattern := palette.Assign(used)
 	a := store.Account{

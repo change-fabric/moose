@@ -992,3 +992,40 @@ func TestColorPersistsAcrossReconnect(t *testing.T) {
 		t.Errorf("third account color = %q, want preset 0 %q (custom counts as using no preset)", got.Color, palette.Presets[0].Hex)
 	}
 }
+
+// A new account after legacy accounts (no stored colour) takes the next
+// preset by count, not Blue again.
+func TestNewAccountContinuesPastLegacyColours(t *testing.T) {
+	r := newRig(t)
+	r.seed("Alpha", "alpha@x.example", 0, store.StatusOK)
+	r.seed("Bravo", "bravo@x.example", 1, store.StatusOK)
+	r.connectAccount("c@x.example", nil)
+	for _, a := range r.accounts() {
+		if a.Address == "c@x.example" && a.Color != palette.Presets[2].Hex {
+			t.Fatalf("new account color = %q, want preset 2 %q", a.Color, palette.Presets[2].Hex)
+		}
+	}
+}
+
+// The connect page draws the stored pattern on the swatch in the overlay
+// colour that keeps the initial readable.
+func TestPageRendersStoredSwatchAndPattern(t *testing.T) {
+	r := newRig(t)
+	a := r.seed("Alpha", "alpha@x.example", 0, store.StatusOK)
+	amber := palette.Presets[3]
+	if err := r.st.UpdateAccount(context.Background(), owner, a.ID, store.AccountPatch{Color: store.Ptr(amber.Hex), Pattern: store.Ptr(palette.PatternDots)}); err != nil {
+		t.Fatal(err)
+	}
+	_, body := r.get(connect.PagePath)
+	d, _ := palette.Derive(amber.Hex)
+	for _, want := range []string{
+		`class="swatch pat-dots"`,
+		`background-color:` + amber.Hex + `;color:` + d.Ink + `;--pat:` + d.Overlay,
+		`.pat-dots{background-image:radial-gradient(color-mix(in srgb,var(--pat) 35%,transparent)`,
+		`aria-label="Colour Amber"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+}

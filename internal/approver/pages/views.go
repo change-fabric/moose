@@ -23,7 +23,7 @@ var baseCSS = webui.Tokens + webui.Base + `
 .banner{border-radius:var(--radius);overflow:hidden;margin:1rem 0;border:2px solid var(--ink)}
 .banner .strip{height:.75rem;background-color:var(--ink);color:var(--surface)}
 .acct{background:var(--acct);color:var(--acct-ink)}
-.banner .strip.pat-diagonal{background-image:repeating-linear-gradient(45deg,var(--surface) 0 .4rem,transparent .4rem .8rem)}
+` + palette.PatternCSS(".swatch.pat-", "--acct-pat") + `.banner .strip.pat-diagonal{background-image:repeating-linear-gradient(45deg,var(--surface) 0 .4rem,transparent .4rem .8rem)}
 .banner .strip.pat-dots{background-image:radial-gradient(var(--surface) 28%,transparent 30%);background-size:.75rem .75rem}
 .banner .strip.pat-crosshatch{background-image:conic-gradient(var(--surface) 25%,transparent 0 50%,var(--surface) 0 75%,transparent 0);background-size:1.5rem 1.5rem}
 .banner .strip.pat-solid{display:none}
@@ -162,8 +162,8 @@ func eyebrow(kind string) string {
 // validated #rrggbb: a stored colour never reaches CSS as a raw string.
 func accountRule(class string, l palette.Look) template.CSS {
 	d := l.D
-	return template.CSS(fmt.Sprintf(".%s{--acct:%s;--acct-ink:%s;--acct-tint:%s;--acct-tint-dark:%s;--acct-border:%s;--acct-ring:%s}\n",
-		class, l.Hex, l.Ink, d.Tint, d.TintDark, d.Border, d.Ring))
+	return template.CSS(fmt.Sprintf(".%s{--acct:%s;--acct-ink:%s;--acct-tint:%s;--acct-tint-dark:%s;--acct-border:%s;--acct-ring:%s;--acct-pat:%s}\n",
+		class, l.Hex, l.Ink, d.Tint, d.TintDark, d.Border, d.Ring, d.Overlay))
 }
 
 // count is "1 recipient", "2 recipients"; "address" takes "es".
@@ -221,14 +221,16 @@ type pageView struct {
 
 // queueGroup is one account's pending requests on the queue page.
 type queueGroup struct {
-	N          int
-	Title      string
-	Address    string
-	ColorName  string
-	Class      string
-	Rule       template.CSS
-	HasAccount bool
-	Rows       []queueRow
+	N         int
+	Title     string
+	Address   string
+	ColorName string
+	Class     string
+	Rule      template.CSS
+	// PatternClass is the stored pattern overlay of the swatch.
+	PatternClass string
+	HasAccount   bool
+	Rows         []queueRow
 }
 
 type queueRow struct{ Label, Detail, URL, Age string }
@@ -343,7 +345,7 @@ var pageTmpl = template.Must(template.New("page").Funcs(funcs).Parse(`{{define "
 {{range .Items}}<div class="batch-item"><label class="item"><input type="checkbox" name="drop-item" value="{{.ID}}" checked><span>Include this message</span></label>{{template "send" .Send}}</div>{{end}}</div>{{end}}
 {{if eq .Body "register"}}<div class="card"><p>Create the passkey that approves requests for {{.Account}}. This link works once and expires soon.</p><div class="actions"><button id="register" type="button" class="primary">Create passkey</button></div><p id="status" class="status" role="status" aria-live="polite"></p></div>{{end}}
 {{if eq .Body "login"}}{{if .SignOutPending}}<div class="card"><h2>Sign-out not finished</h2><p role="alert">moose could not record your sign-out, so it is not complete. This browser is already treated as signed out, and moose will keep retrying. Press Retry to try now.</p><div class="actions"><button id="signout-retry" type="button">Retry sign out</button></div></div>{{end}}<div class="card"><p>Sign in with your passkey to see pending approvals.</p><div class="actions"><button id="login" type="button" class="primary">Sign in with passkey</button></div><p id="status" class="status" role="status" aria-live="polite"></p></div>{{end}}
-{{if eq .Body "queue"}}{{range .Groups}}<section class="card group" aria-labelledby="g{{.N}}"><h2 id="g{{.N}}">{{if .HasAccount}}<span class="swatch acct {{.Class}}" aria-hidden="true"></span>{{end}}{{.Title}}</h2>{{if .Address}}<p class="note">{{.Address}} &middot; {{.ColorName}}</p>{{end}}<ul class="plain">{{range .Rows}}<li><a href="{{.URL}}">{{.Label}}</a> <span class="note">{{if .Detail}}{{.Detail}} &middot; {{end}}{{.Age}}</span></li>{{end}}</ul></section>{{else}}<div class="card"><p>Nothing is waiting for approval.</p></div>{{end}}<div class="actions"><button id="signout" type="button">Sign out</button></div><p id="status" class="status" role="status" aria-live="polite"></p>{{end}}
+{{if eq .Body "queue"}}{{range .Groups}}<section class="card group" aria-labelledby="g{{.N}}"><h2 id="g{{.N}}">{{if .HasAccount}}<span class="swatch acct {{.Class}} {{.PatternClass}}" aria-hidden="true"></span>{{end}}{{.Title}}</h2>{{if .Address}}<p class="note">{{.Address}} &middot; {{.ColorName}}</p>{{end}}<ul class="plain">{{range .Rows}}<li><a href="{{.URL}}">{{.Label}}</a> <span class="note">{{if .Detail}}{{.Detail}} &middot; {{end}}{{.Age}}</span></li>{{end}}</ul></section>{{else}}<div class="card"><p>Nothing is waiting for approval.</p></div>{{end}}<div class="actions"><button id="signout" type="button">Sign out</button></div><p id="status" class="status" role="status" aria-live="polite"></p>{{end}}
 {{if .Pending}}
 <p class="note">This request expires at {{.Expires}}.</p>
 <p id="status" class="status" role="status" aria-live="polite"></p>

@@ -2,6 +2,7 @@ package palette
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -147,5 +148,40 @@ func TestLegacyFallback(t *testing.T) {
 	}
 	if got := Resolve("javascript:x", "", 1); !got.Legacy {
 		t.Errorf("an invalid stored colour did not fall back: %+v", got)
+	}
+}
+
+// Every preset under every pattern keeps its initial at 4.5:1 or better
+// where the overlay is painted, and the CSS paints at the alphas checked here.
+func TestPatternOverlayKeepsInkContrast(t *testing.T) {
+	for _, p := range Presets {
+		d, _ := Derive(p.Hex)
+		for _, pat := range Patterns {
+			bg := OverPattern(d, pat)
+			if c := Contrast(d.Ink, bg); c < 4.5 {
+				t.Errorf("%s with %s: ink %s on %s is %.2f:1, want 4.5:1", p.Name, pat, d.Ink, bg, c)
+			}
+		}
+	}
+	css := PatternCSS(".pat-", "--pat")
+	for pat, a := range PatternAlpha {
+		if want := fmt.Sprintf("color-mix(in srgb,var(--pat) %d%%,transparent)", int(a*100+0.5)); !strings.Contains(css, ".pat-"+pat+"{") || !strings.Contains(css, want) {
+			t.Errorf("pattern CSS for %s lacks %q", pat, want)
+		}
+	}
+	if strings.Contains(css, "rgba(0,0,0") {
+		t.Error("pattern CSS still paints fixed black")
+	}
+}
+
+// Accounts with no stored colour occupy the preset their ColorIndex points
+// at, so a new account continues after them instead of restarting at Blue.
+func TestUsedColorContinuesPastLegacyAccounts(t *testing.T) {
+	used := []string{UsedColor("", 0), UsedColor("", 1), UsedColor("", 2)}
+	if c, _ := Assign(used); c != Presets[3].Hex {
+		t.Fatalf("after three legacy accounts Assign gave %s, want preset 3 %s", c, Presets[3].Hex)
+	}
+	if UsedColor("#010203", 5) != "#010203" {
+		t.Error("a stored colour was replaced")
 	}
 }

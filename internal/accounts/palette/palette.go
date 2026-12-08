@@ -155,9 +155,45 @@ func Assign(existingColors []string) (color, pattern string) {
 	return Presets[best].Hex, PatternFor(len(existingColors))
 }
 
+// UsedColor is the colour an existing account occupies for Assign. An account
+// with no stored colour (created before colours were stored) occupies the
+// preset its ColorIndex points at, so new accounts continue past it instead of
+// restarting at the first preset.
+func UsedColor(color string, colorIndex int) string {
+	if color != "" {
+		return color
+	}
+	if colorIndex < 0 {
+		colorIndex = -colorIndex
+	}
+	return Presets[colorIndex%len(Presets)].Hex
+}
+
+// PatternAlpha is how strongly each overlay is painted, in the Overlay colour.
+var PatternAlpha = map[string]float64{PatternDiagonal: 0.28, PatternDots: 0.35, PatternCrosshatch: 0.3}
+
+// PatternCSS is the overlay rules for the selector prefix sel (for example
+// ".pat-" or ".swatch.pat-"), painted in the CSS colour variable v. Every
+// surface draws patterns from here, so the contrast test covers them all.
+func PatternCSS(sel, v string) string {
+	mix := func(p string) string {
+		return fmt.Sprintf("color-mix(in srgb,var(%s) %d%%,transparent)", v, int(math.Round(PatternAlpha[p]*100)))
+	}
+	return fmt.Sprintf("%sdiagonal{background-image:repeating-linear-gradient(45deg,%s 0 4px,transparent 4px 9px)}\n", sel, mix(PatternDiagonal)) +
+		fmt.Sprintf("%sdots{background-image:radial-gradient(%s 2px,transparent 2px);background-size:8px 8px}\n", sel, mix(PatternDots)) +
+		fmt.Sprintf("%scrosshatch{background-image:conic-gradient(%s 25%%,transparent 0 50%%,%s 0 75%%,transparent 0);background-size:10px 10px}\n", sel, mix(PatternCrosshatch), mix(PatternCrosshatch))
+}
+
+// OverPattern is the background behind text where an overlay is painted:
+// hex with the pattern's Overlay mixed in at its alpha.
+func OverPattern(d Derived, pattern string) string {
+	return format(mix(parse(d.Hex), parse(d.Overlay), PatternAlpha[pattern]))
+}
+
 // passOrder is the pattern index of each of the first 8 accounts. Presets that
-// a colour vision deficiency pulls close together (// Rose under tritanopia) never share a pattern in this pass, which
-// TestColorPatternPairsDistinctUnderCVD pins. Each later pass shifts it one step.
+// a colour vision deficiency pulls close together never share a pattern in
+// this pass, which TestColorPatternPairsDistinctUnderCVD pins. Each later pass
+// shifts it one step.
 var passOrder = [8]int{0, 1, 0, 2, 1, 3, 2, 3}
 
 // PatternFor is the stored pattern for the account created n-th (0 based).
@@ -208,6 +244,9 @@ type Derived struct {
 	// Neutral content (SurfaceInk on Tint, SurfaceInkDark on TintDark) stays at
 	// 4.5:1 or better.
 	Tint, TintDark string
+	// Overlay is the pattern colour: the opposite of Ink, so a pattern
+	// pushes the background away from the text and never lowers its contrast.
+	Overlay string
 	// Border is Hex pulled toward its ink for a visible edge on Hex.
 	Border string
 	// Ring is an outline with at least 3:1 against both surfaces, so a
@@ -235,8 +274,12 @@ func Derive(hex string) (Derived, bool) {
 	if contrast(h, "#000000") > contrast(h, "#ffffff") {
 		ink = "#000000"
 	}
+	overlay := "#000000"
+	if ink == "#000000" {
+		overlay = "#ffffff"
+	}
 	d := Derived{
-		Hex: h, Ink: ink,
+		Hex: h, Ink: ink, Overlay: overlay,
 		Tint:     format(mix(parse(SurfaceLight), rgb, 0.12)),
 		TintDark: format(mix(parse(SurfaceDark), rgb, 0.12)),
 		Border:   format(mix(rgb, parse(ink), 0.35)),

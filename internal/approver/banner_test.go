@@ -107,7 +107,7 @@ func TestBannerShowsStoredHexAndPattern(t *testing.T) {
 		d, _ := palette.Derive(c.hex)
 		for _, want := range []string{
 			`class="strip pat-` + c.pattern + `"`,
-			`.ab{--acct:` + d.Hex + `;--acct-ink:` + d.Ink + `;--acct-tint:` + d.Tint + `;--acct-tint-dark:` + d.TintDark + `;--acct-border:` + d.Border + `;--acct-ring:` + d.Ring + `}`,
+			`.ab{--acct:` + d.Hex + `;--acct-ink:` + d.Ink + `;--acct-tint:` + d.Tint + `;--acct-tint-dark:` + d.TintDark + `;--acct-border:` + d.Border + `;--acct-ring:` + d.Ring + `;--acct-pat:` + d.Overlay + `}`,
 			`Sending from &middot; ` + c.name,
 		} {
 			if !strings.Contains(body, want) {
@@ -231,5 +231,24 @@ func TestSemanticPreviewSaysSentContentWillMatchTheseFields(t *testing.T) {
 	gbody := h.get("/approve/r/" + g).Body
 	if strings.Contains(gbody, "Sent content will match these fields") || !strings.Contains(gbody, "RFC822 sha256") {
 		t.Error("a byte-exact preview must keep its wording")
+	}
+}
+
+// The queue swatch carries the account's stored pattern and its overlay rule.
+func TestQueueSwatchShowsStoredPattern(t *testing.T) {
+	h := newHarness(t)
+	h.enroll()
+	a := acct{"acc_q", "Stored", "stored@example.com", "", 0, "#b8638d", "crosshatch"}
+	h.create(sendBody(a, sendOpts{Draft: "q1"}))
+	body := h.get("/approve/queue", h.queueLogin()).Body
+	d, _ := palette.Derive("#b8638d")
+	for _, want := range []string{
+		`class="swatch acct ag`, ` pat-crosshatch"`,
+		`;--acct-pat:` + d.Overlay + `}`,
+		`.swatch.pat-crosshatch{background-image:conic-gradient(color-mix(in srgb,var(--acct-pat) 30%,transparent)`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("queue lacks %q", want)
+		}
 	}
 }
