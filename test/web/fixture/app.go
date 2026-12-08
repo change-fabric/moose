@@ -1,0 +1,321 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/go-webauthn/webauthn/protocol"
+
+	"github.com/change-fabric/moose/internal/accounts/connect"
+	"github.com/change-fabric/moose/internal/accounts/connect/connecttest"
+	"github.com/change-fabric/moose/internal/accounts/envelope"
+	estore "github.com/change-fabric/moose/internal/accounts/store"
+	"github.com/change-fabric/moose/internal/accounts/store/sqlite"
+	"github.com/change-fabric/moose/internal/approver/api"
+	"github.com/change-fabric/moose/internal/approver/pages"
+	"github.com/change-fabric/moose/internal/approver/receipt"
+	"github.com/change-fabric/moose/internal/approver/store"
+	"github.com/change-fabric/moose/internal/approver/webauthn"
+	"github.com/change-fabric/moose/internal/approver/webauthn/webauthntest"
+	"github.com/change-fabric/moose/internal/email/sendflow"
+	"github.com/change-fabric/moose/internal/oauthas"
+	"github.com/change-fabric/moose/internal/webui"
+	"github.com/change-fabric/moose/internal/workspace/session"
+)
+
+const owner = "pat"
+
+// Options pick what a stack is seeded with.
+type Options struct {
+	// Providers is "google" (a Google-only deployment) or "google,microsoft"
+	// (email.microsoft.enabled), both with fake adapters.
+	Providers string `json:"providers"`
+	// Corpus is "small", "large" (600 history items) or "empty".
+	Corpus string `json:"corpus"`
+	// Enrolled registers the software passkey. False leaves the stack with no
+	// passkey and an enrollment link in Info, for a browser's own authenticator.
+	Enrolled bool `json:"enrolled"`
+}
+
+// Info describes a seeded stack to the tests.
+type Info struct {
+	Options
+	Origin    string            `json:"origin"`
+	Commit    string            `json:"commit"`
+	Enroll    string            `json:"enroll_url,omitempty"`
+	Pending   map[string]string `json:"pending"`
+	History   int               `json:"history"`
+	Accounts  map[string]string `json:"accounts"`
+	ServerNow time.Time         `json:"server_now"`
+}
+
+// clock is real time plus an offset the tests move.
+type clock struct{ off atomic.Int64 }
+
+func (c *clock) Now() time.Time { return time.Now().Add(time.Duration(c.off.Load())) }
+
+// stack is one seeded moose-email plus moose-approver on one origin.
+type stack struct {
+	opts   Options
+	origin string
+	dir    string
+	clk    *clock
+
+	emailSt estore.Store
+	apprSt  *store.Store
+	secret  []byte
+	guard   *session.Guard
+	auth    *webauthntest.Authenticator
+	client  *api.Client
+	handler http.Handler
+	closers []func()
+
+	mu      sync.Mutex
+	pending map[string]string
+	history int
+	enroll  string
+}
+
+func (s *stack) Close() {
+	for i := len(s.closers) - 1; i >= 0; i-- {
+		s.closers[i]()
+	}
+	_ = os.RemoveAll(s.dir)
+}
+
+type handlerTransport struct{ h http.Handler }
+
+func (t handlerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	rec := httptest.NewRecorder()
+	t.h.ServeHTTP(rec, r)
+	return rec.Result(), nil
+}
+
+// approverBridge is the connect page's view of the approver, in process.
+type approverBridge struct{ sendflow.ConnectApprover }
+
+func newStack(opts Options, origin string) (*stack, error) {
+	if opts.Providers == "" {
+		opts.Providers = "google"
+	}
+	if opts.Corpus == "" {
+		opts.Corpus = "small"
+	}
+	if opts.Providers != "google" && opts.Providers != "google,microsoft" {
+		return nil, fmt.Errorf("providers %q: want google or google,microsoft", opts.Providers)
+	}
+	dir, err := os.MkdirTemp("", "moose-webfixture-")
+	if err != nil {
+		return nil, err
+	}
+	s := &stack{opts: opts, origin: origin, dir: dir, clk: &clock{}, pending: map[string]string{}}
+	fail := func(err error) (*stack, error) { s.Close(); return nil, err }
+
+	eb, err := sqlite.Open(context.Background(), filepath.Join(dir, "email.db"))
+	if err != nil {
+		return fail(err)
+	}
+	s.closers = append(s.closers, func() { _ = eb.Close() })
+	ab, err := sqlite.Open(context.Background(), filepath.Join(dir, "approver.db"))
+	if err != nil {
+		return fail(err)
+	}
+	s.closers = append(s.closers, func() { _ = ab.Close() })
+
+	key := make([]byte, 32)
+	_, _ = rand.Read(key)
+	seal, err := envelope.NewLocal(key)
+	if err != nil {
+		return fail(err)
+	}
+	s.emailSt = estore.NewWithClock(eb, s.clk.Now)
+	s.apprSt = store.NewWithClock(ab, seal, s.clk.Now)
+	signer, err := receipt.GenerateLocalSigner()
+	if err != nil {
+		return fail(err)
+	}
+	pub, _ := signer.PublicKeyPEM()
+	s.secret = []byte(strings.Repeat("fixture-secret-", 4))
+
+	u := origin[strings.Index(origin, "://")+3:]
+	rpID := strings.Split(u, ":")[0]
+	wa, err := webauthn.New(webauthn.Config{RPID: rpID, Origin: origin}, s.apprSt, s.clk.Now)
+	if err != nil {
+		return fail(err)
+	}
+	mgr, err := session.NewManager(s.secret)
+	if err != nil {
+		return fail(err)
+	}
+	mgr.Now = s.clk.Now
+	s.guard = &session.Guard{Manager: mgr, Revocations: session.StoreRevocations{Store: s.emailSt}, Insecure: true, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	s.auth = webauthntest.New(rpID, origin)
+
+	bundle, err := webui.Embedded()
+	if err != nil {
+		return fail(err)
+	}
+
+	apiSrv := (&api.Server{Store: s.apprSt, Owner: owner, BaseURL: origin, Secret: s.secret, Now: s.clk.Now}).Handler()
+	s.client = &api.Client{BaseURL: origin, Secret: s.secret, Now: s.clk.Now, HTTP: &http.Client{Transport: handlerTransport{apiSrv}}}
+
+	adapters := []connect.Adapter{connecttest.Google("pat@example.com")}
+	if opts.Providers == "google,microsoft" {
+		adapters = append(adapters, connecttest.NewMicrosoft(connect.Profile{Address: "pat@contoso.example", ProviderUID: msWorkUID}))
+	}
+	cs, err := connect.New(connect.Deps{
+		Store: s.emailSt, Seal: seal, Adapters: adapters, BaseURL: origin, InsecureCookies: true,
+		Approver: approverBridge{sendflow.ConnectApprover{Approver: s.client}}, Auth: connect.SessionAuth{Guard: s.guard},
+		Guard: s.guard, ServiceSecret: s.secret, CalendarEnabled: true, Now: s.clk.Now, Bundle: bundle,
+	})
+	if err != nil {
+		return fail(err)
+	}
+	oa, err := oauthas.New(oauthas.Deps{
+		Store: s.emailSt, Seal: seal, Approver: s.client, ReceiptKey: pub, RPID: rpID, Owner: owner,
+		BaseURL: origin, InsecureCookies: true, Guard: s.guard, Now: s.clk.Now,
+	})
+	if err != nil {
+		return fail(err)
+	}
+
+	mux := http.NewServeMux()
+	mux.Handle("GET /assets/{name}", bundle.Assets())
+	mux.Handle(api.Prefix, apiSrv)
+	mux.Handle(connect.Prefix, cs.Handler())
+	oah := oa.Handler()
+	for _, p := range []string{oauthas.LoginPath, oauthas.LoginPollPath, oauthas.LoginContinuePath} {
+		mux.Handle("GET "+p, oah)
+	}
+	mux.Handle("/approve/", (&pages.Server{
+		Store: s.apprSt, WebAuthn: wa, Signer: signer, RPID: rpID, Origin: origin, Owner: owner,
+		Guard: s.guard, Bundle: bundle, InsecureCookies: true, Now: s.clk.Now, PollInterval: 50 * time.Millisecond,
+	}).Handler())
+	s.handler = s.guard.Middleware(mux)
+
+	if err := s.seed(); err != nil {
+		return fail(err)
+	}
+	return s, nil
+}
+
+// ---- in process requests ----
+
+type reply struct {
+	Code int
+	Body []byte
+	Hdr  http.Header
+}
+
+func (s *stack) do(method, path string, body any, cookies ...*http.Cookie) reply {
+	var rd io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	}
+	r := httptest.NewRequest(method, s.origin+path, rd)
+	if method == http.MethodPost {
+		r.Header.Set("Origin", s.origin)
+		r.Header.Set("Content-Type", "application/json")
+	}
+	for _, c := range cookies {
+		r.AddCookie(c)
+	}
+	rec := httptest.NewRecorder()
+	s.handler.ServeHTTP(rec, r)
+	return reply{rec.Code, rec.Body.Bytes(), rec.Header()}
+}
+
+func (s *stack) enrollPasskey() error {
+	tok := store.NewToken()
+	if err := s.apprSt.CreateEnrollToken(context.Background(), store.EnrollToken{Hash: store.Hash(tok), Owner: owner, Expires: s.clk.Now().Add(store.EnrollTTL)}); err != nil {
+		return err
+	}
+	begin := s.do(http.MethodPost, "/approve/register/"+tok+"/begin", nil)
+	if begin.Code != http.StatusOK {
+		return fmt.Errorf("register begin: %d %s", begin.Code, begin.Body)
+	}
+	var creation protocol.CredentialCreation
+	if err := json.Unmarshal(begin.Body, &creation); err != nil {
+		return err
+	}
+	fin := s.do(http.MethodPost, "/approve/register/"+tok+"/finish", json.RawMessage(s.auth.Register(&creation)))
+	if fin.Code != http.StatusOK {
+		return fmt.Errorf("register finish: %d %s", fin.Code, fin.Body)
+	}
+	return nil
+}
+
+// decide runs a request's passkey ceremony in process with the software passkey.
+func (s *stack) decide(id, sha, action, confirmFrom string) error {
+	body := map[string]any{"action": action, "drop": []string{}, "items": []map[string]string{{"id": id, "payload_sha256": sha}}}
+	if action == "approve" && confirmFrom != "" {
+		body["confirm_from"] = []string{confirmFrom}
+	}
+	begin := s.do(http.MethodPost, "/approve/r/"+id+"/begin", body)
+	if begin.Code != http.StatusOK {
+		return fmt.Errorf("begin %s: %d %s", id, begin.Code, begin.Body)
+	}
+	var ca protocol.CredentialAssertion
+	if err := json.Unmarshal(begin.Body, &ca); err != nil {
+		return err
+	}
+	fin := s.do(http.MethodPost, "/approve/r/"+id+"/finish", json.RawMessage(s.auth.Assert(&ca)))
+	if fin.Code != http.StatusOK {
+		return fmt.Errorf("finish %s: %d %s", id, fin.Code, fin.Body)
+	}
+	return nil
+}
+
+// assert answers a browser's WebAuthn request options with the software passkey,
+// in the shape the page's script decodes.
+func (s *stack) assert(options json.RawMessage) ([]byte, error) {
+	var o struct {
+		PublicKey struct {
+			Challenge string `json:"challenge"`
+		} `json:"publicKey"`
+	}
+	if err := json.Unmarshal(options, &o); err != nil || o.PublicKey.Challenge == "" {
+		return nil, fmt.Errorf("no challenge in the options")
+	}
+	ch, err := base64.RawURLEncoding.DecodeString(o.PublicKey.Challenge)
+	if err != nil {
+		return nil, err
+	}
+	return s.auth.AssertChallenge(ch), nil
+}
+
+func (s *stack) info(commit string) Info {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := map[string]string{}
+	for k, v := range s.pending {
+		p[k] = v
+	}
+	accts := map[string]string{}
+	for _, a := range fixtureAccounts(s.opts.Providers == "google,microsoft") {
+		accts[a.ID] = a.Address
+	}
+	return Info{Options: s.opts, Origin: s.origin, Commit: commit, Enroll: s.enroll, Pending: p, History: s.history, Accounts: accts, ServerNow: s.clk.Now()}
+}
+
+func outcomeBody(state string, seq int64) api.OutcomeBody {
+	if seq == 0 {
+		seq = 1
+	}
+	return api.OutcomeBody{State: state, Seq: seq}
+}

@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Run a command in the pinned Playwright image (Chromium, WebKit and their system
+# libraries, plus node). The repo is mounted at /src and the working directory
+# is test/web, where @playwright/test is installed. Nothing here is installed on
+# the host.
+#
+#   ./scripts/playwright npm ci            # needs MOOSE_PLAYWRIGHT_NETWORK=1
+#   ./scripts/playwright npx playwright test --project chromium-google
+#
+# The browsers talk only to the fixture stack the config starts on loopback, so
+# the container has no network unless MOOSE_PLAYWRIGHT_NETWORK=1 (npm ci).
+# MOOSE_* variables other than MOOSE_PLAYWRIGHT_* pass through (the commit label
+# on screenshots, MOOSE_E2E_*).
+set -euo pipefail
+
+PW_IMAGE="${MOOSE_PLAYWRIGHT_IMAGE:-mcr.microsoft.com/playwright:v1.49.1-noble@sha256:70e367e0cbf60340a5b5fd562f6247a34eb3196efab9f88a3dd56482d9fe09d2}"
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+env_args=()
+while IFS= read -r v; do
+  env_args+=(-e "$v=${!v}")
+done < <(compgen -e | grep '^MOOSE_' | grep -v '^MOOSE_PLAYWRIGHT_' || true)
+
+net=(--network none)
+if [[ "${MOOSE_PLAYWRIGHT_NETWORK:-}" == "1" ]]; then net=(); fi
+
+exec docker run --rm --init --ipc=host \
+  -u "$(id -u):$(id -g)" \
+  -v "$repo:/src" \
+  -w /src/test/web \
+  -e HOME=/tmp \
+  -e CI="${CI:-}" \
+  -e npm_config_update_notifier=false \
+  -e npm_config_fund=false \
+  -e npm_config_audit=false \
+  ${env_args[@]+"${env_args[@]}"} \
+  ${net[@]+"${net[@]}"} \
+  "$PW_IMAGE" "$@"

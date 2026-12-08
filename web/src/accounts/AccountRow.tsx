@@ -155,7 +155,7 @@ export function AccountRow({ account, entry, presets, csrf, onChange }: Props) {
             {account.capabilities.map((c: Capability) => (
               <li key={c.id} className="cap" data-state={c.state}>
                 <div className="cap-text">
-                  <h3>{CAP_TITLE[c.id]}</h3>
+                  <h2>{CAP_TITLE[c.id]}</h2>
                   <p className={`cap-summary ${GOOD.has(c.state) ? "ok" : BAD.has(c.state) ? "bad" : ""}`}>
                     <StateMark state={c.state} /> {c.summary}
                   </p>
@@ -184,7 +184,7 @@ export function AccountRow({ account, entry, presets, csrf, onChange }: Props) {
           <p className="muted last-used">{account.last_used}</p>
 
           <section className="danger" aria-labelledby={`${uid}-danger`}>
-            <h3 id={`${uid}-danger`}>Disconnect</h3>
+            <h2 id={`${uid}-danger`}>Disconnect</h2>
             {account.can_disconnect ? (
               <>
                 <p className="muted">

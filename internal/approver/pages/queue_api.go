@@ -172,6 +172,10 @@ type historyItem struct {
 
 func (s *Server) historyItem(r *http.Request, e store.HistoryEntry, now time.Time) (historyItem, error) {
 	it := historyItem{HistoryEntry: e, ContentUntil: s.Store.ContentUntil(e).UTC()}
+	// A request that lapsed before the sweep wrote that down is history as expired.
+	if e.Status == store.StatusPending && !now.Before(e.Expires) {
+		it.Status = store.StatusExpired
+	}
 	if !now.Before(it.ContentUntil) {
 		return it, nil
 	}
@@ -196,6 +200,14 @@ func (s *Server) historyItem(r *http.Request, e store.HistoryEntry, now time.Tim
 
 func notWorkspace(e store.HistoryEntry) bool { return e.Kind != api.KindDashboardSession }
 
+// decided keeps what History is for: a request that was approved, denied or
+// expired. One still waiting for the owner is in the Pending tab, not here.
+func decided(now time.Time) func(store.HistoryEntry) bool {
+	return func(e store.HistoryEntry) bool {
+		return notWorkspace(e) && (e.Status != store.StatusPending || !now.Before(e.Expires))
+	}
+}
+
 // apiHistory pages through decided requests, newest first.
 func (s *Server) apiHistory(w http.ResponseWriter, r *http.Request) {
 	if !s.apiAuth(w, r) {
@@ -206,7 +218,7 @@ func (s *Server) apiHistory(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusBadRequest, "bad_cursor", "")
 		return
 	}
-	entries, next, err := s.Store.HistoryPage(r.Context(), s.Owner, cursor, historyPage, notWorkspace)
+	entries, next, err := s.Store.HistoryPage(r.Context(), s.Owner, cursor, historyPage, decided(s.now()))
 	if err != nil {
 		s.logf("history", err)
 		jsonErr(w, http.StatusInternalServerError, "internal", "")
@@ -231,7 +243,7 @@ func (s *Server) apiHistoryItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	e, err := s.Store.HistoryEntryByID(r.Context(), s.Owner, r.PathValue("id"))
-	if errors.Is(err, store.ErrNotFound) || (err == nil && !notWorkspace(e)) {
+	if errors.Is(err, store.ErrNotFound) || (err == nil && !decided(s.now())(e)) {
 		jsonErr(w, http.StatusNotFound, "not_found", "")
 		return
 	}

@@ -54,6 +54,8 @@ jobs:
           go-version-file: go.mod
       - name: Approver pages (axe-core in browserless Chromium)
         run: make a11y-approver
+      - name: Workspace states, Google-only and microsoft.enabled (axe-core in browserless Chromium)
+        run: make a11y-web
 
   web:
     runs-on: ubuntu-latest
@@ -69,6 +71,49 @@ jobs:
         run: make web-test-matrix
       - name: npm license check
         run: make web-licenses
+
+  # The workspace in real browsers, against the seeded local stack
+  # (test/web/fixture): every flow, then the screenshot matrix. Playwright runs in
+  # the pinned image through scripts/playwright; the host needs only Docker.
+  web-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
+    env:
+      GO: go
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Flows, keyboard, forms, layout and p95 (Google-only and microsoft.enabled)
+        run: make e2e-web E2E_PROJECTS="${{ matrix.browser }}-google ${{ matrix.browser }}-microsoft"
+      - name: Screenshot matrix
+        if: ${{ !cancelled() }}
+        run: make screens E2E_PROJECTS="${{ matrix.browser }}-google ${{ matrix.browser }}-microsoft"
+      - name: Upload screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots-${{ matrix.browser }}-${{ github.sha }}
+          path: test/web/screenshots
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Upload the report, p95 results and failure traces
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-results-${{ matrix.browser }}-${{ github.sha }}
+          path: |
+            test/web/results
+            test/web/test-results
+          if-no-files-found: ignore
+          retention-days: 14
 
   terraform:
     runs-on: ubuntu-latest

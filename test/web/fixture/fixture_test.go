@@ -1,0 +1,253 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+const testOrigin = "http://localhost:8199"
+
+func newServer(t *testing.T, o Options) *Server {
+	t.Helper()
+	f := &Server{origin: testOrigin}
+	if err := f.reset(o); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.stack().Close() })
+	return f
+}
+
+type resp struct {
+	Code    int
+	Body    string
+	Cookies []*http.Cookie
+}
+
+func call(t *testing.T, f *Server, method, path string, body any, cookies ...*http.Cookie) resp {
+	t.Helper()
+	var rd io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	}
+	r := httptest.NewRequest(method, testOrigin+path, rd)
+	if method == http.MethodPost {
+		r.Header.Set("Origin", testOrigin)
+		r.Header.Set("Content-Type", "application/json")
+	}
+	for _, c := range cookies {
+		r.AddCookie(c)
+	}
+	rec := httptest.NewRecorder()
+	f.Handler().ServeHTTP(rec, r)
+	b, _ := io.ReadAll(rec.Result().Body)
+	return resp{rec.Code, string(b), rec.Result().Cookies()}
+}
+
+func signedIn(t *testing.T, f *Server) *http.Cookie {
+	t.Helper()
+	r := call(t, f, http.MethodGet, "/__fixture/session", nil)
+	for _, c := range r.Cookies {
+		if c.Name == "moose_ws" {
+			return c
+		}
+	}
+	t.Fatalf("no workspace cookie from /__fixture/session: %d %v", r.Code, r.Cookies)
+	return nil
+}
+
+func TestSmallCorpusSeedsPendingAndHistoryAndServesTheShellOnlyWhenSignedIn(t *testing.T) {
+	f := newServer(t, Options{Providers: "google", Corpus: "small", Enrolled: true})
+	inf := f.stack().info("test")
+	if len(inf.Pending) != 10 || inf.History != 14 {
+		t.Fatalf("seeded %d pending and %d history, want 10 and 14: %+v", len(inf.Pending), inf.History, inf)
+	}
+	if r := call(t, f, http.MethodGet, "/approve/queue", nil); r.Code != http.StatusUnauthorized || !strings.Contains(r.Body, `id="login"`) {
+		t.Fatalf("signed-out queue = %d, want 401 with the passkey sign-in:\n%.300s", r.Code, r.Body)
+	}
+	c := signedIn(t, f)
+	if r := call(t, f, http.MethodGet, "/approve/queue", nil, c); r.Code != 200 || !strings.Contains(r.Body, `<div id="root">`) {
+		t.Fatalf("signed-in queue = %d, want the workspace shell:\n%.300s", r.Code, r.Body)
+	}
+	var q struct {
+		Items []struct{ ID, State string } `json:"items"`
+	}
+	r := call(t, f, http.MethodGet, "/approve/queue/api/queue", nil, c)
+	if err := json.Unmarshal([]byte(r.Body), &q); err != nil || len(q.Items) != len(inf.Pending) {
+		t.Fatalf("queue API = %d, %v, %d items, want %d: %.200s", r.Code, err, len(q.Items), len(inf.Pending), r.Body)
+	}
+	var h struct {
+		Items []struct{ ID, Status string } `json:"items"`
+	}
+	r = call(t, f, http.MethodGet, "/approve/queue/api/history", nil, c)
+	if err := json.Unmarshal([]byte(r.Body), &h); err != nil || len(h.Items) != 14 {
+		t.Fatalf("history API = %d, %v, %d items, want the 14 decided requests and none of the pending: %.200s", r.Code, err, len(h.Items), r.Body)
+	}
+	for _, it := range h.Items {
+		if it.Status == "pending" {
+			t.Errorf("history lists a pending request: %+v", it)
+		}
+	}
+}
+
+func TestProvidersDecideWhichAccountsExist(t *testing.T) {
+	list := func(providers string) []string {
+		f := newServer(t, Options{Providers: providers, Corpus: "empty", Enrolled: true})
+		r := call(t, f, http.MethodGet, "/connect/api/accounts", nil, signedIn(t, f))
+		var out struct {
+			Accounts []struct{ ID, Provider string } `json:"accounts"`
+			Catalog  []struct {
+				ID, Availability string
+			} `json:"catalog"`
+		}
+		if err := json.Unmarshal([]byte(r.Body), &out); err != nil {
+			t.Fatalf("%v: %.200s", err, r.Body)
+		}
+		var ids []string
+		for _, a := range out.Accounts {
+			ids = append(ids, a.Provider+":"+a.ID)
+		}
+		for _, c := range out.Catalog {
+			ids = append(ids, "catalog:"+c.ID+"="+c.Availability)
+		}
+		return ids
+	}
+	g := strings.Join(list("google"), " ")
+	if strings.Contains(g, "microsoft:") || !strings.Contains(g, "catalog:microsoft=coming_soon") {
+		t.Errorf("a Google-only deployment must show Microsoft as coming soon with no Microsoft accounts: %s", g)
+	}
+	m := strings.Join(list("google,microsoft"), " ")
+	for _, want := range []string{"microsoft:acct-ms-work", "microsoft:acct-ms-personal", "catalog:microsoft=active"} {
+		if !strings.Contains(m, want) {
+			t.Errorf("a microsoft.enabled deployment lacks %q: %s", want, m)
+		}
+	}
+	if !strings.Contains(m, "catalog:proton=coming_soon") || !strings.Contains(g, "catalog:proton=coming_soon") {
+		t.Errorf("Proton is coming soon in both: %s | %s", g, m)
+	}
+}
+
+func TestResetBuildsAFreshStackAndDropsTheOldOne(t *testing.T) {
+	f := newServer(t, Options{Providers: "google", Corpus: "small", Enrolled: true})
+	c := signedIn(t, f)
+	first := f.stack().info("t").Pending["mail-dana-1"]
+	if err := f.reset(Options{Providers: "google", Corpus: "empty", Enrolled: true}); err != nil {
+		t.Fatal(err)
+	}
+	inf := f.stack().info("t")
+	if len(inf.Pending) != 0 || inf.History != 0 {
+		t.Fatalf("an empty corpus holds %d pending, %d history", len(inf.Pending), inf.History)
+	}
+	// The old session cookie still names the owner (same secret) but the old requests are gone.
+	if r := call(t, f, http.MethodGet, "/approve/r/"+first, nil); r.Code != http.StatusNotFound {
+		t.Fatalf("a request of the old stack = %d, want 404", r.Code)
+	}
+	if r := call(t, f, http.MethodGet, "/approve/queue/api/queue", nil, c); r.Code != http.StatusOK || strings.Contains(r.Body, first) {
+		t.Fatalf("queue after reset = %d %.200s", r.Code, r.Body)
+	}
+	if err := f.reset(Options{Providers: "nope"}); err == nil {
+		t.Fatal("an unknown provider set was accepted")
+	}
+	if f.stack() == nil || f.stack().opts.Corpus != "empty" {
+		t.Fatal("a refused reset replaced the running stack")
+	}
+}
+
+// The browser tests answer the page's WebAuthn request through this route, so
+// it has to produce an assertion the real sign-in ceremony verifies.
+func TestWebAuthnStandInSignsInThroughTheRealCeremony(t *testing.T) {
+	f := newServer(t, Options{Providers: "google", Corpus: "empty", Enrolled: true})
+	begin := call(t, f, http.MethodPost, "/approve/queue/login/begin", map[string]any{})
+	if begin.Code != http.StatusOK {
+		t.Fatalf("login begin = %d %s", begin.Code, begin.Body)
+	}
+	var opts struct {
+		PublicKey struct {
+			Challenge string `json:"challenge"`
+		} `json:"publicKey"`
+	}
+	if err := json.Unmarshal([]byte(begin.Body), &opts); err != nil || opts.PublicKey.Challenge == "" {
+		t.Fatalf("login options: %v %s", err, begin.Body)
+	}
+	signed := call(t, f, http.MethodPost, "/__fixture/webauthn", json.RawMessage(begin.Body))
+	if signed.Code != http.StatusOK {
+		t.Fatalf("stand-in = %d %s", signed.Code, signed.Body)
+	}
+	fin := call(t, f, http.MethodPost, "/approve/queue/login/finish", json.RawMessage(signed.Body))
+	if fin.Code != http.StatusOK {
+		t.Fatalf("login finish = %d %s", fin.Code, fin.Body)
+	}
+	var got bool
+	for _, c := range fin.Cookies {
+		got = got || (c.Name == "moose_ws" && c.Value != "")
+	}
+	if !got {
+		t.Fatal("a verified passkey assertion did not start a workspace session")
+	}
+	// A challenge nobody issued is not signed into a session.
+	bad := call(t, f, http.MethodPost, "/__fixture/webauthn", map[string]any{"publicKey": map[string]string{"challenge": "AAAA"}})
+	if fin := call(t, f, http.MethodPost, "/approve/queue/login/finish", json.RawMessage(bad.Body)); fin.Code == http.StatusOK {
+		t.Fatalf("an assertion over a challenge the server never issued was accepted: %s", fin.Body)
+	}
+}
+
+func TestControlRoutesDecideAdvanceAndReportOutcomes(t *testing.T) {
+	f := newServer(t, Options{Providers: "google", Corpus: "small", Enrolled: true})
+	c := signedIn(t, f)
+	id := f.stack().info("t").Pending["mail-dana-2"]
+	if r := call(t, f, http.MethodPost, "/__fixture/decide?id="+id+"&action=approve", nil); r.Code != http.StatusNoContent {
+		t.Fatalf("decide = %d %s", r.Code, r.Body)
+	}
+	if r := call(t, f, http.MethodPost, "/__fixture/decide?id="+id+"&action=deny", nil); r.Code != http.StatusConflict {
+		t.Fatalf("deciding twice = %d, want 409", r.Code)
+	}
+	if r := call(t, f, http.MethodPost, "/__fixture/outcome?id="+id+"&state=sent", nil); r.Code != http.StatusNoContent {
+		t.Fatalf("outcome = %d %s", r.Code, r.Body)
+	}
+	r := call(t, f, http.MethodGet, "/approve/queue/api/history", nil, c)
+	if !strings.Contains(r.Body, `"outcome":"sent"`) || !strings.Contains(r.Body, id) {
+		t.Fatalf("history does not show the sent outcome of %s: %.300s", id, r.Body)
+	}
+	other := f.stack().info("t").Pending["mail-studio-2"]
+	call(t, f, http.MethodPost, "/__fixture/advance?seconds=960", nil)
+	if r := call(t, f, http.MethodGet, "/approve/queue/api/queue", nil, c); strings.Contains(r.Body, other) {
+		t.Fatalf("a request past its 15 minutes is still offered: %.200s", r.Body)
+	}
+}
+
+func TestLargeCorpusHolds600DecidedRequestsSpreadOverTime(t *testing.T) {
+	if testing.Short() {
+		t.Skip("seeds 600 passkey ceremonies")
+	}
+	f := newServer(t, Options{Providers: "google,microsoft", Corpus: "large", Enrolled: true})
+	if n := f.stack().info("t").History; n != 600 {
+		t.Fatalf("history = %d, want 600", n)
+	}
+	c := signedIn(t, f)
+	seen, cursor := 0, ""
+	for {
+		r := call(t, f, http.MethodGet, "/approve/queue/api/history?cursor="+cursor, nil, c)
+		var p struct {
+			Items []struct {
+				Created string `json:"created"`
+			} `json:"items"`
+			Next string `json:"next_cursor"`
+		}
+		if err := json.Unmarshal([]byte(r.Body), &p); err != nil {
+			t.Fatal(err)
+		}
+		seen += len(p.Items)
+		if p.Next == "" {
+			break
+		}
+		cursor = p.Next
+	}
+	if seen != 600 {
+		t.Fatalf("paged %d history items, want 600", seen)
+	}
+}

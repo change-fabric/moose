@@ -1,0 +1,15 @@
+{
+  "name": "moose-web-e2e",
+  "private": true,
+  "version": "0.0.0",
+  "license": "MIT",
+  "description": "Browser tests for the moose workspace: Playwright in the pinned container, against test/web/fixture.",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.49.1",
+    "@types/node": "22.10.2",
+    "typescript": "5.7.2"
+  }
+}
