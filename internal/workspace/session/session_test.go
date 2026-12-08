@@ -411,3 +411,37 @@ func TestPendingRevocationRetryableUntilAbsoluteExpiry(t *testing.T) {
 		t.Fatal("the pending revocation was not retried hours later")
 	}
 }
+
+// The known limit: a failed sign-out with no retry leaves a copied cookie
+// accepted (renewing as it goes) until the absolute limit, then refused.
+func TestUnretriedSignOutCopyLivesToAbsoluteExpiry(t *testing.T) {
+	m, c := newManager(t)
+	revs := &fakeRevs{rows: map[string]time.Time{}, down: true}
+	g := &session.Guard{Manager: m, Revocations: revs}
+	_, v, _ := m.Mint("pat")
+	r := httptest.NewRequest(http.MethodPost, "/", nil)
+	r.AddCookie(&http.Cookie{Name: session.CookieName, Value: v})
+	_ = g.SignOut(httptest.NewRecorder(), r)
+	revs.down = false
+	copyValue := v
+	for elapsed := time.Duration(0); elapsed < session.AbsoluteTTL-session.IdleTTL; elapsed += session.IdleTTL / 2 {
+		c.advance(session.IdleTTL / 2)
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.AddCookie(&http.Cookie{Name: session.CookieName, Value: copyValue})
+		w := httptest.NewRecorder()
+		if _, err := g.Authenticate(w, req); err != nil {
+			t.Fatalf("copy refused after %v: %v", elapsed, err)
+		}
+		for _, k := range w.Result().Cookies() {
+			if k.Name == session.CookieName {
+				copyValue = k.Value
+			}
+		}
+	}
+	c.advance(session.AbsoluteTTL)
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.AddCookie(&http.Cookie{Name: session.CookieName, Value: copyValue})
+	if _, err := g.Authenticate(httptest.NewRecorder(), req); !errors.Is(err, session.ErrExpired) {
+		t.Fatalf("copy after the absolute limit: err = %v, want ErrExpired", err)
+	}
+}
