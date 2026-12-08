@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Generate a fresh HMAC signing secret for one agent-inbox party and store it
+# in Secrets Manager. The value goes from AWS's own generator to a 0600 temp
+# file to put-secret-value; it is never printed, and never in argv.
+# Then cycle the Lambda so it reloads secrets on its next cold start.
+#
+# Usage: scripts/agent-inbox-rotate <party> [profile] [region]
+set -euo pipefail
+party="${1:?usage: agent-inbox-rotate <party> [profile] [region]}"
+profile="${2:-change-fabric}"
+region="${3:-us-east-1}"
+aws=(aws --profile "$profile" --region "$region")
+
+umask 077
+tmp="$(mktemp)"
+trap 'rm -f "$tmp"' EXIT
+"${aws[@]}" secretsmanager get-random-password --password-length 64 \
+  --exclude-punctuation --query RandomPassword --output text >"$tmp"
+"${aws[@]}" secretsmanager put-secret-value \
+  --secret-id "moose/agent-inbox/secret/$party" \
+  --secret-string "file://$tmp" --query Name --output text
+# Any config change forces new execution environments, which reload secrets.
+"${aws[@]}" lambda update-function-configuration --function-name moose-agent-inbox \
+  --description "secrets rotated $(date -u +%Y-%m-%dT%H:%M:%SZ)" --query LastModified --output text

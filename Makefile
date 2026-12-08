@@ -20,7 +20,7 @@ OTHER_CMDS := $(filter-out $(addprefix cmd/,$(SERVER_CMDS) $(SPIKE_CMDS)),$(wild
 GOLANGCI_IMAGE ?= golangci/golangci-lint:v2.15.0
 ALLOWED_LICENSES := MIT,BSD-2-Clause,BSD-3-Clause,Apache-2.0,ISC,MPL-2.0
 
-.PHONY: docs-check build test vet lint license-check test-store clean link-secrets up down logs ps lambda-drive lambda-email lambda-calendar lambda-approver lambda-sweeper approver-enroll a11y-approver relay-proxy tf-validate tf-plan e2e
+.PHONY: docs-check build test vet lint license-check test-store clean link-secrets up down logs ps lambda-drive lambda-email lambda-calendar lambda-approver lambda-sweeper lambda-agent-inbox approver-enroll a11y-approver relay-proxy tf-validate tf-plan e2e
 
 build:
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o dist/ $(addprefix ./,$(OTHER_CMDS))
@@ -120,6 +120,13 @@ lambda-approver:
 	cd dist/lambda-approver && zip -q -X ../moose-approver.zip bootstrap moose.yaml
 
 # The attachment sweeper is a bare binary: no config file, it reads MOOSE_EMAIL_ATTACH_BUCKET.
+# The agent inbox is a bare binary configured by environment (deploy/terraform/agent-inbox).
+lambda-agent-inbox:
+	mkdir -p dist/lambda-agent-inbox
+	GOOS=linux GOARCH=arm64 CGO_ENABLED=0 $(GO) build -trimpath -tags lambda.norpc -o dist/lambda-agent-inbox/bootstrap ./cmd/moose-agent-inbox
+	rm -f dist/moose-agent-inbox.zip
+	cd dist/lambda-agent-inbox && zip -q -X ../moose-agent-inbox.zip bootstrap
+
 lambda-sweeper:
 	mkdir -p dist/lambda-sweeper
 	GOOS=linux GOARCH=arm64 CGO_ENABLED=0 $(GO) build -trimpath -tags lambda.norpc -ldflags "$(LDFLAGS_EMAIL)" -o dist/lambda-sweeper/bootstrap ./cmd/moose-attach-sweeper

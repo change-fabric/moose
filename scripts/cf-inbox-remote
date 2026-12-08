@@ -1,0 +1,131 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# cf-inbox-remote: client for the shared agent inbox (deploy/terraform/agent-inbox).
+# Stdlib only. Reads CF_INBOX_URL, CF_INBOX_PARTY and CF_INBOX_SECRET from the
+# environment, else from ./.env (or the file CF_INBOX_ENV_FILE names). Every
+# request is signed: hex HMAC-SHA256 of "METHOD|PATH|TS|hex(sha256(body))".
+#
+#   cf-inbox-remote whoami
+#   cf-inbox-remote send ROLE --subject S [--body-file F]   (body from stdin if no file)
+#   cf-inbox-remote poll ROLE [--since CURSOR] [--all]      (remembers the cursor per role)
+#   cf-inbox-remote doc get NAME [--out F]
+#   cf-inbox-remote doc put NAME FILE
+#   cf-inbox-remote version-check                            (compares against doc cf-min-version)
+
+require 'json'
+require 'net/http'
+require 'openssl'
+require 'uri'
+require 'fileutils'
+
+module CfInboxRemote
+  UPGRADE = 'brew update && brew upgrade change-fabric && change-fabric-install'
+  module_function
+
+  def config
+    file = ENV.fetch('CF_INBOX_ENV_FILE', '.env')
+    from_file = {}
+    if File.file?(file)
+      File.foreach(file) do |line|
+        next unless (m = line.match(/\A\s*(?:export\s+)?(CF_INBOX_[A-Z_]+)\s*=\s*(.*?)\s*\z/))
+
+        from_file[m[1]] = m[2].sub(/\A(['"])(.*)\1\z/, '\2')
+      end
+    end
+    %w[CF_INBOX_URL CF_INBOX_PARTY CF_INBOX_SECRET].to_h do |k|
+      v = ENV[k].to_s.empty? ? from_file[k] : ENV[k]
+      abort(JSON.generate(error: 'missing_config', key: k, hint: "set #{k} in .env or the environment")) if v.to_s.empty?
+      [k, v]
+    end
+  end
+
+  def sign(secret, method, path, ts, body)
+    OpenSSL::HMAC.hexdigest('SHA256', secret, [method, path, ts, OpenSSL::Digest::SHA256.hexdigest(body)].join('|'))
+  end
+
+  def request(method, path, body: '', query: nil)
+    c = config
+    uri = URI.join(c['CF_INBOX_URL'], path)
+    raise 'CF_INBOX_URL must be https' unless uri.scheme == 'https'
+
+    uri.query = URI.encode_www_form(query) if query && !query.empty?
+    ts = Time.now.to_i.to_s
+    req = Net::HTTP.const_get(method.capitalize).new(uri)
+    req['X-Inbox-Party'] = c['CF_INBOX_PARTY']
+    req['X-Inbox-Timestamp'] = ts
+    req['X-Inbox-Signature'] = sign(c['CF_INBOX_SECRET'], method, uri.path, ts, body)
+    req.body = body unless method == 'GET'
+    Net::HTTP.start(uri.host, uri.port, use_ssl: true, open_timeout: 10, read_timeout: 30) { |h| h.request(req) }
+  end
+
+  def check!(res)
+    return res if res.code.to_i.between?(200, 299)
+
+    warn res.body
+    exit 2
+  end
+
+  def cursor_file(role)
+    File.join(Dir.home, '.cf', 'inbox-remote', "#{role}.cursor")
+  end
+
+  def local_version
+    out = `brew list --versions change-fabric 2>/dev/null`.split.last
+    out.to_s.empty? ? nil : out
+  end
+
+  def run(argv)
+    case argv.shift
+    when 'whoami' then puts check!(request('GET', 'whoami')).body
+    when 'send'
+      role = argv.shift or abort('usage: send ROLE --subject S [--body-file F]')
+      opts = argv.each_slice(2).to_h
+      subject = opts['--subject'] or abort('--subject is required')
+      body = opts['--body-file'] ? File.read(opts['--body-file']) : $stdin.read
+      puts check!(request('POST', "messages/#{role}", body: JSON.generate(subject: subject, body: body))).body
+    when 'poll'
+      role = argv.shift or abort('usage: poll ROLE [--since C] [--all]')
+      all = argv.delete('--all')
+      opts = argv.each_slice(2).to_h
+      since = opts['--since'] || (all ? nil : (File.read(cursor_file(role)).strip if File.file?(cursor_file(role))))
+      res = JSON.parse(check!(request('GET', "messages/#{role}", query: since ? { since: since } : nil)).body)
+      FileUtils.mkdir_p(File.dirname(cursor_file(role)))
+      File.write(cursor_file(role), res['cursor'].to_s) unless res['cursor'].to_s.empty?
+      puts JSON.pretty_generate(res)
+    when 'doc'
+      verb = argv.shift
+      name = argv.shift or abort('usage: doc get|put NAME')
+      if verb == 'get'
+        res = check!(request('GET', "docs/#{name}"))
+        warn "#{name} version #{res['X-Doc-Version']} by #{res['X-Doc-Updated-By']} at #{res['X-Doc-Updated']}"
+        out = argv.each_slice(2).to_h['--out']
+        out ? File.write(out, res.body) : $stdout.write(res.body)
+      elsif verb == 'put'
+        file = argv.shift or abort('usage: doc put NAME FILE')
+        puts check!(request('PUT', "docs/#{name}", body: File.binread(file))).body
+      else
+        abort('usage: doc get|put NAME')
+      end
+    when 'version-check'
+      res = request('GET', 'docs/cf-min-version')
+      abort(JSON.generate(error: 'no_min_version')) if res.code == '404'
+      min = check!(res).body.strip
+      local = local_version
+      if local.nil?
+        puts JSON.generate(status: 'unknown', min: min, hint: 'change-fabric not installed via Homebrew', upgrade: UPGRADE)
+        exit 1
+      elsif Gem::Version.new(local) < Gem::Version.new(min)
+        puts JSON.generate(status: 'behind', local: local, min: min, upgrade: UPGRADE)
+        exit 1
+      else
+        puts JSON.generate(status: 'ok', local: local, min: min)
+      end
+    else
+      puts File.read(__FILE__).lines.grep(/\A#   /).join
+      exit 1
+    end
+  end
+end
+
+CfInboxRemote.run(ARGV.dup) if $PROGRAM_NAME == __FILE__
