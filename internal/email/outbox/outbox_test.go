@@ -390,3 +390,35 @@ func TestSweepWindowSkipsIneligibleRowsFirst(t *testing.T) {
 		t.Fatalf("sweep = %+v, %v; want the due row pushed past 205 waiting ones", rep, err)
 	}
 }
+
+// blockingPush waits for its context, like an approver that does not answer.
+type blockingPush struct{}
+
+func (blockingPush) PushOutcome(ctx context.Context, _ string, _ api.OutcomeBody) (api.OutcomeResponse, error) {
+	<-ctx.Done()
+	return api.OutcomeResponse{}, ctx.Err()
+}
+
+// An inline drain has a total budget: a slow approver costs a send call at
+// most that long, and the row stays for the sweeper with its attempt recorded.
+func TestDrainIsBoundedByItsBudget(t *testing.T) {
+	st, _ := newStore(t)
+	ledger(t, st, "apr_1")
+	r := &outbox.Runner{Store: st, Push: blockingPush{}, Now: func() time.Time { return t0 }, Budget: 50 * time.Millisecond}
+	start := time.Now()
+	r.Drain(ctx, "apr_1", 2)
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("drain took %v with a 50ms budget", d)
+	}
+	rows, _ := st.ListOutbox(ctx)
+	if len(rows) != 2 {
+		t.Fatalf("rows = %+v, want both kept for the sweeper", rows)
+	}
+	first, _ := st.GetOutbox(ctx, "apr_1", 1)
+	if first.Attempts != 1 {
+		t.Errorf("the timed-out attempt was not recorded: %+v", first)
+	}
+	if outbox.InlineBudget >= 10*time.Second {
+		t.Errorf("the default inline budget %v leaves no time to return a send status", outbox.InlineBudget)
+	}
+}

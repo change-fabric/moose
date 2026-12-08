@@ -23,6 +23,12 @@ import (
 // requests created after Deploy 1 to a pre-redesign binary is unsupported,
 // because that binary reads Request.Payload and new rows no longer carry it.
 
+// MaxContentBytes bounds payload plus preview in one sealed history row, so the
+// item stays under DynamoDB's 400 KB limit with the seal's overhead. The create
+// endpoint enforces it for new requests; the migration applies it to old rows,
+// keeping the payload and dropping the preview when both cannot fit.
+const MaxContentBytes = 300_000
+
 // maxTransactOps is DynamoDB's limit on one TransactWriteItems call.
 const maxTransactOps = 100
 
@@ -378,7 +384,10 @@ type MigrationReport struct {
 	Scanned int // request rows examined
 	Legacy  int // rows that still held an unsealed payload
 	Sealed  int // legacy rows whose content moved to a history content row
-	Dropped int // legacy rows whose content was past content_days and was dropped
+	Dropped int // legacy rows whose content was past content_days or too large to seal, and was dropped
+	// Trimmed counts sealed rows whose preview was too large to keep beside the
+	// payload and was dropped, so the plaintext still leaves the request row.
+	Trimmed int
 }
 
 // MigrateRequestContent seals the content of every legacy request row (one that
@@ -409,7 +418,7 @@ func (s *Store) MigrateRequestContent(ctx context.Context, dry bool) (MigrationR
 		return rep, err
 	}
 	for _, id := range ids {
-		sealedRow, dropped, err := s.migrateOne(ctx, id)
+		sealedRow, dropped, trimmed, err := s.migrateOne(ctx, id)
 		if err != nil {
 			return rep, fmt.Errorf("migrate %s: %w", id, err)
 		}
@@ -419,11 +428,14 @@ func (s *Store) MigrateRequestContent(ctx context.Context, dry bool) (MigrationR
 		case sealedRow:
 			rep.Sealed++
 		}
+		if trimmed {
+			rep.Trimmed++
+		}
 	}
 	return rep, nil
 }
 
-func (s *Store) migrateOne(ctx context.Context, id string) (sealedRow, dropped bool, err error) {
+func (s *Store) migrateOne(ctx context.Context, id string) (sealedRow, dropped, trimmed bool, err error) {
 	err = retry(func() (bool, error) {
 		l, err := s.load(ctx, id)
 		if err != nil {
@@ -450,12 +462,24 @@ func (s *Store) migrateOne(ctx context.Context, id string) (sealedRow, dropped b
 			if next.AccountColor == "" && next.AccountColorIndex == 0 {
 				next.AccountColor, next.AccountPattern, next.AccountColorIndex = previewLook(preview)
 			}
-			op, err := s.contentOp(ctx, r, r.Payload, preview)
-			if err != nil {
-				return false, err
+			trimmed = false
+			switch {
+			case len(r.Payload) > MaxContentBytes:
+				// Too large to seal in one item: the content is dropped like
+				// content past its retention, rather than failing the run with
+				// the plaintext still in the request row.
+				sealedRow, dropped = false, true
+			default:
+				if len(r.Payload)+len(preview) > MaxContentBytes {
+					preview, trimmed = nil, true
+				}
+				op, err := s.contentOp(ctx, r, r.Payload, preview)
+				if err != nil {
+					return false, err
+				}
+				ops = append(ops, op)
+				sealedRow, dropped = true, false
 			}
-			ops = append(ops, op)
-			sealedRow, dropped = true, false
 		} else {
 			sealedRow, dropped = false, true
 		}
@@ -467,7 +491,7 @@ func (s *Store) migrateOne(ctx context.Context, id string) (sealedRow, dropped b
 		}
 		return true, err
 	})
-	return sealedRow, dropped, err
+	return sealedRow, dropped, trimmed, err
 }
 
 // CountLegacyContent scans the table and returns the ids of request rows that

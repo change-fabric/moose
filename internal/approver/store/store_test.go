@@ -934,6 +934,38 @@ func TestMigrateRequestContentLeavesNoPlaintext(t *testing.T) {
 	})
 }
 
+// A legacy row whose payload and preview together cannot fit one item keeps its
+// payload sealed and drops the preview, so the plaintext still leaves the
+// request row instead of the run failing on the item size limit.
+func TestMigrateRequestContentTrimsOversizedPreview(t *testing.T) {
+	backends(t, func(t *testing.T, e env) {
+		ctx := context.Background()
+		now := e.clk.now()
+		r := mkReq("apr_big", "kbig", "email-send", now)
+		r.Payload = json.RawMessage(`{"account_id":"acc_1","owner":"pat","recipients":["` + payloadMarker + `"]}`)
+		big := `{"message":{"body":"` + strings.Repeat("x", store.MaxContentBytes+10_000) + `"}}`
+		if _, _, err := e.st.CreateRequest(ctx, r, []byte(big)); err != nil {
+			t.Fatal(err)
+		}
+		legacyFrom(t, e, "apr_big")
+		rep, err := e.st.MigrateRequestContent(ctx, false)
+		if err != nil || rep.Sealed != 1 || rep.Trimmed != 1 {
+			t.Fatalf("migration = %+v, %v; want sealed with the preview trimmed", rep, err)
+		}
+		assertNoMarker(t, e, "after the migration", payloadMarker)
+		row := mustGet(t, e, "apr_big")
+		if h, err := e.st.Hydrate(ctx, row); err != nil || !bytes.Contains(h.Payload, []byte(payloadMarker)) {
+			t.Fatalf("the payload must survive the trim: %q, %v", h.Payload, err)
+		}
+		if _, preview, err := e.st.HistoryContent(ctx, row); err != nil || len(preview) != 0 {
+			t.Fatalf("the oversized preview was kept: %d bytes, %v", len(preview), err)
+		}
+		if left, _ := e.st.CountLegacyContent(ctx); len(left) != 0 {
+			t.Fatalf("plaintext remains: %v", left)
+		}
+	})
+}
+
 func TestMigrateRequestContentIdempotent(t *testing.T) {
 	backends(t, func(t *testing.T, e env) {
 		ctx := context.Background()

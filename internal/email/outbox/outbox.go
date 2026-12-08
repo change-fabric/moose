@@ -31,6 +31,9 @@ const (
 	MaxDelay  = 6 * time.Hour
 	// maxSweep bounds the rows one sweep pass pushes.
 	maxSweep = 200
+	// InlineBudget is the default total time one Drain may spend. The email
+	// Lambda has 29 seconds and a send may already have used 20 of them.
+	InlineBudget = 3 * time.Second
 )
 
 // Runner pushes outbox rows.
@@ -39,6 +42,10 @@ type Runner struct {
 	Push  Pusher
 	Now   func() time.Time
 	Log   *slog.Logger
+	// Budget bounds one inline Drain in total, so a slow approver cannot eat
+	// the time a send call needs to return its status; zero means InlineBudget.
+	// What is left waits for the sweeper.
+	Budget time.Duration
 	// Alarm raises the operator alarm; nil logs the error-level alarm line.
 	Alarm func(event string, args ...any)
 }
@@ -104,7 +111,16 @@ func (r *Runner) Drain(ctx context.Context, requestID string, upTo int64) {
 	if r == nil || r.Store == nil || r.Push == nil {
 		return
 	}
+	budget := r.Budget
+	if budget <= 0 {
+		budget = InlineBudget
+	}
+	ctx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
 	for seq := int64(0); seq <= upTo; seq++ {
+		if ctx.Err() != nil {
+			return // out of budget: the sweeper pushes the rest
+		}
 		row, err := r.Store.GetOutbox(ctx, requestID, seq)
 		if errors.Is(err, store.ErrNotFound) {
 			continue
@@ -118,7 +134,7 @@ func (r *Runner) Drain(ctx context.Context, requestID string, upTo int64) {
 			r.fail(ctx, row, perr)
 			return
 		}
-		if err := r.Store.DeleteOutbox(ctx, requestID, seq); err != nil {
+		if err := r.Store.DeleteOutbox(context.WithoutCancel(ctx), requestID, seq); err != nil {
 			r.logf("delete a pushed row", "request", requestID, "seq", seq, "err", err.Error())
 			return
 		}
@@ -131,7 +147,7 @@ func (r *Runner) fail(ctx context.Context, row store.OutboxRow, err error) {
 	row.Attempts++
 	row.Next = r.now().Add(Delay(row.Attempts))
 	r.logf("push failed, will retry", "request", row.RequestID, "seq", row.Seq, "state", row.State, "attempts", row.Attempts, "err", err.Error())
-	if perr := r.Store.PutOutbox(ctx, row); perr != nil {
+	if perr := r.Store.PutOutbox(context.WithoutCancel(ctx), row); perr != nil {
 		r.logf("record a failed attempt", "request", row.RequestID, "seq", row.Seq, "err", perr.Error())
 	}
 }
