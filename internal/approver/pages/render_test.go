@@ -118,3 +118,22 @@ func TestUntrustedBodyEscaped(t *testing.T) {
 		}
 	}
 }
+
+// The inline script reads the attributes the template writes and sends them
+// on begin under the names the server reads.
+func TestScriptEchoesRenderedAttributesOnBegin(t *testing.T) {
+	for _, want := range []string{
+		"main.dataset.id", "main.dataset.sha", `.batch-item[data-id]`, "el.dataset.sha",
+		"payload_sha256: ", "items: rendered()", "body.confirm_from = [main.dataset.from]",
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("the page script lacks %q", want)
+		}
+	}
+	body := page(t, fixtures(t)["batch"])
+	for _, want := range []string{`id="main"`, `data-id="apr_batch"`, `data-from="acc_work"`, `class="batch-item" data-id="apr_batch_one"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the page lacks %q, which the script reads", want)
+		}
+	}
+}
