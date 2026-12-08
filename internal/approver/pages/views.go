@@ -216,6 +216,8 @@ type pageView struct {
 	Expires   string
 	Notice    string
 	Groups    []queueGroup
+	// SignOutPending shows "Sign-out not finished" with Retry on the sign-in.
+	SignOutPending bool
 	// Continue is where a sign-in approval forwards once approved.
 	Continue string
 }
@@ -342,8 +344,8 @@ var pageTmpl = template.Must(template.New("page").Funcs(funcs).Parse(`{{define "
 {{if eq .Body "batch"}}<div class="card"><h2>Messages in this batch</h2><p class="note">Untick a message to leave it out. Each message is sent on its own, within the account's hourly limit.</p>
 {{range .Items}}<div class="batch-item"><label class="item"><input type="checkbox" name="drop-item" value="{{.ID}}" checked><span>Include this message</span></label>{{template "send" .Send}}</div>{{end}}</div>{{end}}
 {{if eq .Body "register"}}<div class="card"><p>Create the passkey that approves requests for {{.Account}}. This link works once and expires soon.</p><div class="actions"><button id="register" type="button" class="primary">Create passkey</button></div><p id="status" class="status" role="status" aria-live="polite"></p></div>{{end}}
-{{if eq .Body "login"}}<div class="card"><p>Sign in with your passkey to see pending approvals.</p><div class="actions"><button id="login" type="button" class="primary">Sign in with passkey</button></div><p id="status" class="status" role="status" aria-live="polite"></p></div>{{end}}
-{{if eq .Body "queue"}}{{range .Groups}}<section class="card group" aria-labelledby="g{{.N}}"><h2 id="g{{.N}}">{{if .HasAccount}}<span class="swatch pc{{.Swatch}}" aria-hidden="true"></span>{{end}}{{.Title}}</h2>{{if .Address}}<p class="note">{{.Address}} &middot; {{.ColorName}}</p>{{end}}<ul class="plain">{{range .Rows}}<li><a href="{{.URL}}">{{.Label}}</a> <span class="note">{{if .Detail}}{{.Detail}} &middot; {{end}}{{.Age}}</span></li>{{end}}</ul></section>{{else}}<div class="card"><p>Nothing is waiting for approval.</p></div>{{end}}{{end}}
+{{if eq .Body "login"}}{{if .SignOutPending}}<div class="card"><h2>Sign-out not finished</h2><p role="alert">moose could not record your sign-out, so it is not complete. This browser is already treated as signed out, and moose will keep retrying. Press Retry to try now.</p><div class="actions"><button id="signout-retry" type="button">Retry sign out</button></div></div>{{end}}<div class="card"><p>Sign in with your passkey to see pending approvals.</p><div class="actions"><button id="login" type="button" class="primary">Sign in with passkey</button></div><p id="status" class="status" role="status" aria-live="polite"></p></div>{{end}}
+{{if eq .Body "queue"}}{{range .Groups}}<section class="card group" aria-labelledby="g{{.N}}"><h2 id="g{{.N}}">{{if .HasAccount}}<span class="swatch pc{{.Swatch}}" aria-hidden="true"></span>{{end}}{{.Title}}</h2>{{if .Address}}<p class="note">{{.Address}} &middot; {{.ColorName}}</p>{{end}}<ul class="plain">{{range .Rows}}<li><a href="{{.URL}}">{{.Label}}</a> <span class="note">{{if .Detail}}{{.Detail}} &middot; {{end}}{{.Age}}</span></li>{{end}}</ul></section>{{else}}<div class="card"><p>Nothing is waiting for approval.</p></div>{{end}}<div class="actions"><button id="signout" type="button">Sign out</button></div><p id="status" class="status" role="status" aria-live="polite"></p>{{end}}
 {{if .Pending}}
 <p class="note">This request expires at {{.Expires}}.</p>
 <p id="status" class="status" role="status" aria-live="polite"></p>

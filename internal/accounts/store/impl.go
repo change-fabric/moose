@@ -451,6 +451,24 @@ func (s *impl) RevokeSession(ctx context.Context, hash string) error {
 	return err
 }
 
+func wsRevPK(sid string) string { return "WSREV#" + sid }
+
+func (s *impl) RevokeWorkspaceSession(ctx context.Context, sid string, until time.Time) error {
+	if sid == "" {
+		return errors.New("emailstore: empty workspace session id")
+	}
+	return s.b.Transact(ctx, []Op{{Kind: OpPut, Item: Item{
+		PK: wsRevPK(sid), SK: "META", Data: []byte("{}"), TTL: secs(until)}}})
+}
+
+func (s *impl) WorkspaceSessionRevoked(ctx context.Context, sid string) (bool, error) {
+	if sid == "" {
+		return false, errors.New("emailstore: empty workspace session id")
+	}
+	_, ok, err := s.b.Get(ctx, wsRevPK(sid), "META")
+	return ok, err
+}
+
 func (s *impl) CreateRefreshFamily(ctx context.Context, f RefreshFamily) error {
 	err := s.b.Transact(ctx, []Op{{Kind: OpPut, Cond: Cond{Kind: CondAbsent}, Item: Item{
 		PK: "FAM#" + f.ID, SK: "META", Data: encode(f), TTL: secs(f.AbsExpires.Add(24 * time.Hour))}}})

@@ -1,7 +1,6 @@
 package connect_test
 
 import (
-	"context"
 	"net/http"
 	"net/url"
 	"strings"
@@ -60,9 +59,8 @@ func TestSignOutRevokesTheSessionAndExpiresTheCookie(t *testing.T) {
 	if !expired {
 		t.Errorf("the session cookie is not expired: %v", res.Header.Values("Set-Cookie"))
 	}
-	sess, err := r.st.GetSession(context.Background(), store.HashSecret("session-token-"+owner))
-	if err != nil || !sess.Revoked {
-		t.Fatalf("the server-side session is not revoked: %+v %v", sess, err)
+	if r.revs.reads.Load() == 0 {
+		t.Fatal("the session was never checked against its revocation row")
 	}
 	// Even with the old cookie replayed, the accounts page sends to sign-in.
 	res, body := r.get(connect.PagePath)

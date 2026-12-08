@@ -29,6 +29,7 @@ import (
 	"github.com/change-fabric/moose/internal/approver/receipt"
 	"github.com/change-fabric/moose/internal/mcpkit"
 	"github.com/change-fabric/moose/internal/oauthas"
+	"github.com/change-fabric/moose/internal/workspace/session"
 )
 
 const (
@@ -182,6 +183,8 @@ type env struct {
 	clock *testClock
 	log   *bytes.Buffer
 	logMu sync.Mutex
+	// guard is the workspace session guard dashboard login mints through.
+	guard *session.Guard
 }
 
 type lockedWriter struct {
@@ -221,9 +224,15 @@ func newEnvWith(t *testing.T, resources []oauthas.Resource) *env {
 	e.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { h.ServeHTTP(w, r) }))
 	t.Cleanup(e.srv.Close)
 	e.base = e.srv.URL
+	mgr, err := session.NewManager([]byte(strings.Repeat("s3cret-", 8)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr.Now = e.clock.Now
+	e.guard = &session.Guard{Manager: mgr, Revocations: session.StoreRevocations{Store: st}, Insecure: true}
 	e.as, err = oauthas.New(oauthas.Deps{
 		Store: st, Seal: seal, Approver: e.ap, ReceiptKey: pub, RPID: testRPID, Owner: "pat",
-		BaseURL: e.base, InsecureCookies: true, Now: e.clock.Now, Resources: resources,
+		BaseURL: e.base, InsecureCookies: true, Now: e.clock.Now, Resources: resources, Guard: e.guard,
 		Log: slog.New(slog.NewTextHandler(lockedWriter{e}, nil)),
 	})
 	if err != nil {

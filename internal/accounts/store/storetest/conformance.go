@@ -613,6 +613,25 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		}
 	})
 
+	t.Run("WorkspaceSessionRevocation", func(t *testing.T) {
+		s := newStore(t)
+		sid := "0123456789abcdef0123456789abcdef"
+		if rev, err := s.WorkspaceSessionRevoked(ctx, sid); err != nil || rev {
+			t.Fatalf("unrevoked session = %v, %v", rev, err)
+		}
+		must(t, s.RevokeWorkspaceSession(ctx, sid, now.Add(12*time.Hour)))
+		must(t, s.RevokeWorkspaceSession(ctx, sid, now.Add(12*time.Hour))) // idempotent
+		if rev, err := s.WorkspaceSessionRevoked(ctx, sid); err != nil || !rev {
+			t.Fatalf("revoked session = %v, %v", rev, err)
+		}
+		if rev, err := s.WorkspaceSessionRevoked(ctx, "ffffffffffffffffffffffffffffffff"); err != nil || rev {
+			t.Fatalf("another session = %v, %v", rev, err)
+		}
+		if err := s.RevokeWorkspaceSession(ctx, "", now); err == nil {
+			t.Fatal("an empty sid was accepted")
+		}
+	})
+
 	newFamily := func(id string) store.RefreshFamily {
 		return store.RefreshFamily{ID: id, Owner: "pat", ClientID: "c1", CurrentHash: "r0", Created: now, LastRotated: now,
 			IdleExpires: now.Add(store.RefreshIdleTTL), AbsExpires: now.Add(store.RefreshAbsoluteTTL)}

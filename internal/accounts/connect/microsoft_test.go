@@ -104,6 +104,7 @@ func newMSRig(t *testing.T) *msRig {
 		t.Fatal(err)
 	}
 	r.approver = &fakeApprover{}
+	r.initGuard()
 	mux := http.NewServeMux()
 	r.app = httptest.NewServer(mux)
 	t.Cleanup(r.app.Close)
@@ -119,12 +120,12 @@ func newMSRig(t *testing.T) *msRig {
 		Profile: func(context.Context, oauth2.TokenSource) (connect.Profile, error) {
 			return connect.Profile{}, errors.New("google is not exercised here")
 		},
-		Approver: r.approver, Auth: connect.SessionAuth{Store: r.st}, CalendarEnabled: true,
+		Approver: r.approver, Auth: connect.SessionAuth{Guard: r.guard}, Guard: r.guard, ServiceSecret: r.secret, CalendarEnabled: true,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	mux.Handle(connect.Prefix, srv.Handler())
+	mux.Handle(connect.Prefix, r.guard.Middleware(srv.Handler()))
 	jar, _ := cookiejar.New(nil)
 	r.client = &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	r.login(owner)

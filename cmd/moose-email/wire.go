@@ -32,6 +32,7 @@ import (
 	"github.com/change-fabric/moose/internal/email/attach"
 	"github.com/change-fabric/moose/internal/email/sendflow"
 	"github.com/change-fabric/moose/internal/oauthas"
+	"github.com/change-fabric/moose/internal/workspace/session"
 )
 
 // mount is one extra route the HTTP handler serves.
@@ -63,6 +64,8 @@ type wiring struct {
 	// send is the send engine; nil unless the OAuth server and its service
 	// client are configured.
 	send *sendflow.Service
+	// guard is the workspace session guard; nil without the OAuth server.
+	guard *session.Guard
 }
 
 // buildConnect opens the email store and the token sealer and returns the
@@ -121,11 +124,6 @@ func buildConnect(ctx context.Context, cfg config.Config, log *slog.Logger, load
 		secret = oauthwire.SecretsManager(secretsmanager.NewFromConfig(ac))
 	}
 
-	var auth connect.Authenticator = connect.SessionAuth{Store: st}
-	if cfg.Env == config.EnvDev && cfg.DevIdentity != "" {
-		log.Warn("moose-email: dev identity signs every connect request in as " + cfg.DevIdentity)
-		auth = connect.StaticOwner(cfg.DevIdentity)
-	}
 	base, err := url.Parse(e.BaseURL)
 	if err != nil {
 		return fail(err)
@@ -149,8 +147,25 @@ func buildConnect(ctx context.Context, cfg config.Config, log *slog.Logger, load
 		client = &api.Client{BaseURL: serviceBase(*e), Secret: key}
 		enableAp = sendflow.ConnectApprover{Approver: client}
 	}
+	// The workspace session shares service_hmac with the approver, so it exists
+	// wherever the OAuth server does. Without it nobody can sign in, and the
+	// connect page answers as signed out.
+	var guard *session.Guard
+	if key != nil {
+		mgr, err := session.NewManager(key)
+		if err != nil {
+			return fail(err)
+		}
+		guard = &session.Guard{Manager: mgr, Revocations: session.StoreRevocations{Store: st},
+			Insecure: base.Scheme != "https", Log: log}
+	}
+	var auth connect.Authenticator = connect.SessionAuth{Guard: guard}
+	if cfg.Env == config.EnvDev && cfg.DevIdentity != "" {
+		log.Warn("moose-email: dev identity signs every connect request in as " + cfg.DevIdentity)
+		auth = connect.StaticOwner(cfg.DevIdentity)
+	}
 	deps := connect.Deps{
-		Store: st, Seal: seal, Adapters: adapters, Auth: auth, Approver: enableAp,
+		Store: st, Seal: seal, Adapters: adapters, Auth: auth, Guard: guard, ServiceSecret: key, Approver: enableAp,
 		BaseURL: e.BaseURL, InsecureCookies: base.Scheme != "https", Log: log,
 		CalendarEnabled: e.Calendar.Enabled,
 	}
@@ -162,11 +177,11 @@ func buildConnect(ctx context.Context, cfg config.Config, log *slog.Logger, load
 		return fail(err)
 	}
 	gated := store.GateProviders(st, enabledProviders(*e))
-	w := &wiring{store: st, tools: gated, connect: srv,
+	w := &wiring{store: st, tools: gated, connect: srv, guard: guard,
 		providers: &accountprov.Source{Store: st, Seal: seal, OAuth: google, Configs: configs, Log: log}}
 	var cursorBase []byte
 	if e.OAuthEnabled() {
-		if w.oauth, err = buildOAuth(*e, key, st, seal, log, base.Scheme != "https"); err != nil {
+		if w.oauth, err = buildOAuth(*e, key, st, seal, guard, log, base.Scheme != "https"); err != nil {
 			return fail(err)
 		}
 		w.send = &sendflow.Service{
@@ -255,11 +270,11 @@ func approverKey(ctx context.Context, e config.Email, secret oauthwire.SecretFun
 // buildOAuth builds the authorization server: an HMAC client for the approver's
 // service API (URL from email.approver_url, defaulting to the public origin) and
 // the pinned receipt key.
-func buildOAuth(e config.Email, key []byte, st store.Store, seal envelope.Sealer, log *slog.Logger, insecure bool) (*oauthas.Server, error) {
+func buildOAuth(e config.Email, key []byte, st store.Store, seal envelope.Sealer, guard *session.Guard, log *slog.Logger, insecure bool) (*oauthas.Server, error) {
 	return oauthas.New(oauthas.Deps{
 		Store: st, Seal: seal, Approver: &api.Client{BaseURL: serviceBase(e), Secret: key},
 		ReceiptKey: []byte(e.ReceiptPublicKey), RPID: e.RPID, Owner: e.Owner,
-		BaseURL: e.BaseURL, InsecureCookies: insecure, Log: log,
+		BaseURL: e.BaseURL, InsecureCookies: insecure, Guard: guard, Log: log,
 		Resources: oauthResources(e),
 	})
 }

@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"sort"
 	"strings"
-	"time"
 
 	"golang.org/x/oauth2"
 	"google.golang.org/api/option"
@@ -17,6 +16,7 @@ import (
 	"github.com/change-fabric/moose/internal/accounts/store"
 	"github.com/change-fabric/moose/internal/email/gmail"
 	"github.com/change-fabric/moose/internal/webui"
+	"github.com/change-fabric/moose/internal/workspace/session"
 )
 
 // GmailProfile is the production ProfileFunc: it asks Gmail who the token
@@ -35,31 +35,30 @@ func GmailProfile(extra ...option.ClientOption) ProfileFunc {
 	}
 }
 
-// SessionAuth authenticates requests by the dashboard session cookie the
-// approver sets after a passkey login.
+// SessionAuth authenticates requests by the shared workspace cookie (moose_ws).
+// Every call checks the revocation row; a check that cannot be answered is not
+// signed in. The legacy moose_session cookie is not read.
 type SessionAuth struct {
-	Store store.Store
-	Now   func() time.Time
+	Guard *session.Guard
 }
 
-// Owner returns the owner of a live, unrevoked dashboard session.
+// Authenticate returns the owner of a live, unrevoked workspace session and
+// renews the cookie on w when it is due. The error says why there is none.
+func (a SessionAuth) Authenticate(w http.ResponseWriter, r *http.Request) (string, error) {
+	if a.Guard == nil {
+		return "", session.ErrNoSession
+	}
+	c, err := a.Guard.Authenticate(w, r)
+	if err != nil {
+		return "", err
+	}
+	return c.Owner, nil
+}
+
+// Owner is Authenticate without a response to renew the cookie on.
 func (a SessionAuth) Owner(r *http.Request) (string, bool) {
-	c, err := r.Cookie(SessionCookie)
-	if err != nil || c.Value == "" {
-		return "", false
-	}
-	sess, err := a.Store.GetSession(r.Context(), store.HashSecret(c.Value))
-	if err != nil || sess.Kind != store.SessionDashboard || sess.Revoked {
-		return "", false
-	}
-	now := time.Now
-	if a.Now != nil {
-		now = a.Now
-	}
-	if !now().Before(sess.Expires) {
-		return "", false
-	}
-	return sess.Owner, true
+	owner, err := a.Authenticate(nil, r)
+	return owner, err == nil
 }
 
 // StaticOwner authenticates every request as one owner. Dev only.
@@ -305,7 +304,7 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(csrfCookie); err == nil && c.Value != "" {
 		csrf = c.Value
 	}
-	http.SetCookie(w, s.cookie(csrfCookie, csrf, 3600, http.SameSiteStrictMode))
+	s.setCSRF(w, csrf)
 	v := pageView{CSRF: csrf, Rows: rows(accts, s.d.Approver != nil, s.d.CalendarEnabled, s.adapters)}
 	v.Summary = summary(v.Rows)
 	for _, name := range s.order {
@@ -473,6 +472,24 @@ var pageTmpl = template.Must(template.New("page").Parse(`<!doctype html>
 <details class="help"><summary>What happens when I connect?</summary>
  {{range .Providers}}<p><b>{{.Label}}.</b> {{.Help}}</p>{{end}}
 </details>
+</main></body></html>`))
+
+// setCSRF sets the double-submit cookie. It is Path=/ so the workspace JSON APIs
+// under /approve see it too, and the old Path=/connect/ cookie is expired so the
+// two never disagree.
+func (s *Server) setCSRF(w http.ResponseWriter, value string) {
+	http.SetCookie(w, s.cookie(csrfCookie, "", -1, http.SameSiteStrictMode))
+	c := s.cookie(csrfCookie, value, 3600, http.SameSiteStrictMode)
+	c.Path = "/"
+	http.SetCookie(w, c)
+}
+
+var notFinishedTmpl = template.Must(template.New("notfinished").Parse(`<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sign-out not finished</title><style>` + css + `</style></head>
+<body><main><h1>Sign-out not finished</h1>
+<p role="alert">moose could not record your sign-out, so it is not complete. This browser is already treated as signed out, and moose will keep retrying. Press Retry to try now.</p>
+<form method="post" action="{{.Action}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="primary" type="submit">Retry sign out</button></form>
 </main></body></html>`))
 
 var errTmpl = template.Must(template.New("err").Parse(`<!doctype html>

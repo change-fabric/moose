@@ -33,6 +33,7 @@ import (
 	"github.com/change-fabric/moose/internal/accounts/envelope"
 	"github.com/change-fabric/moose/internal/accounts/store"
 	"github.com/change-fabric/moose/internal/email/provider"
+	"github.com/change-fabric/moose/internal/workspace/session"
 )
 
 // Paths served by Handler. Mount the handler at Prefix.
@@ -61,8 +62,9 @@ const (
 	ScopeCompose  = "https://www.googleapis.com/auth/gmail.compose"
 )
 
-// SessionCookie names the dashboard session cookie the approver sets.
-const SessionCookie = "moose_session"
+// SessionCookie names the shared workspace session cookie (moose_ws). The older
+// moose_session cookie is never read.
+const SessionCookie = session.CookieName
 
 const (
 	csrfCookie = "moose_csrf"
@@ -90,6 +92,13 @@ type ProfileFunc func(ctx context.Context, ts oauth2.TokenSource) (Profile, erro
 // Authenticator resolves the signed-in owner of a request.
 type Authenticator interface {
 	Owner(r *http.Request) (owner string, ok bool)
+}
+
+// SessionAuthenticator is an Authenticator that also reports why a request is
+// not signed in and can renew the session cookie on the response. SessionAuth
+// implements it.
+type SessionAuthenticator interface {
+	Authenticate(w http.ResponseWriter, r *http.Request) (owner string, err error)
 }
 
 // ApprovalRequest is what the connect page asks the approver to create.
@@ -129,7 +138,13 @@ type Deps struct {
 	// named here, or Google through OAuth, can be connected or reconnected.
 	Adapters []Adapter
 	Auth     Authenticator
-	Approver Approver // nil leaves Enable send unavailable
+	// Guard owns sign-out and, with ServiceSecret, the HMAC revocation API the
+	// approver calls. The caller wraps the whole app in Guard.Middleware so a
+	// pending revocation is retried on every request. Nil in dev setups that
+	// use StaticOwner.
+	Guard         *session.Guard
+	ServiceSecret []byte
+	Approver      Approver // nil leaves Enable send unavailable
 	// CalendarEnabled offers Grant calendar on each account (email.calendar.enabled).
 	CalendarEnabled bool
 	// BaseURL is the public origin, used for origin checks and to confine approval redirects.
@@ -205,6 +220,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST "+Prefix+"accounts/{id}/disconnect", s.disconnect)
 	mux.HandleFunc("POST "+SignOutPath, s.signOut)
 	mux.HandleFunc("GET "+SignedOutPath, s.signedOut)
+	if s.d.Guard != nil && len(s.d.ServiceSecret) > 0 {
+		mux.Handle(session.ServicePrefix, session.ServiceHandler(s.d.Guard.Revocations, s.d.ServiceSecret, s.d.Now, s.d.Log))
+	}
 	return secure(mux)
 }
 
@@ -220,8 +238,26 @@ func secure(next http.Handler) http.Handler {
 }
 
 func (s *Server) owner(w http.ResponseWriter, r *http.Request) (string, bool) {
-	owner, ok := s.d.Auth.Owner(r)
+	var owner string
+	var ok bool
+	if sa, is := s.d.Auth.(SessionAuthenticator); is {
+		var err error
+		owner, err = sa.Authenticate(w, r)
+		ok = err == nil
+		if errors.Is(err, session.ErrUnreachable) {
+			// Fail closed: a session whose revocation cannot be checked is signed out.
+			s.failWith(w, http.StatusUnauthorized, "Your session could not be checked",
+				"moose could not confirm you are still signed in, so it signed you out. Sign in again with your passkey. Nothing was changed.", LoginPath, "Sign in")
+			return "", false
+		}
+	} else {
+		owner, ok = s.d.Auth.Owner(r)
+	}
 	if !ok || owner == "" {
+		if s.d.Guard.PendingSignOut(r) {
+			s.signOutNotFinished(w, r)
+			return "", false
+		}
 		// A plain page load goes straight to sign-in, which returns here once
 		// approved. A form post cannot be replayed, so it explains instead.
 		if r.Method == http.MethodGet {
@@ -686,24 +722,40 @@ func (s *Server) disconnect(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, PagePath+"?disconnected="+url.QueryEscape(a.ID), http.StatusSeeOther)
 }
 
-// signOut revokes the dashboard session, expires its cookie and the CSRF
-// cookie, and lands on a page that holds no account data. It needs the CSRF
-// token like every other form, so another site cannot sign the owner out.
+// signOut revokes the workspace session, expires its cookies and lands on a
+// page that holds no account data. It needs the CSRF token like every other
+// form, so another site cannot sign the owner out. It succeeds only once the
+// revocation row is written; otherwise it says sign-out did not finish and
+// offers Retry, and the next request retries the write.
 func (s *Server) signOut(w http.ResponseWriter, r *http.Request) {
 	if !s.csrfOK(r) {
 		s.fail(w, http.StatusForbidden, "Request refused", "The form token was missing or did not match. Reload the page and try again.")
 		return
 	}
-	if c, err := r.Cookie(SessionCookie); err == nil && c.Value != "" {
-		if err := s.d.Store.RevokeSession(r.Context(), store.HashSecret(c.Value)); err != nil && !errors.Is(err, store.ErrNotFound) {
-			s.internal(w, "sign out", err)
-			return
-		}
+	if s.d.Guard == nil {
+		s.fail(w, http.StatusServiceUnavailable, "Sign out unavailable", "This moose has no workspace session configured.")
+		return
 	}
-	http.SetCookie(w, s.cookie(SessionCookie, "", -1, http.SameSiteLaxMode))
-	http.SetCookie(w, s.cookie(csrfCookie, "", -1, http.SameSiteStrictMode))
+	if err := s.d.Guard.SignOut(w, r); err != nil {
+		s.signOutNotFinished(w, r)
+		return
+	}
 	w.Header().Set("Clear-Site-Data", `"cache"`)
 	http.Redirect(w, r, SignedOutPath, http.StatusSeeOther)
+}
+
+// signOutNotFinished says the sign-out did not complete and offers Retry, a
+// POST to the same route with the CSRF token. The session is already treated
+// as signed out on this browser.
+func (s *Server) signOutNotFinished(w http.ResponseWriter, r *http.Request) {
+	csrf := randomToken(24)
+	if c, err := r.Cookie(csrfCookie); err == nil && c.Value != "" {
+		csrf = c.Value
+	}
+	s.setCSRF(w, csrf)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	_ = notFinishedTmpl.Execute(w, map[string]any{"CSRF": csrf, "Action": SignOutPath})
 }
 
 func (s *Server) signedOut(w http.ResponseWriter, _ *http.Request) {

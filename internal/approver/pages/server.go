@@ -12,7 +12,6 @@
 package pages
 
 import (
-	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -25,7 +24,6 @@ import (
 	"log/slog"
 	"net/http"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -34,6 +32,7 @@ import (
 	"github.com/change-fabric/moose/internal/approver/receipt"
 	"github.com/change-fabric/moose/internal/approver/store"
 	"github.com/change-fabric/moose/internal/approver/webauthn"
+	"github.com/change-fabric/moose/internal/workspace/session"
 )
 
 // Server serves the approval pages.
@@ -46,8 +45,10 @@ type Server struct {
 	// every state-changing request.
 	Origin string
 	Owner  string
-	// Secret signs the queue session cookie.
-	Secret []byte
+	// Guard authenticates the shared workspace session (cookie moose_ws) that
+	// passkey sign-in mints and every revocation check goes through. Nil means
+	// nobody is signed in: the queue shows only the sign-in.
+	Guard *session.Guard
 	// InsecureCookies drops the Secure flag for http://localhost in dev.
 	InsecureCookies bool
 	Now             func() time.Time
@@ -60,9 +61,7 @@ type Server struct {
 }
 
 const (
-	queueCookie = "moose_approver_queue"
-	queueTTL    = 15 * time.Minute
-	maxBody     = 1 << 16
+	maxBody = 1 << 16
 )
 
 func (s *Server) now() time.Time {
@@ -87,6 +86,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /approve/queue", s.queue)
 	mux.HandleFunc("POST /approve/queue/login/begin", s.queueLoginBegin)
 	mux.HandleFunc("POST /approve/queue/login/finish", s.queueLoginFinish)
+	mux.HandleFunc("POST /approve/queue/signout", s.queueSignOut)
 	return mux
 }
 
@@ -594,31 +594,16 @@ var queueLoginDigest = func() string {
 	return hex.EncodeToString(h[:])
 }()
 
-func (s *Server) queueMAC(payload string) string {
-	m := hmac.New(sha256.New, s.Secret)
-	m.Write([]byte("queue-session\n" + payload))
-	return hex.EncodeToString(m.Sum(nil))
-}
-
-func (s *Server) queueAuthed(r *http.Request) bool {
-	c, err := r.Cookie(queueCookie)
-	if err != nil || len(s.Secret) == 0 {
+// queueAuthed reports whether r carries a live workspace session of the owner.
+// Every call checks the revocation row through moose-email; a check that cannot
+// be answered is not signed in. The legacy moose_approver_queue cookie is never
+// read.
+func (s *Server) queueAuthed(w http.ResponseWriter, r *http.Request) bool {
+	if s.Guard == nil {
 		return false
 	}
-	payload, mac, ok := strings.Cut(c.Value, ".")
-	if !ok || !hmac.Equal([]byte(mac), []byte(s.queueMAC(payload))) {
-		return false
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(payload)
-	if err != nil {
-		return false
-	}
-	owner, exp, ok := strings.Cut(string(raw), "|")
-	if !ok || owner != s.Owner {
-		return false
-	}
-	unix, err := strconv.ParseInt(exp, 10, 64)
-	return err == nil && s.now().Before(time.Unix(unix, 0))
+	c, err := s.Guard.Authenticate(w, r)
+	return err == nil && c.Owner == s.Owner
 }
 
 func (s *Server) queueLoginBegin(w http.ResponseWriter, r *http.Request) {
@@ -655,12 +640,34 @@ func (s *Server) queueLoginFinish(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusForbidden, "assertion_rejected", "the passkey assertion was not accepted")
 		return
 	}
-	exp := s.now().Add(queueTTL)
-	payload := base64.RawURLEncoding.EncodeToString([]byte(s.Owner + "|" + strconv.FormatInt(exp.Unix(), 10)))
-	http.SetCookie(w, &http.Cookie{
-		Name: queueCookie, Value: payload + "." + s.queueMAC(payload), Path: "/approve", Expires: exp,
-		HttpOnly: true, Secure: !s.InsecureCookies, SameSite: http.SameSiteStrictMode,
-	})
+	if s.Guard == nil {
+		jsonErr(w, http.StatusServiceUnavailable, "no_session_service", "workspace sessions are not configured")
+		return
+	}
+	if _, err := s.Guard.Start(w, r, s.Owner); err != nil {
+		s.logf("queue login session", err)
+		jsonErr(w, http.StatusInternalServerError, "internal", "")
+		return
+	}
+	jsonOut(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// queueSignOut ends the workspace session. It answers ok only once the
+// revocation row is written; otherwise 503 signout_not_finished, with the sid
+// held in the pending-revocation cookie and retried on the next request.
+func (s *Server) queueSignOut(w http.ResponseWriter, r *http.Request) {
+	if !s.sameOrigin(w, r) {
+		return
+	}
+	if s.Guard == nil {
+		jsonErr(w, http.StatusServiceUnavailable, "no_session_service", "workspace sessions are not configured")
+		return
+	}
+	if err := s.Guard.SignOut(w, r); err != nil {
+		jsonErr(w, http.StatusServiceUnavailable, "signout_not_finished", "sign-out did not finish; retry")
+		return
+	}
+	w.Header().Set("Clear-Site-Data", `"cache"`)
 	jsonOut(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -673,8 +680,9 @@ var kindLabels = map[string]string{
 // queue lists pending approvals grouped by account (R8). It needs a passkey
 // sign-in first, because the list links to every pending approval.
 func (s *Server) queue(w http.ResponseWriter, r *http.Request) {
-	if !s.queueAuthed(r) {
-		s.writePage(w, http.StatusUnauthorized, pageView{Title: "Approval queue", Heading: "Approval queue", Body: "login"})
+	if !s.queueAuthed(w, r) {
+		s.writePage(w, http.StatusUnauthorized, pageView{Title: "Approval queue", Heading: "Approval queue", Body: "login",
+			SignOutPending: s.Guard.PendingSignOut(r)})
 		return
 	}
 	open, err := s.Store.ListOpen(r.Context(), s.Owner)

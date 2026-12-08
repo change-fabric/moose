@@ -407,6 +407,7 @@ type Store interface {
 	OAuthClients
 	AuthCodes
 	Sessions
+	WorkspaceSessions
 	RefreshFamilies
 	ConnectStates
 	AuthTxns
@@ -510,6 +511,19 @@ type Sessions interface {
 	CreateSession(ctx context.Context, s Session) error
 	GetSession(ctx context.Context, hash string) (Session, error)
 	RevokeSession(ctx context.Context, hash string) error
+}
+
+// WorkspaceSessions holds the revocation records of the shared workspace
+// session (cookie moose_ws). The cookie itself is signed and stateless; a
+// WSREV#sid row is the single source of truth for "signed out". Reads are
+// strongly consistent on every backend.
+type WorkspaceSessions interface {
+	// RevokeWorkspaceSession writes the revocation row for sid. It is idempotent.
+	// The row may be deleted once until has passed (the session's absolute expiry).
+	RevokeWorkspaceSession(ctx context.Context, sid string, until time.Time) error
+	// WorkspaceSessionRevoked reports whether sid has a revocation row. An error
+	// means the answer is unknown; callers must treat the session as revoked.
+	WorkspaceSessionRevoked(ctx context.Context, sid string) (bool, error)
 }
 
 // RefreshFamilies holds rotating refresh token chains.

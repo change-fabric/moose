@@ -92,3 +92,40 @@ func TestTTLAttributeIsEpochSeconds(t *testing.T) {
 		t.Fatalf("table ttl spec = %+v, want enabled on attribute ttl", d)
 	}
 }
+
+// consistencySpy records the GetItem inputs and answers an empty table.
+type consistencySpy struct{ gets []*awsdynamodb.GetItemInput }
+
+func (s *consistencySpy) GetItem(_ context.Context, in *awsdynamodb.GetItemInput, _ ...func(*awsdynamodb.Options)) (*awsdynamodb.GetItemOutput, error) {
+	s.gets = append(s.gets, in)
+	return &awsdynamodb.GetItemOutput{}, nil
+}
+
+func (s *consistencySpy) Query(context.Context, *awsdynamodb.QueryInput, ...func(*awsdynamodb.Options)) (*awsdynamodb.QueryOutput, error) {
+	return &awsdynamodb.QueryOutput{}, nil
+}
+
+func (s *consistencySpy) TransactWriteItems(context.Context, *awsdynamodb.TransactWriteItemsInput, ...func(*awsdynamodb.Options)) (*awsdynamodb.TransactWriteItemsOutput, error) {
+	return &awsdynamodb.TransactWriteItemsOutput{}, nil
+}
+
+// A signed-out session must never read as live because a replica lagged, so the
+// WSREV row read is always a ConsistentRead. It needs no DynamoDB endpoint.
+func TestRevocationReadIsStronglyConsistent(t *testing.T) {
+	spy := &consistencySpy{}
+	st := dynamo.NewStore(spy, "t")
+	revoked, err := st.WorkspaceSessionRevoked(context.Background(), "0123456789abcdef0123456789abcdef")
+	if err != nil || revoked {
+		t.Fatalf("empty table = %v, %v", revoked, err)
+	}
+	if len(spy.gets) != 1 {
+		t.Fatalf("%d GetItem calls, want 1", len(spy.gets))
+	}
+	in := spy.gets[0]
+	if in.ConsistentRead == nil || !*in.ConsistentRead {
+		t.Fatalf("GetItem ConsistentRead = %v, want true", in.ConsistentRead)
+	}
+	if pk, _ := in.Key["pk"].(*types.AttributeValueMemberS); pk == nil || pk.Value != "WSREV#0123456789abcdef0123456789abcdef" {
+		t.Fatalf("key = %v", in.Key)
+	}
+}
