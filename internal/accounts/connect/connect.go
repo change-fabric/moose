@@ -68,6 +68,10 @@ const (
 	csrfCookie = "moose_csrf"
 	// LoginPath is the dashboard sign-in, served by the authorization server.
 	LoginPath = "/connect/login"
+	// SignOutPath ends the dashboard session (POST with the CSRF token);
+	// SignedOutPath is the page it lands on.
+	SignOutPath   = "/connect/signout"
+	SignedOutPath = "/connect/signed-out"
 )
 
 // Profile is what moose learns about a freshly authorized mailbox.
@@ -199,6 +203,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST "+Prefix+"accounts/{id}/disable-send", s.disableSend)
 	mux.HandleFunc("POST "+Prefix+"accounts/{id}/grant-calendar", s.grantCalendar)
 	mux.HandleFunc("POST "+Prefix+"accounts/{id}/disconnect", s.disconnect)
+	mux.HandleFunc("POST "+SignOutPath, s.signOut)
+	mux.HandleFunc("GET "+SignedOutPath, s.signedOut)
 	return secure(mux)
 }
 
@@ -678,6 +684,30 @@ func (s *Server) disconnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, PagePath+"?disconnected="+url.QueryEscape(a.ID), http.StatusSeeOther)
+}
+
+// signOut revokes the dashboard session, expires its cookie and the CSRF
+// cookie, and lands on a page that holds no account data. It needs the CSRF
+// token like every other form, so another site cannot sign the owner out.
+func (s *Server) signOut(w http.ResponseWriter, r *http.Request) {
+	if !s.csrfOK(r) {
+		s.fail(w, http.StatusForbidden, "Request refused", "The form token was missing or did not match. Reload the page and try again.")
+		return
+	}
+	if c, err := r.Cookie(SessionCookie); err == nil && c.Value != "" {
+		if err := s.d.Store.RevokeSession(r.Context(), store.HashSecret(c.Value)); err != nil && !errors.Is(err, store.ErrNotFound) {
+			s.internal(w, "sign out", err)
+			return
+		}
+	}
+	http.SetCookie(w, s.cookie(SessionCookie, "", -1, http.SameSiteLaxMode))
+	http.SetCookie(w, s.cookie(csrfCookie, "", -1, http.SameSiteStrictMode))
+	w.Header().Set("Clear-Site-Data", `"cache"`)
+	http.Redirect(w, r, SignedOutPath, http.StatusSeeOther)
+}
+
+func (s *Server) signedOut(w http.ResponseWriter, _ *http.Request) {
+	s.failWith(w, http.StatusOK, "Signed out", "You are signed out of moose. Sign in again with your passkey to manage your accounts.", LoginPath, "Sign in")
 }
 
 func (s *Server) enableSend(w http.ResponseWriter, r *http.Request) {

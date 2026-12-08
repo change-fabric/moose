@@ -35,6 +35,12 @@ const (
 	KindAccountInviteEnable = estore.KindAccountInviteEnable
 )
 
+// SignInContinuePaths are the only places an approval page for a sign-in
+// (KindDashboardSession) forwards to once approved, on its own origin. They
+// are the sign-in server's continue pages, which finish the sign-in in the tab
+// that started it; a ?continue= value outside this set is ignored.
+var SignInContinuePaths = map[string]bool{"/authorize/continue": true, "/connect/login/continue": true}
+
 // MaxBatchItems bounds one batch approval.
 const MaxBatchItems = 25
 

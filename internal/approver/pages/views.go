@@ -216,6 +216,8 @@ type pageView struct {
 	Expires   string
 	Notice    string
 	Groups    []queueGroup
+	// Continue is where a sign-in approval forwards once approved.
+	Continue string
 }
 
 // queueGroup is one account's pending requests on the queue page.
@@ -322,7 +324,7 @@ var pageTmpl = template.Must(template.New("page").Funcs(funcs).Parse(`{{define "
 <style nonce="{{.Nonce}}">{{.CSS}}</style>
 </head>
 <body>
-<main id="main" data-kind="{{.Kind}}" data-needs-from="{{.NeedsFrom}}" data-confirmed="{{.Confirmed}}">
+<main id="main" data-kind="{{.Kind}}" data-needs-from="{{.NeedsFrom}}" data-confirmed="{{.Confirmed}}"{{if .Continue}} data-continue="{{.Continue}}"{{end}}>
 <h1>{{.Heading}}</h1>
 {{if .Notice}}<p class="note">{{.Notice}}</p>{{end}}
 {{if .Banner}}{{template "banner" .Banner}}{{end}}

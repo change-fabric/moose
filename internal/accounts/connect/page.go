@@ -192,8 +192,8 @@ func rows(accts []store.Account, approverReady, calendarEnabled bool, reg *Regis
 			LastError:         a.LastError,
 			Problem:           problemText(a.LastError, providerLabel(reg, prov)),
 			Access:            label, AccessTone: accessTone,
-			Send:              sendValue, SendTone: sendTone,
-			Attention:         accessTone == "bad",
+			Send: sendValue, SendTone: sendTone,
+			Attention: accessTone == "bad",
 		})
 		if calendarEnabled && a.Status != store.StatusDisconnected {
 			rv := &out[len(out)-1]
@@ -427,7 +427,7 @@ var pageTmpl = template.Must(template.New("page").Parse(`<!doctype html>
 <header class="top">
  <div><h1>Connected accounts</h1>
  <p class="note">{{if .Summary}}{{.Summary}}{{else}}The mail accounts Claude can reach through moose.{{end}}</p></div>
- <div class="group">{{range .Providers}}<form method="post" action="/connect/{{.Name}}/start"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="primary" type="submit">Connect {{.Label}} account</button></form>{{end}}</div>
+ <div class="group">{{range .Providers}}<form method="post" action="/connect/{{.Name}}/start"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="primary" type="submit">Connect {{.Label}} account</button></form>{{end}}<form method="post" action="/connect/signout"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" id="signout">Sign out</button></form></div>
 </header>
 {{if .Notice}}<p class="card notice" role="status">{{.Notice}}</p>{{end}}
 {{if .SendNote}}<p class="note">{{.SendNote}}</p>{{end}}

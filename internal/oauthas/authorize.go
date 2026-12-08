@@ -114,7 +114,7 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 		Name: txnCookie, Value: handle, Path: AuthorizePath, MaxAge: int(TxnTTL / time.Second),
 		HttpOnly: true, Secure: !s.d.InsecureCookies, SameSite: http.SameSiteLaxMode,
 	})
-	s.waitPage(w, client.Name, ru.Host, resp.ApprovalURL, "An application is asking to connect to your "+s.resourceName(resource)+".", PollPath)
+	s.waitPage(w, client.Name, ru.Host, resp.ApprovalURL, "An application is asking to connect to your "+s.resourceName(resource)+".", PollPath, ContinuePath)
 }
 
 // resourceFrom checks the RFC 8707 resource indicators. Absent means the
@@ -334,26 +334,26 @@ main{max-width:32rem}
 #paste textarea{display:block;width:100%;min-height:6rem;margin:1rem 0 0;font:.833rem/1.5 var(--mono);padding:.5rem;border:1px solid var(--field);border-radius:var(--radius);background:var(--bg);color:var(--fg);resize:vertical}
 </style></head><body><main>
 <h1>Sign in to moose</h1>
-<p class="lead">{{.Lead}} Check the details, then approve with your passkey.</p>
-<section class="card sign" id="sign" aria-label="Approve this sign-in">
+<p class="lead">{{.Lead}}{{if not .Resume}} Check the details, then approve with your passkey.{{end}}</p>
+{{if .Resume}}<p id="status" role="status" aria-live="polite">Finishing your sign-in</p>{{else}}<section class="card sign" id="sign" aria-label="Approve this sign-in">
 <dl><dt>Application</dt><dd>{{.Client}}</dd><dt>Signs in at</dt><dd>{{.Host}}</dd></dl>
-<div class="actions"><a id="passkey" class="btn primary" href="{{.URL}}" data-begin="{{.URL}}/begin" data-finish="{{.URL}}/finish" rel="noopener noreferrer" target="_blank">Approve with passkey</a></div>
+<div class="actions"><a id="passkey" class="btn primary" href="{{.URL}}?continue={{.Continue}}" data-begin="{{.URL}}/begin" data-finish="{{.URL}}/finish">Approve with passkey</a></div>
 <p id="status" role="status" aria-live="polite">Ready to approve. This page continues by itself once you do.</p>
 </section>
-<section class="card alt" id="alt"><div class="qr">{{.QR}}</div><div><h2>Passkey on your phone instead?</h2><p>Scan this code with your phone camera to approve there. This page continues by itself once you approve.</p></div></section>
+<section class="card alt" id="alt"><div class="qr">{{.QR}}</div><div><h2>Passkey on your phone instead?</h2><p>Scan this code with your phone camera to approve there. This page continues by itself once you approve.</p></div></section>{{end}}
 <section id="paste" class="card" hidden><h2>Paste this into Claude Code</h2><p>Copy the sign-in code below and paste it at the <code>URL &gt;</code> prompt. It works once and expires in a few minutes.</p><label for="code" class="sr">Sign-in code</label><textarea id="code" readonly></textarea><div class="actions"><button type="button" id="copy" class="primary">Copy sign-in code</button><a id="here" class="btn" href="#">Claude Code is on this computer</a></div></section>
 <noscript><p>This page needs JavaScript to notice the approval. Enable it, then reload.</p></noscript>
 <script nonce="{{.Nonce}}">
 (function(){
-  var el=document.getElementById('status'),pk=document.getElementById('passkey'),done=false;
+  var el=document.getElementById('status'),pk=document.getElementById('passkey'),alt=document.getElementById('alt'),done=false;
   function stop(t,bad){el.textContent=t;el.className=bad?'bad':'';}
-  function finish(t,bad){done=true;stop(t,bad);pk.hidden=true;document.getElementById('alt').hidden=true;}
+  function finish(t,bad){done=true;stop(t,bad);if(pk)pk.hidden=true;if(alt)alt.hidden=true;}
   function b2u(buf){var s='',b=new Uint8Array(buf);for(var i=0;i<b.length;i++)s+=String.fromCharCode(b[i]);return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}
   function u2b(s){s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';var r=atob(s),a=new Uint8Array(r.length);for(var i=0;i<r.length;i++)a[i]=r.charCodeAt(i);return a.buffer;}
   function post(u,body){return fetch(u,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(function(r){return r.json().catch(function(){return {};}).then(function(j){if(!r.ok)throw new Error(j.message||j.error||('HTTP '+r.status));return j;});});}
   var inline=false;
-  try{inline=new URL(pk.dataset.begin,location.href).origin===location.origin&&!!(window.PublicKeyCredential&&navigator.credentials);}catch(e){}
-  pk.addEventListener('click',function(ev){
+  if(pk)try{inline=new URL(pk.dataset.begin,location.href).origin===location.origin&&!!(window.PublicKeyCredential&&navigator.credentials);}catch(e){}
+  if(pk)pk.addEventListener('click',function(ev){
     if(!inline)return;
     ev.preventDefault();
     if(pk.getAttribute('aria-disabled')==='true')return;
@@ -381,11 +381,14 @@ main{max-width:32rem}
     });
     ta.addEventListener('focus',function(){ta.select();});b.focus();
   }
-  var timer;
+  var timer,inflight=false,again=false;
+  function later(ms){clearTimeout(timer);timer=setTimeout(tick,ms);}
   function tick(){
     if(done)return;
-    clearTimeout(timer);
+    if(inflight){again=true;return;}
+    clearTimeout(timer);inflight=true;again=false;
     fetch('{{.Poll}}',{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.json().catch(function(){return {};});}).then(function(j){
+      inflight=false;if(done)return;
       if(j.status==='approved'&&j.redirect){
         var h='';try{h=new URL(j.redirect).hostname;}catch(e){}
         if(h==='localhost'||h==='127.0.0.1'||h==='[::1]'){showPaste(j.redirect);return;}
@@ -393,10 +396,10 @@ main{max-width:32rem}
       if(j.status==='denied'){finish('The sign-in was denied. You can close this page.',true);return;}
       if(j.status==='expired'){finish('The approval expired. Start again from the application.',true);return;}
       if(j.status==='unknown'||j.status==='rejected'||j.status==='error'){finish('This sign-in can no longer complete. Start again from the application.',true);return;}
-      timer=setTimeout(tick,2000);
-    }).catch(function(){timer=setTimeout(tick,4000);});
+      later(again?0:2000);
+    }).catch(function(){inflight=false;if(!done)later(again?0:4000);});
   }
-  timer=setTimeout(tick,1500);
+  timer=setTimeout(tick,{{if .Resume}}0{{else}}1500{{end}});
 })();
 </script></main></body></html>`))
 
@@ -417,7 +420,7 @@ func (s *Server) pageHeaders(w http.ResponseWriter, nonce string) {
 	h.Set("X-Frame-Options", "DENY")
 }
 
-func (s *Server) waitPage(w http.ResponseWriter, client, host, approvalURL, lead, poll string) {
+func (s *Server) waitPage(w http.ResponseWriter, client, host, approvalURL, lead, poll, cont string) {
 	nonce := randomToken(16)
 	qr, err := qrSVG(approvalURL)
 	if err != nil {
@@ -428,9 +431,26 @@ func (s *Server) waitPage(w http.ResponseWriter, client, host, approvalURL, lead
 	var buf bytes.Buffer
 	err = pageTmpl.Execute(&buf, map[string]any{
 		"Client": client, "Host": host, "URL": approvalURL, "QR": template.HTML(qr), //nolint:gosec // generated here from a bit matrix
-		"Nonce": nonce, "Poll": poll, "Lead": lead,
+		"Nonce": nonce, "Poll": poll, "Lead": lead, "Continue": cont,
 	})
 	if err != nil {
+		s.d.Log.Error("oauthas: render page", "err", err)
+		s.errorPage(w, http.StatusInternalServerError, "Something went wrong", "Try again in a moment.")
+		return
+	}
+	s.pageHeaders(w, nonce)
+	_, _ = w.Write(buf.Bytes())
+}
+
+// resumePage is the sign-in page without its approve and QR cards. The
+// approval page forwards here once a sign-in is approved in the same tab; it
+// polls at once and goes on to the application or the dashboard.
+func (s *Server) resumePage(w http.ResponseWriter, poll string) {
+	nonce := randomToken(16)
+	var buf bytes.Buffer
+	if err := pageTmpl.Execute(&buf, map[string]any{
+		"Resume": true, "Nonce": nonce, "Poll": poll, "Lead": "Your sign-in was approved.",
+	}); err != nil {
 		s.d.Log.Error("oauthas: render page", "err", err)
 		s.errorPage(w, http.StatusInternalServerError, "Something went wrong", "Try again in a moment.")
 		return

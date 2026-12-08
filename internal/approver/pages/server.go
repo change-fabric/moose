@@ -212,8 +212,16 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := pageView{Kind: req.Kind, Title: "Approval request", Heading: "Approval request"}
+	if c := r.URL.Query().Get("continue"); req.Kind == api.KindDashboardSession && api.SignInContinuePaths[c] {
+		v.Continue = c
+	}
 	if req.Status != store.StatusPending {
 		v.Heading, v.Message = stateHeading(req.Status)
+		if req.Status == store.StatusApproved && v.Continue != "" {
+			v.Message = "This sign-in was approved. Continuing the sign-in."
+		} else {
+			v.Continue = ""
+		}
 		v.Title = v.Heading
 		s.writePage(w, http.StatusOK, v)
 		return
@@ -221,6 +229,7 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	pv, err := s.loadPreview(r, req)
 	if err != nil {
 		v.Heading, v.Message = "Preview unavailable", "The preview for this request is no longer available, so it cannot be approved. Ask for a new request."
+		v.Continue = ""
 		s.writePage(w, http.StatusOK, v)
 		return
 	}
