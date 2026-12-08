@@ -2,11 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -16,20 +16,38 @@ import (
 	"github.com/change-fabric/moose/internal/config"
 )
 
-func pageBody(t *testing.T, w *wiring) string {
+// apiList reads the accounts API the workspace is driven by. The page itself
+// is the React shell, so what the deployment offers is read from the catalog.
+func apiList(t *testing.T, w *wiring) connect.AccountsResponse {
 	t.Helper()
 	srv := httptest.NewServer(w.connect.Handler())
 	defer srv.Close()
-	res, err := http.Get(srv.URL + connect.PagePath)
+	res, err := http.Get(srv.URL + connect.APIPrefix + "accounts")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer res.Body.Close()
 	b, _ := io.ReadAll(res.Body)
 	if res.StatusCode != 200 {
-		t.Fatalf("page = %d %s", res.StatusCode, b)
+		t.Fatalf("accounts api = %d %s", res.StatusCode, b)
 	}
-	return string(b)
+	var out connect.AccountsResponse
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// activeProviders is the set of providers the picker lets the owner connect.
+func activeProviders(t *testing.T, w *wiring) map[string]bool {
+	t.Helper()
+	out := map[string]bool{}
+	for _, e := range apiList(t, w).Catalog {
+		if e.Availability == connect.Active {
+			out[e.ID] = true
+		}
+	}
+	return out
 }
 
 func msConfig(t *testing.T, providers ...string) config.Config {
@@ -56,9 +74,8 @@ func TestMicrosoftIsOffByDefault(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		body := pageBody(t, w)
-		if strings.Contains(body, "Connect Microsoft account") || !strings.Contains(body, "Connect Google account") {
-			t.Errorf("%s: page offers the wrong providers", name)
+		if on := activeProviders(t, w); on["microsoft"] || !on["google"] {
+			t.Errorf("%s: picker offers the wrong providers: %v", name, on)
 		}
 		if _, ok := w.providers.Configs[store.ProviderMicrosoft]; ok {
 			t.Errorf("%s: a Microsoft OAuth client is configured", name)
@@ -74,11 +91,8 @@ func TestMicrosoftEnabledRegistersItsAdapterAndClient(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer w.store.Close()
-	body := pageBody(t, w)
-	for _, want := range []string{"Connect Google account", "Connect Microsoft account", "/connect/microsoft/start"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("page lacks %q", want)
-		}
+	if on := activeProviders(t, w); !on["google"] || !on["microsoft"] {
+		t.Errorf("picker offers %v, want google and microsoft", on)
 	}
 	ms := w.providers.Configs[store.ProviderMicrosoft]
 	if ms == nil || ms.ClientID != "ms-id" || ms.RedirectURL != "http://localhost:8080/connect/microsoft/callback" ||
@@ -98,9 +112,8 @@ func TestMicrosoftOnlyDeploymentNeedsNoGoogleClient(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer w.store.Close()
-	body := pageBody(t, w)
-	if strings.Contains(body, "Connect Google account") || !strings.Contains(body, "Connect Microsoft account") {
-		t.Errorf("page offers the wrong providers")
+	if on := activeProviders(t, w); on["google"] || !on["microsoft"] {
+		t.Errorf("picker offers %v, want microsoft only", on)
 	}
 	if err := cfg.ValidateEmail(); err != nil {
 		t.Errorf("config rejected: %v", err)

@@ -32,6 +32,7 @@ import (
 	"github.com/change-fabric/moose/internal/email/attach"
 	"github.com/change-fabric/moose/internal/email/sendflow"
 	"github.com/change-fabric/moose/internal/oauthas"
+	"github.com/change-fabric/moose/internal/webui"
 	"github.com/change-fabric/moose/internal/workspace/session"
 )
 
@@ -171,6 +172,10 @@ func buildConnect(ctx context.Context, cfg config.Config, log *slog.Logger, load
 	}
 	if google != nil {
 		deps.OAuth, deps.Profile = google, connect.GmailProfile()
+	}
+	// The accounts page is the React workspace; moose-approver serves its /assets.
+	if deps.Bundle, err = webui.Embedded(); err != nil {
+		return fail(err)
 	}
 	srv, err := connect.New(deps)
 	if err != nil {

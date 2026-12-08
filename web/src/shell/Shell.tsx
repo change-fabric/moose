@@ -1,4 +1,5 @@
 import type { MouseEvent, ReactNode } from "react";
+import { Accounts } from "../accounts/Accounts";
 import { ChecklistIcon, UserIcon } from "./icons";
 import { ROUTES, type RouteName, useRoute } from "./router";
 
@@ -34,7 +35,7 @@ export function Shell() {
         ))}
       </nav>
       <main className="shell-main">
-        <h1>{route === "accounts" ? "Accounts" : "Approvals"}</h1>
+        {route === "accounts" ? <Accounts /> : <h1>Approvals</h1>}
       </main>
     </div>
   );

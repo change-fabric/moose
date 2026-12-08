@@ -32,36 +32,12 @@ func (s *Server) grantCalendar(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !s.d.CalendarEnabled {
-		s.fail(w, http.StatusNotFound, "Calendar not available", "Calendar is not turned on for this moose.")
+	dest, oe := s.grantCalendarOp(r.Context(), owner, a)
+	if oe != nil {
+		s.opFail(w, oe)
 		return
 	}
-	ad, err := s.adapters.Get(accountProvider(a))
-	if err != nil {
-		s.fail(w, http.StatusNotFound, "Provider not available", "That account's provider is not available on this moose.")
-		return
-	}
-	if a.Status != store.StatusOK {
-		s.fail(w, http.StatusConflict, "Account not ready", fmt.Sprintf("%s is %s. Reconnect it before granting calendar access.", a.Address, strings.ReplaceAll(a.Status, "_", " ")))
-		return
-	}
-	cfg, err := ad.GrantConfig(store.ServiceCalendar, a)
-	if err != nil {
-		s.fail(w, http.StatusConflict, "Calendar not supported", ad.Label()+" accounts cannot be granted calendar access here.")
-		return
-	}
-	ctx := r.Context()
-	state := randomToken(32)
-	verifier := oauth2.GenerateVerifier()
-	if err := s.d.Store.PutConnectState(ctx, store.ConnectState{
-		Hash: store.HashSecret(state), Owner: owner, Verifier: verifier, Provider: ad.Name(),
-		GrantAccountID: a.ID, Service: store.ServiceCalendar, Expires: s.d.Now().Add(store.ConnectStateTTL),
-	}); err != nil {
-		s.internal(w, "store connect state", err)
-		return
-	}
-	opts := append([]oauth2.AuthCodeOption{oauth2.S256ChallengeOption(verifier)}, ad.GrantOptions(a.Address)...)
-	http.Redirect(w, r, cfg.AuthCodeURL(state, opts...), http.StatusSeeOther)
+	http.Redirect(w, r, dest, http.StatusSeeOther)
 }
 
 // grantCallback finishes a calendar consent: exchange the code, check the

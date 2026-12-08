@@ -4,8 +4,11 @@ import { defineConfig } from "vitest/config";
 // touches internal/webui/app during web-test.
 export default defineConfig({
   esbuild: { jsx: "automatic" },
+  // The accounts fixtures are the Go golden files under internal/.
+  server: { fs: { allow: [".."] } },
   test: {
     environment: "jsdom",
     include: ["src/**/*.test.{ts,tsx}"],
+    setupFiles: ["src/test-setup.ts"],
   },
 });

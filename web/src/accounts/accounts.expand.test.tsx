@@ -1,0 +1,177 @@
+import { describe, expect, it } from "vitest";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { navigate } from "./nav";
+import { activeFixture, copy } from "./__fixtures__";
+import { renderAccounts, tabStops } from "./harness";
+
+const fix = activeFixture();
+const row = (address: string) => screen.getByText(address).closest("li") as HTMLElement;
+const toggle = (address: string) => within(row(address)).getAllByRole("button")[0] as HTMLElement;
+
+describe("accounts list", () => {
+  it("lists every account with its address first and a collapsed toggle", async () => {
+    await renderAccounts(fix);
+    for (const a of fix.accounts) {
+      expect(screen.getByText(a.address)).toBeTruthy();
+      expect(within(row(a.address)).getAllByRole("button")[0]?.getAttribute("aria-expanded")).toBe("false");
+    }
+    // Collapsed rows show no capability rows.
+    expect(screen.queryByRole("heading", { name: "Send email" })).toBeNull();
+  });
+
+  it("expands in place with the three capability rows and collapses again", async () => {
+    await renderAccounts(fix);
+    const t = toggle("dana@gmail.example");
+    fireEvent.click(t);
+    expect(t.getAttribute("aria-expanded")).toBe("true");
+    const region = screen.getByRole("region", { name: "dana@gmail.example details" });
+    expect(t.getAttribute("aria-controls")).toBe(region.id);
+    for (const h of ["Read email", "Send email", "Calendar", "Account color", "Disconnect"]) {
+      expect(within(region).getByRole("heading", { name: h })).toBeTruthy();
+    }
+    expect(within(region).getByRole("button", { name: "Turn off sending" })).toBeTruthy();
+    expect(within(region).getByText("Last used by Claude Dec 2, 11:00 UTC")).toBeTruthy();
+    fireEvent.click(t);
+    expect(t.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("region")).toBeNull();
+  });
+
+  it("offers Reconnect on an unhealthy row without expanding, as a real form post", async () => {
+    await renderAccounts(fix);
+    const form = within(row("bookings@whitfield.example")).getByRole("button", { name: "Reconnect" }).closest("form") as HTMLFormElement;
+    expect(form.method).toBe("post");
+    expect(form.getAttribute("action")).toBe("/connect/google/start");
+    expect((form.elements.namedItem("csrf") as HTMLInputElement).value).toBe(fix.csrf);
+    expect((form.elements.namedItem("account_id") as HTMLInputElement).value).toBe("acct-reauth");
+    // Status is words plus an icon, never color alone.
+    expect(within(row("bookings@whitfield.example")).getByText("Needs reconnect")).toBeTruthy();
+    // A healthy row has no Reconnect until expanded.
+    expect(within(row("dana@gmail.example")).queryByRole("button", { name: "Reconnect" })).toBeNull();
+  });
+
+  it("keeps the keyboard order: capability actions, colors, custom color, Disconnect last", async () => {
+    await renderAccounts(fix);
+    fireEvent.click(toggle("studio@whitfield.example"));
+    const region = screen.getByRole("region", { name: "studio@whitfield.example details" });
+    const names = tabStops(region).map((el) => el.getAttribute("aria-label") ?? el.textContent ?? "");
+    const at = (n: string) => names.findIndex((x) => x.startsWith(n));
+    expect(at("Enable sending")).toBeGreaterThanOrEqual(0);
+    expect(at("Enable sending")).toBeLessThan(at("Grant"));
+    // The colors are one tab stop (roving), then the custom color button.
+    expect(names.filter((n) => ["Blue", "Violet", "Crimson", "Amber", "Teal", "Green", "Slate", "Rose"].includes(n) || n.startsWith("Custom #")).length).toBe(1);
+    expect(at("Grant")).toBeLessThan(at("Custom color"));
+    expect(at("Custom color")).toBeLessThan(at("Disconnect"));
+    expect(names[names.length - 1]).toBe("Disconnect");
+    // The whole page: Connect first, Sign out last.
+    const all = tabStops(document.body).map((el) => el.textContent);
+    expect(all.indexOf("Connect")).toBeLessThan(all.indexOf("Sign out"));
+  });
+
+  it("moves and selects colors with the arrow keys, one preset per press", async () => {
+    const dana = fix.accounts.find((a) => a.id === "acct-sending")!;
+    const api = await renderAccounts(fix, {
+      "PATCH /connect/api/accounts/:id/color": (c) => {
+        const next = copy(dana);
+        next.color = { ...next.color, hex: "#8253a6", name: "Violet" };
+        return { body: { account: next, echo: c.body } };
+      },
+    });
+    fireEvent.click(toggle("dana@gmail.example"));
+    const blue = screen.getByRole("radio", { name: "Blue" });
+    expect(blue.getAttribute("aria-checked")).toBe("true");
+    expect(blue.getAttribute("tabindex")).toBe("0");
+    expect(screen.getByRole("radio", { name: "Violet" }).getAttribute("tabindex")).toBe("-1");
+    blue.focus();
+    fireEvent.keyDown(blue, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(screen.getByRole("radio", { name: "Violet" }));
+    await waitFor(() => expect(api.writes()).toHaveLength(1));
+    expect(api.writes()[0]).toMatchObject({ method: "PATCH", url: "/connect/api/accounts/acct-sending/color", csrf: fix.csrf, body: { preset: "Violet" } });
+    await waitFor(() => expect(screen.getByRole("radio", { name: "Violet" }).getAttribute("aria-checked")).toBe("true"));
+  });
+
+  it("paints account colors through the CSSOM", async () => {
+    await renderAccounts(fix);
+    const swatch = row("dana@gmail.example").querySelector(".swatch-id") as HTMLElement;
+    expect(swatch.style.getPropertyValue("--swatch")).toBe("#4269b1");
+    expect(swatch.style.getPropertyValue("--swatch-ink")).toBe("#ffffff");
+    expect(swatch.className).toContain("pat-solid");
+  });
+
+  it("sends the CSRF header on mutations and applies the returned account", async () => {
+    const dana = copy(fix.accounts.find((a) => a.id === "acct-sending")!);
+    dana.capabilities[1] = { id: "send", state: "off", summary: "Off", actions: [{ id: "enable-send", label: "Enable sending" }] };
+    const api = await renderAccounts(fix, { "POST /connect/api/accounts/:id/disable-send": () => ({ body: { account: dana } }) });
+    fireEvent.click(toggle("dana@gmail.example"));
+    fireEvent.click(screen.getByRole("button", { name: "Turn off sending" }));
+    await screen.findByRole("button", { name: "Enable sending" });
+    expect(api.writes()[0]).toMatchObject({ method: "POST", csrf: fix.csrf });
+  });
+
+  it("goes to the approval page when enable-send returns one", async () => {
+    await renderAccounts(fix, { "POST /connect/api/accounts/:id/enable-send": () => ({ body: { approval_url: "https://moose.test/approve/r/req-1" } }) });
+    fireEvent.click(toggle("studio@whitfield.example"));
+    fireEvent.click(screen.getByRole("button", { name: "Enable sending" }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith("https://moose.test/approve/r/req-1"));
+  });
+
+  it("shows a refusal as text beside the action, with the server's words", async () => {
+    await renderAccounts(fix, { "POST /connect/api/accounts/:id/enable-send": () => ({ status: 502, body: { error: { code: "approval_failed", message: "The approver could not create the request. Try again in a moment." } } }) });
+    fireEvent.click(toggle("studio@whitfield.example"));
+    fireEvent.click(screen.getByRole("button", { name: "Enable sending" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("The approver could not create the request.");
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("disconnects only after the typed address, and shows a mismatch as text", async () => {
+    const gone = copy(fix.accounts.find((a) => a.id === "acct-custom")!);
+    gone.status = "disconnected";
+    gone.status_label = "Disconnected";
+    gone.can_disconnect = false;
+    const api = await renderAccounts(fix, {
+      "POST /connect/api/accounts/:id/disconnect": (c) =>
+        (c.body as { confirm: string }).confirm === "studio@whitfield.example"
+          ? { body: { account: gone } }
+          : { status: 400, body: { error: { code: "confirm_mismatch", message: "To disconnect studio@whitfield.example, type its address exactly. Nothing was changed." } } },
+    });
+    fireEvent.click(toggle("studio@whitfield.example"));
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+    const input = screen.getByLabelText("Type studio@whitfield.example to confirm");
+    fireEvent.change(input, { target: { value: "wrong" } });
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect account" }));
+    const err = await screen.findByText(/type its address exactly/);
+    expect(input.getAttribute("aria-describedby")).toBe(err.closest("p")?.id);
+    fireEvent.change(input, { target: { value: "studio@whitfield.example" } });
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect account" }));
+    await screen.findByText("This account is disconnected. Its tokens were deleted.");
+    expect(api.writes()).toHaveLength(2);
+  });
+
+  it("shows the redirect notice once and clears it from the address bar", async () => {
+    const withNotice = copy(fix);
+    withNotice.notice = "Connected dana@gmail.example. Sending is on.";
+    await renderAccounts(withNotice, {}, "?connected=acct-sending");
+    expect(screen.getByRole("status").textContent).toContain("Connected dana@gmail.example.");
+    expect(window.location.search).toBe("");
+  });
+
+  it("signs out with a real form post carrying the CSRF token", async () => {
+    await renderAccounts(fix);
+    const form = screen.getByRole("button", { name: "Sign out" }).closest("form") as HTMLFormElement;
+    expect(form.method).toBe("post");
+    expect(form.getAttribute("action")).toBe("/connect/signout");
+    expect((form.elements.namedItem("csrf") as HTMLInputElement).value).toBe(fix.csrf);
+  });
+
+  it("explains an empty list", async () => {
+    const empty = copy(fix);
+    empty.accounts = [];
+    window.history.replaceState(null, "", "/connect/google");
+    const { installFetch } = await import("./harness");
+    installFetch(empty);
+    const { render } = await import("@testing-library/react");
+    const { Accounts } = await import("./Accounts");
+    render(<Accounts />);
+    await screen.findByText("No accounts yet");
+  });
+});

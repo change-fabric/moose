@@ -34,6 +34,7 @@ import (
 	"github.com/change-fabric/moose/internal/accounts/palette"
 	"github.com/change-fabric/moose/internal/accounts/store"
 	"github.com/change-fabric/moose/internal/email/provider"
+	"github.com/change-fabric/moose/internal/webui"
 	"github.com/change-fabric/moose/internal/workspace/session"
 )
 
@@ -69,6 +70,8 @@ const SessionCookie = session.CookieName
 
 const (
 	csrfCookie = "moose_csrf"
+	// CSRFHeader carries the double-submit token on the JSON API.
+	CSRFHeader = "X-CSRF-Token"
 	// LoginPath is the dashboard sign-in, served by the authorization server.
 	LoginPath = "/connect/login"
 	// SignOutPath ends the dashboard session (POST with the CSRF token);
@@ -156,6 +159,10 @@ type Deps struct {
 	HTTPClient *http.Client
 	Now        func() time.Time
 	Log        *slog.Logger
+	// Bundle is the built React workspace. With it, GET /connect/google serves
+	// the shell and the page is driven by the JSON API; without it (tests, dev)
+	// the server-rendered page answers.
+	Bundle *webui.Bundle
 }
 
 // GoogleConfig builds the OAuth web client for a tenant's Google credentials.
@@ -177,6 +184,8 @@ type Server struct {
 	order   []string
 	origin  string
 	baseURL *url.URL
+	// shell serves the React workspace at PagePath, nil without a Bundle.
+	shell http.Handler
 }
 
 // New validates deps and returns the server.
@@ -206,7 +215,13 @@ func New(d Deps) (*Server, error) {
 	for _, a := range d.Adapters {
 		adapters.Register(a)
 	}
-	return &Server{d: d, adapters: adapters, order: adapters.Names(), baseURL: u, origin: u.Scheme + "://" + u.Host}, nil
+	s := &Server{d: d, adapters: adapters, order: adapters.Names(), baseURL: u, origin: u.Scheme + "://" + u.Host}
+	if d.Bundle != nil {
+		if s.shell, err = d.Bundle.ShellWithCSP(s.shellCSP()); err != nil {
+			return nil, fmt.Errorf("connect: workspace shell: %w", err)
+		}
+	}
+	return s, nil
 }
 
 // Handler serves every connect route. Mount it at Prefix.
@@ -219,6 +234,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST "+Prefix+"accounts/{id}/disable-send", s.disableSend)
 	mux.HandleFunc("POST "+Prefix+"accounts/{id}/grant-calendar", s.grantCalendar)
 	mux.HandleFunc("POST "+Prefix+"accounts/{id}/disconnect", s.disconnect)
+	s.apiRoutes(mux)
 	mux.HandleFunc("POST "+SignOutPath, s.signOut)
 	mux.HandleFunc("GET "+SignedOutPath, s.signedOut)
 	if s.d.Guard != nil && len(s.d.ServiceSecret) > 0 {
@@ -238,7 +254,22 @@ func secure(next http.Handler) http.Handler {
 	})
 }
 
-func (s *Server) owner(w http.ResponseWriter, r *http.Request) (string, bool) {
+// authResult is why a request has no owner.
+type authResult int
+
+const (
+	authOK authResult = iota
+	// authSignedOut: no live session, or the owner is empty.
+	authSignedOut
+	// authUnreachable: the revocation check could not be answered, so the
+	// request is treated as signed out (fail closed).
+	authUnreachable
+	// authSignOutPending: the browser holds an unfinished sign-out.
+	authSignOutPending
+)
+
+// authenticate resolves the owner of a request and says why there is none.
+func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (string, authResult) {
 	var owner string
 	var ok bool
 	if sa, is := s.d.Auth.(SessionAuthenticator); is {
@@ -246,19 +277,32 @@ func (s *Server) owner(w http.ResponseWriter, r *http.Request) (string, bool) {
 		owner, err = sa.Authenticate(w, r)
 		ok = err == nil
 		if errors.Is(err, session.ErrUnreachable) {
-			// Fail closed: a session whose revocation cannot be checked is signed out.
-			s.failWith(w, http.StatusUnauthorized, "Your session could not be checked",
-				"moose could not confirm you are still signed in, so it signed you out. Sign in again with your passkey. Nothing was changed.", LoginPath, "Sign in")
-			return "", false
+			return "", authUnreachable
 		}
 	} else {
 		owner, ok = s.d.Auth.Owner(r)
 	}
 	if !ok || owner == "" {
-		if s.d.Guard.PendingSignOut(r) {
-			s.signOutNotFinished(w, r)
-			return "", false
+		if s.d.Guard != nil && s.d.Guard.PendingSignOut(r) {
+			return "", authSignOutPending
 		}
+		return "", authSignedOut
+	}
+	return owner, authOK
+}
+
+func (s *Server) owner(w http.ResponseWriter, r *http.Request) (string, bool) {
+	owner, res := s.authenticate(w, r)
+	switch res {
+	case authOK:
+		return owner, true
+	case authUnreachable:
+		// Fail closed: a session whose revocation cannot be checked is signed out.
+		s.failWith(w, http.StatusUnauthorized, "Your session could not be checked",
+			"moose could not confirm you are still signed in, so it signed you out. Sign in again with your passkey. Nothing was changed.", LoginPath, "Sign in")
+	case authSignOutPending:
+		s.signOutNotFinished(w, r)
+	default:
 		// A plain page load goes straight to sign-in, which returns here once
 		// approved. A form post cannot be replayed, so it explains instead.
 		if r.Method == http.MethodGet {
@@ -267,9 +311,8 @@ func (s *Server) owner(w http.ResponseWriter, r *http.Request) (string, bool) {
 		}
 		s.failWith(w, http.StatusUnauthorized, "Your session ended",
 			"Sign in again with your passkey, then retry. Nothing was changed.", LoginPath, "Sign in")
-		return "", false
 	}
-	return owner, true
+	return "", false
 }
 
 // ownerPost authenticates a mutating request and checks CSRF and origin.
@@ -286,6 +329,16 @@ func (s *Server) ownerPost(w http.ResponseWriter, r *http.Request) (string, bool
 }
 
 func (s *Server) csrfOK(r *http.Request) bool {
+	return s.sameOrigin(r) && s.tokenOK(r, r.PostFormValue("csrf"))
+}
+
+// csrfHeaderOK is csrfOK for the JSON API: the token travels in the
+// X-CSRF-Token header, never in a body or the URL.
+func (s *Server) csrfHeaderOK(r *http.Request) bool {
+	return s.sameOrigin(r) && s.tokenOK(r, r.Header.Get(CSRFHeader))
+}
+
+func (s *Server) sameOrigin(r *http.Request) bool {
 	// Referrer-Policy is same-origin, so a same-origin form post carries a real
 	// Origin; "null" (or any other value) is refused.
 	if o := r.Header.Get("Origin"); o != "" && o != s.origin {
@@ -295,12 +348,16 @@ func (s *Server) csrfOK(r *http.Request) bool {
 	if sf := r.Header.Get("Sec-Fetch-Site"); sf != "" && sf != "same-origin" && sf != "none" {
 		return false
 	}
+	return true
+}
+
+func (s *Server) tokenOK(r *http.Request, got string) bool {
 	c, err := r.Cookie(csrfCookie)
 	if err != nil || c.Value == "" {
 		s.d.Log.Warn("connect: csrf refused", "reason", "no cookie")
 		return false
 	}
-	return subtle.ConstantTimeCompare([]byte(c.Value), []byte(r.PostFormValue("csrf"))) == 1
+	return subtle.ConstantTimeCompare([]byte(c.Value), []byte(got)) == 1
 }
 
 func (s *Server) cookie(name, value string, maxAge int, sameSite http.SameSite) *http.Cookie {
@@ -677,16 +734,20 @@ func findByID(accts []store.Account, id string) (store.Account, bool) {
 // ---- account actions ----
 
 func (s *Server) account(w http.ResponseWriter, r *http.Request, owner string) (store.Account, bool) {
-	a, err := s.d.Store.GetAccount(r.Context(), owner, r.PathValue("id"))
-	if errors.Is(err, store.ErrNotFound) {
-		s.fail(w, http.StatusNotFound, "Account not found", "That account is not connected here.")
-		return store.Account{}, false
-	}
-	if err != nil {
-		s.internal(w, "get account", err)
+	a, oe := s.lookupAccount(r.Context(), owner, r.PathValue("id"))
+	if oe != nil {
+		s.opFail(w, oe)
 		return store.Account{}, false
 	}
 	return a, true
+}
+
+// opFail renders a refused action as the error page, logging its cause.
+func (s *Server) opFail(w http.ResponseWriter, oe *opErr) {
+	if oe.cause != "" {
+		s.d.Log.Error("connect: "+oe.cause, "code", oe.code)
+	}
+	s.fail(w, oe.status, oe.title, oe.msg)
 }
 
 func (s *Server) disableSend(w http.ResponseWriter, r *http.Request) {
@@ -698,11 +759,9 @@ func (s *Server) disableSend(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if a.SendEnabled {
-		if err := s.d.Store.UpdateAccount(r.Context(), owner, a.ID, store.AccountPatch{SendEnabled: store.Ptr(false)}); err != nil {
-			s.internal(w, "disable send", err)
-			return
-		}
+	if oe := s.disableSendOp(r.Context(), owner, a); oe != nil {
+		s.opFail(w, oe)
+		return
 	}
 	http.Redirect(w, r, PagePath+"?sendoff="+url.QueryEscape(a.ID), http.StatusSeeOther)
 }
@@ -716,13 +775,8 @@ func (s *Server) disconnect(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !strings.EqualFold(strings.TrimSpace(r.PostFormValue("confirm")), a.Address) {
-		s.fail(w, http.StatusBadRequest, "Address did not match",
-			fmt.Sprintf("To disconnect %s, type its address exactly. Nothing was changed.", a.Address))
-		return
-	}
-	if err := s.d.Store.DisconnectAccount(r.Context(), owner, a.ID, s.d.Now()); err != nil {
-		s.internal(w, "disconnect", err)
+	if oe := s.disconnectOp(r.Context(), owner, a, r.PostFormValue("confirm")); oe != nil {
+		s.opFail(w, oe)
 		return
 	}
 	http.Redirect(w, r, PagePath+"?disconnected="+url.QueryEscape(a.ID), http.StatusSeeOther)
@@ -777,28 +831,14 @@ func (s *Server) enableSend(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	switch {
-	case a.SendEnabled:
+	dest, oe := s.enableSendOp(r.Context(), a)
+	if oe != nil {
+		s.opFail(w, oe)
+		return
+	}
+	if dest == "" {
 		http.Redirect(w, r, PagePath, http.StatusSeeOther)
 		return
-	case a.Status != store.StatusOK:
-		s.fail(w, http.StatusConflict, "Account not ready", fmt.Sprintf("%s is %s. Reconnect it before enabling send.", a.Address, strings.ReplaceAll(a.Status, "_", " ")))
-		return
-	case s.d.Approver == nil:
-		s.fail(w, http.StatusServiceUnavailable, "Approver not configured", "Enabling send needs a passkey approval and this deployment has no approver configured.")
-		return
 	}
-	resp, err := RequestSendEnable(r.Context(), s.d.Store, s.d.Approver, a, s.d.Now())
-	if err != nil {
-		s.d.Log.Warn("connect: enable-send request failed", "account_id", a.ID, "err", err.Error())
-		s.fail(w, http.StatusBadGateway, "Approval not created", "The approver could not create the request. Try again in a moment.")
-		return
-	}
-	dest, err := url.Parse(resp.ApprovalURL)
-	if err != nil || dest.Host != s.baseURL.Host || (dest.Scheme != "https" && dest.Scheme != s.baseURL.Scheme) {
-		s.d.Log.Warn("connect: approver returned a foreign approval url", "account_id", a.ID)
-		s.fail(w, http.StatusBadGateway, "Approval not created", "The approver returned an unexpected address.")
-		return
-	}
-	http.Redirect(w, r, resp.ApprovalURL, http.StatusSeeOther)
+	http.Redirect(w, r, dest, http.StatusSeeOther)
 }

@@ -1,7 +1,13 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Shell } from "./Shell";
 import { routeFor } from "./router";
+
+// The accounts tab loads from the API; these tests are about the shell, so the
+// load never answers.
+beforeEach(() => {
+  vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+});
 
 afterEach(() => {
   cleanup();

@@ -20,7 +20,7 @@ OTHER_CMDS := $(filter-out $(addprefix cmd/,$(SERVER_CMDS) $(SPIKE_CMDS)),$(wild
 GOLANGCI_IMAGE ?= golangci/golangci-lint:v2.15.0
 ALLOWED_LICENSES := MIT,BSD-2-Clause,BSD-3-Clause,Apache-2.0,ISC,MPL-2.0
 
-.PHONY: docs-check build test vet lint license-check test-store clean link-secrets up down logs ps lambda-drive lambda-email lambda-calendar lambda-approver lambda-sweeper approver-enroll a11y-approver relay-proxy tf-validate tf-plan e2e web-install web-typecheck web-test web-build web-prev web-drift web-size web-licenses
+.PHONY: docs-check build test vet lint license-check test-store clean link-secrets up down logs ps lambda-drive lambda-email lambda-calendar lambda-approver lambda-sweeper approver-enroll a11y-approver relay-proxy tf-validate tf-plan e2e web-install web-typecheck web-test web-test-matrix go-test-providers web-build web-prev web-drift web-size web-licenses
 
 build:
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o dist/ $(addprefix ./,$(OTHER_CMDS))
@@ -181,6 +181,22 @@ web-typecheck:
 
 web-test:
 	$(NODE) npx vitest run
+
+# The suites run once per provider set: a Google-only deployment and one with
+# email.microsoft.enabled, both against fake adapters (no network). The Go
+# golden tests and the vitest fixtures read MOOSE_PROVIDERS.
+PROVIDER_SETS ?= google google,microsoft
+web-test-matrix:
+	@for p in $(PROVIDER_SETS); do \
+	  echo "== web tests, MOOSE_PROVIDERS=$$p"; \
+	  MOOSE_PROVIDERS=$$p $(NODE) npx vitest run || exit 1; \
+	done
+
+go-test-providers:
+	@for p in $(PROVIDER_SETS); do \
+	  echo "== go tests, MOOSE_PROVIDERS=$$p"; \
+	  MOOSE_PROVIDERS=$$p $(GO) test -count=1 ./internal/accounts/... ./cmd/moose-email/... || exit 1; \
+	done
 
 # Builds into $(WEB_APP) with gzip siblings and a sorted manifest. prev/ (the
 # previous release) is left alone; see web-prev.

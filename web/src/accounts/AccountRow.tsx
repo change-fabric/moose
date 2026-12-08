@@ -1,0 +1,252 @@
+import { useId, useState } from "react";
+import { ApiError, disableSend, disconnect, enableSend, grantCalendar } from "./api";
+import { ColorPicker } from "./ColorPicker";
+import { CheckIcon, ChevronIcon, MinusIcon, WarningIcon } from "./icons";
+import { navigate } from "./nav";
+import { ProviderMark } from "./ProviderMark";
+import { Swatch } from "./Swatch";
+import type { Account, ActionResponse, CapabilityId, CatalogEntry, Capability, Preset } from "./types";
+
+const CAP_TITLE: Record<CapabilityId, string> = { read: "Read email", send: "Send email", calendar: "Calendar" };
+const CAP_BLURB: Record<CapabilityId, string> = {
+  read: "Claude can read this mailbox.",
+  send: "Every send needs your passkey approval.",
+  calendar: "Claude can read and manage this calendar.",
+};
+
+// States that mean the capability works, as opposed to one that is off or needs you.
+const GOOD = new Set(["ok", "on", "granted"]);
+const BAD = new Set(["needs_reconnect", "error", "partial"]);
+
+function StateMark({ state }: { state: string }) {
+  if (GOOD.has(state)) return <CheckIcon />;
+  if (BAD.has(state)) return <WarningIcon />;
+  return <MinusIcon />;
+}
+
+interface Props {
+  account: Account;
+  entry: CatalogEntry | undefined;
+  presets: Preset[];
+  csrf: string;
+  onChange: (a: Account) => void;
+}
+
+// One account: a compact row, expanded in place into its capability rows,
+// color, last use and a separate danger area. Everything provider-specific
+// (label, mark, state wording) comes from the catalog entry.
+export function AccountRow({ account, entry, presets, csrf, onChange }: Props) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<ApiError | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const [typed, setTyped] = useState("");
+  const [confirmError, setConfirmError] = useState<string | null>(null);
+  const uid = useId();
+  const panel = `${uid}-panel`;
+  const healthy = !account.attention && account.status === "ok";
+  const label = entry?.label ?? account.provider;
+
+  const run = async (key: string, fn: () => Promise<ActionResponse>): Promise<ActionResponse | null> => {
+    setBusy(key);
+    setError(null);
+    try {
+      const r = await fn();
+      if (r.approval_url) navigate(r.approval_url);
+      else if (r.redirect_url) navigate(r.redirect_url);
+      else if (r.account) onChange(r.account);
+      return r;
+    } catch (e) {
+      setError(e instanceof ApiError ? e : new ApiError(0, "error", "That did not work. Try again."));
+      return null;
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handlers: Record<string, () => Promise<ActionResponse>> = {
+    "enable-send": () => enableSend(csrf, account.id),
+    "disable-send": () => disableSend(csrf, account.id),
+    "grant-calendar": () => grantCalendar(csrf, account.id),
+  };
+
+  const startForm = (action: { id: string; label: string }, quiet = false) => (
+    <form key={action.id} method="post" action={`/connect/${encodeURIComponent(account.provider)}/start`} className="inline-form">
+      <input type="hidden" name="csrf" value={csrf} />
+      <input type="hidden" name="account_id" value={account.id} />
+      <button type="submit" className={quiet ? "btn quiet" : "btn"}>
+        {action.label}
+      </button>
+    </form>
+  );
+  const reconnect = account.actions.find((a) => a.id === "reconnect");
+  const refresh = account.actions.find((a) => a.id === "refresh-consent");
+
+  const confirmDisconnect = async () => {
+    setConfirmError(null);
+    try {
+      const r = await disconnect(csrf, account.id, typed);
+      if (r.account) onChange(r.account);
+      setConfirming(false);
+      setTyped("");
+    } catch (e) {
+      setConfirmError(e instanceof ApiError ? e.message : "That did not work. Try again.");
+    }
+  };
+
+  return (
+    <li className={`acct${account.attention ? " is-attention" : ""}`} data-account={account.id}>
+      <div className="acct-head">
+        <button type="button" className="acct-toggle" aria-expanded={open} aria-controls={open ? panel : undefined} onClick={() => setOpen(!open)}>
+          <Swatch paint={account.color} className="swatch-id">
+            {account.address.slice(0, 1).toUpperCase()}
+          </Swatch>
+          <span className="acct-main">
+            <span className="addr">{account.address}</span>
+            <span className="acct-sub">
+              <ProviderMark name={entry?.mark ?? ""} />
+              <span>{label}</span>
+              <span className={`status ${healthy ? "ok" : "bad"}`}>
+                {healthy ? <CheckIcon /> : <WarningIcon />}
+                {account.status_label}
+              </span>
+            </span>
+            <span className="acct-caps">
+              {account.capabilities.map((c) => (
+                <span key={c.id} className="cap-ind">
+                  {CAP_TITLE[c.id]}: {c.summary}
+                </span>
+              ))}
+            </span>
+          </span>
+          <ChevronIcon />
+        </button>
+        {!open && reconnect && startForm(reconnect)}
+      </div>
+
+      {open && (
+        <div id={panel} className="acct-panel" role="region" aria-label={`${account.address} details`}>
+          {account.problem && (
+            <p className="note bad">
+              <WarningIcon /> {account.problem}
+            </p>
+          )}
+          {account.states.map((id) => {
+            const s = entry?.states.find((x) => x.id === id);
+            return s ? (
+              <p key={id} className="note">
+                <strong>{s.title}.</strong> {s.help}
+              </p>
+            ) : null;
+          })}
+          {error && (
+            <p className="field-error" role="alert">
+              <WarningIcon /> {error.message}
+              {error.action && (
+                <>
+                  {" "}
+                  <a href={error.action.href}>{error.action.label}</a>
+                </>
+              )}
+            </p>
+          )}
+
+          <ul className="caps">
+            {account.capabilities.map((c: Capability) => (
+              <li key={c.id} className="cap" data-state={c.state}>
+                <div className="cap-text">
+                  <h3>{CAP_TITLE[c.id]}</h3>
+                  <p className={`cap-summary ${GOOD.has(c.state) ? "ok" : BAD.has(c.state) ? "bad" : ""}`}>
+                    <StateMark state={c.state} /> {c.summary}
+                  </p>
+                  <p className="muted">{CAP_BLURB[c.id]}</p>
+                  {c.note && <p className="muted">{c.note}</p>}
+                </div>
+                <div className="cap-actions">
+                  {c.actions.map((a) => {
+                    const h = handlers[a.id];
+                    return h ? (
+                      <button key={a.id} type="button" className="btn" disabled={busy !== null} onClick={() => void run(a.id, h)}>
+                        {busy === a.id ? "Working" : a.label}
+                      </button>
+                    ) : null;
+                  })}
+                </div>
+              </li>
+            ))}
+          </ul>
+
+          {reconnect && <div className="row-action">{startForm(reconnect)}</div>}
+          {refresh && <div className="row-action">{startForm(refresh, true)}</div>}
+
+          <ColorPicker account={account} presets={presets} csrf={csrf} onChange={onChange} />
+
+          <p className="muted last-used">{account.last_used}</p>
+
+          <section className="danger" aria-labelledby={`${uid}-danger`}>
+            <h3 id={`${uid}-danger`}>Disconnect</h3>
+            {account.can_disconnect ? (
+              <>
+                <p className="muted">
+                  This deletes the stored {label} tokens for {account.address}. Claude loses access until you connect it again.
+                </p>
+                {!confirming ? (
+                  <button type="button" className="btn danger-btn" onClick={() => setConfirming(true)}>
+                    Disconnect
+                  </button>
+                ) : (
+                  <form
+                    className="confirm"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void confirmDisconnect();
+                    }}
+                  >
+                    <label htmlFor={`${uid}-confirm`}>Type {account.address} to confirm</label>
+                    <input
+                      id={`${uid}-confirm`}
+                      className="input"
+                      value={typed}
+                      autoComplete="off"
+                      spellCheck={false}
+                      autoCapitalize="off"
+                      aria-describedby={confirmError ? `${uid}-confirm-err` : undefined}
+                      aria-invalid={confirmError ? true : undefined}
+                      onChange={(e) => {
+                        setTyped(e.target.value);
+                        setConfirmError(null);
+                      }}
+                    />
+                    {confirmError && (
+                      <p id={`${uid}-confirm-err`} className="field-error" role="alert">
+                        <WarningIcon /> {confirmError}
+                      </p>
+                    )}
+                    <div className="confirm-actions">
+                      <button type="submit" className="btn danger-btn" disabled={typed.trim() === ""}>
+                        Disconnect account
+                      </button>
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => {
+                          setConfirming(false);
+                          setTyped("");
+                          setConfirmError(null);
+                        }}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </>
+            ) : (
+              <p className="muted">This account is disconnected. Its tokens were deleted.</p>
+            )}
+          </section>
+        </div>
+      )}
+    </li>
+  );
+}

@@ -94,8 +94,11 @@ func TestDevIdentitySignsTheConnectPageIn(t *testing.T) {
 	}
 	defer res.Body.Close()
 	body, _ := io.ReadAll(res.Body)
-	if res.StatusCode != 200 || !strings.Contains(string(body), "Connected accounts") || !strings.Contains(string(body), "read-only for now") {
-		t.Fatalf("page = %d %q", res.StatusCode, body)
+	if res.StatusCode != 200 || !strings.Contains(string(body), `<div id="root">`) {
+		t.Fatalf("page = %d %q, want the workspace shell", res.StatusCode, body)
+	}
+	if list := apiList(t, w); !strings.Contains(list.SendNote, "read-only for now") {
+		t.Fatalf("accounts api send note = %q", list.SendNote)
 	}
 
 	// The dev identity is honoured only in dev.
