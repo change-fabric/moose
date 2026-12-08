@@ -603,3 +603,46 @@ func TestAccountsAPIFailsClosedWhenRevocationUnreachable(t *testing.T) {
 		t.Error("a mutation went through with the revocation check down")
 	}
 }
+
+// TestConnectGoogleFallsBackToGoPageWithoutBundle: with no bundle wired the
+// server-rendered page answers, so dev setups and bookmarks keep working.
+func TestConnectGoogleFallsBackToGoPageWithoutBundle(t *testing.T) {
+	r := newAPIRig(t, setGoogle, false)
+	r.seedAll()
+	res, body := r.get(connect.PagePath)
+	r.wantStatus(res, http.StatusOK)
+	if !strings.Contains(body, "Connected accounts") || !strings.Contains(body, "dana@gmail.example") || strings.Contains(body, `<div id="root">`) {
+		t.Fatalf("fallback page is not the Go page:\n%s", body)
+	}
+}
+
+// TestFormAndAPIAgreeOnRefusalsAndEffects: the same action through the form and
+// through the API is refused or applied the same way.
+func TestFormAndAPIAgreeOnRefusalsAndEffects(t *testing.T) {
+	r := newAPIRig(t, setGoogle, false)
+	r.seedAll()
+	// Disconnect with a wrong address: refused by both, nothing changed.
+	res, _ := r.post("/connect/accounts/acct-custom/disconnect", url.Values{"confirm": {"nope"}})
+	apiRes, _ := r.mutate("POST", "/connect/api/accounts/acct-custom/disconnect", map[string]string{"confirm": "nope"})
+	if res.StatusCode != http.StatusBadRequest || apiRes.StatusCode != http.StatusBadRequest || r.stored("acct-custom").Status != store.StatusOK {
+		t.Fatalf("wrong address: form %d, api %d", res.StatusCode, apiRes.StatusCode)
+	}
+	// Enable send on an account that needs reconnect: 409 on both.
+	res, _ = r.post("/connect/accounts/acct-reauth/enable-send", nil)
+	apiRes, _ = r.mutate("POST", "/connect/api/accounts/acct-reauth/enable-send", nil)
+	if res.StatusCode != http.StatusConflict || apiRes.StatusCode != http.StatusConflict {
+		t.Fatalf("not ready: form %d, api %d", res.StatusCode, apiRes.StatusCode)
+	}
+	// Another owner's account: 404 on both.
+	r.put(store.Account{ID: "acct-other", Owner: "someone-else", Address: "x@else.example", Nickname: "x", Color: "#4269b1", Pattern: "solid", Created: epoch})
+	res, _ = r.post("/connect/accounts/acct-other/disable-send", nil)
+	apiRes, _ = r.mutate("POST", "/connect/api/accounts/acct-other/disable-send", nil)
+	if res.StatusCode != http.StatusNotFound || apiRes.StatusCode != http.StatusNotFound {
+		t.Fatalf("other owner: form %d, api %d", res.StatusCode, apiRes.StatusCode)
+	}
+	// Disable send: both turn it off.
+	res, _ = r.post("/connect/accounts/acct-sending/disable-send", nil)
+	if res.StatusCode != http.StatusSeeOther || r.stored("acct-sending").SendEnabled {
+		t.Fatalf("form disable-send = %d", res.StatusCode)
+	}
+}

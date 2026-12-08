@@ -89,6 +89,15 @@ describe("accounts list", () => {
     await waitFor(() => expect(screen.getByRole("radio", { name: "Violet" }).getAttribute("aria-checked")).toBe("true"));
   });
 
+  it("offers exactly the 8 presets from the API as radios", async () => {
+    await renderAccounts(fix);
+    fireEvent.click(toggle("dana@gmail.example"));
+    const radios = screen.getAllByRole("radio");
+    expect(radios).toHaveLength(8);
+    expect(radios.map((r) => r.getAttribute("aria-label"))).toEqual(fix.presets.map((p) => p.name));
+    expect(fix.presets).toHaveLength(8);
+  });
+
   it("paints account colors through the CSSOM", async () => {
     await renderAccounts(fix);
     const swatch = row("dana@gmail.example").querySelector(".swatch-id") as HTMLElement;
