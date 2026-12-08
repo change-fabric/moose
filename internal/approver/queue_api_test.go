@@ -274,6 +274,9 @@ func TestQueueAPIExcludesDashboardSession(t *testing.T) {
 	if r := s.post(qapi+"bulk/begin", map[string]any{"items": []map[string]string{{"id": ds.RequestID, "payload_sha256": ds.PayloadSHA256}}}); r.Code != http.StatusConflict || errCode(t, r) != "not_bulk" {
 		t.Errorf("bulk of a dashboard sign-in = %d %s", r.Code, r.Body)
 	}
+	if r := h.decide(mail.RequestID, "deny"); r.Code != http.StatusOK {
+		t.Fatalf("deny: %d %s", r.Code, r.Body)
+	}
 	hist := s.get(qapi + "history")
 	if strings.Contains(hist.Body, ds.RequestID) || !strings.Contains(hist.Body, mail.RequestID) {
 		t.Errorf("history should list the email and not the sign-in: %s", hist.Body)
@@ -341,6 +344,9 @@ func TestHistoryPaginationCoversCorpus(t *testing.T) {
 	want := map[string]bool{}
 	for i := 0; i < n; i++ {
 		c := h.create(sendBody(work, sendOpts{Draft: fmt.Sprintf("h%03d", i)}))
+		if r := h.decide(c.RequestID, "deny"); r.Code != http.StatusOK {
+			t.Fatalf("deny %d: %d %s", i, r.Code, r.Body)
+		}
 		want[c.RequestID] = true
 		h.advance(time.Second)
 	}
@@ -413,6 +419,50 @@ func TestHistoryPaginationCoversCorpus(t *testing.T) {
 	}
 	if r := s2.get(qapi + "history/apr_missing"); r.Code != http.StatusNotFound {
 		t.Errorf("unknown history id = %d", r.Code)
+	}
+}
+
+// A request still waiting for the owner is in Pending, not in History: the
+// History tab lists what was decided or lapsed, and a pending request is not
+// served by history/{id} either.
+func TestHistoryHoldsOnlyDecidedRequests(t *testing.T) {
+	h := newHarness(t)
+	s := h.apiLogin()
+	waiting := h.create(sendBody(work, sendOpts{Draft: "waiting"})).RequestID
+	denied := h.create(sendBody(work, sendOpts{Draft: "denied"})).RequestID
+	lapsing := h.create(sendBody(work, sendOpts{Draft: "lapsing"})).RequestID
+	if r := h.decide(denied, "deny"); r.Code != http.StatusOK {
+		t.Fatalf("deny: %d %s", r.Code, r.Body)
+	}
+	statuses := func() map[string]string {
+		var out struct {
+			Items []struct {
+				ID     string `json:"id"`
+				Status string `json:"status"`
+			} `json:"items"`
+		}
+		r := s.get(qapi + "history")
+		if err := json.Unmarshal([]byte(r.Body), &out); err != nil {
+			t.Fatalf("%v: %s", err, r.Body)
+		}
+		m := map[string]string{}
+		for _, it := range out.Items {
+			m[it.ID] = it.Status
+		}
+		return m
+	}
+	got := statuses()
+	if _, ok := got[waiting]; ok || got[lapsing] != "" || got[denied] != "denied" {
+		t.Fatalf("history holds %v, want only the denied request %s", got, denied)
+	}
+	if r := s.get(qapi + "history/" + waiting); r.Code != http.StatusNotFound {
+		t.Errorf("history/{id} of a pending request = %d, want 404", r.Code)
+	}
+	// Once it lapses unsent it is history: the owner never decided it.
+	h.advance(store.RequestLifetime + time.Minute)
+	got = statuses()
+	if got[waiting] != "expired" || got[lapsing] != "expired" {
+		t.Errorf("after the lifetime the lapsed requests should be in history as expired: %v", got)
 	}
 }
 

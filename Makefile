@@ -20,7 +20,7 @@ OTHER_CMDS := $(filter-out $(addprefix cmd/,$(SERVER_CMDS) $(SPIKE_CMDS)),$(wild
 GOLANGCI_IMAGE ?= golangci/golangci-lint:v2.15.0
 ALLOWED_LICENSES := MIT,BSD-2-Clause,BSD-3-Clause,Apache-2.0,ISC,MPL-2.0
 
-.PHONY: docs-check build test vet lint license-check test-store clean link-secrets up down logs ps lambda-drive lambda-email lambda-calendar lambda-approver lambda-sweeper approver-enroll a11y-approver relay-proxy tf-validate tf-plan e2e web-install web-typecheck web-test web-test-matrix go-test-providers web-build web-prev web-drift web-size web-licenses
+.PHONY: docs-check build test vet lint license-check test-store clean link-secrets up down logs ps lambda-drive lambda-email lambda-calendar lambda-approver lambda-sweeper approver-enroll a11y-approver relay-proxy tf-validate tf-plan e2e web-install web-typecheck web-test web-test-matrix go-test-providers web-build web-prev web-drift web-size web-licenses webfixture e2e-install e2e-web screens a11y-web
 
 build:
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o dist/ $(addprefix ./,$(OTHER_CMDS))
@@ -228,3 +228,42 @@ web-size:
 comma := ,
 web-licenses:
 	MOOSE_NODE_NETWORK=1 $(NODE) npx --yes license-checker@25.0.1 --production --excludePrivatePackages --onlyAllow "$(subst $(comma),;,$(ALLOWED_LICENSES))"
+
+# ---- browser tests: the workspace against a seeded local stack ----
+#
+# test/web/fixture is a moose-email plus moose-approver stack on one origin over
+# sqlite with fake provider adapters and a software passkey; the Playwright
+# specs in test/web run in the pinned playwright image (Chromium and WebKit)
+# against it, once for a Google-only deployment and once with
+# email.microsoft.enabled. Only Docker is needed on the host.
+PLAYWRIGHT ?= ./scripts/playwright
+E2E_PROJECTS ?= chromium-google chromium-microsoft webkit-google webkit-microsoft
+E2E_FLAGS := $(addprefix --project ,$(E2E_PROJECTS))
+FIXTURE_COMMIT := $(shell git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
+
+webfixture:
+	mkdir -p dist
+	CGO_ENABLED=0 $(GO) build -trimpath -o dist/webfixture ./test/web/fixture
+
+e2e-install:
+	MOOSE_PLAYWRIGHT_NETWORK=1 $(PLAYWRIGHT) npm ci
+
+# Every flow, in every project. Results land in test/web/results and
+# test/web/test-results (traces and failure screenshots).
+e2e-web: webfixture e2e-install
+	MOOSE_FIXTURE_COMMIT=$(FIXTURE_COMMIT) $(PLAYWRIGHT) npx playwright test $(E2E_FLAGS)
+
+# The screenshot matrix: every screen at 320, 390, 768, 1280 and 1440 in light
+# and dark. Output: test/web/screenshots/<commit>/<project>-<width>-<scheme>-<state>.png
+# and a manifest naming environment, fixture and commit.
+screens: webfixture e2e-install
+	MOOSE_E2E_SET=screens MOOSE_FIXTURE_COMMIT=$(FIXTURE_COMMIT) $(PLAYWRIGHT) npx playwright test $(E2E_FLAGS)
+
+# axe-core over the workspace states (dialog, sheet, row expanded, select mode,
+# bulk review) at 320 and 1280, light and dark, in browserless Chromium.
+a11y-web: webfixture
+	docker run --rm --entrypoint sh \
+	  -v "$(CURDIR)/dist/webfixture:/webfixture:ro" \
+	  -v "$(CURDIR)/scripts/axe-pages.mjs:/axe-pages.mjs:ro" \
+	  -v "$(CURDIR)/scripts/axe-web.sh:/axe-web.sh:ro" \
+	  $(AXE_IMAGE) /axe-web.sh

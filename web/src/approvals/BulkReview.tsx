@@ -132,6 +132,7 @@ export function BulkReview({ snapshot, csrf, onClose, onApproved, returnTo }: Pr
       title={`Review ${snapshot.length} selected ${snapshot.length === 1 ? "request" : "requests"}`}
       onClose={busy ? () => {} : onClose}
       className="sheet-wide"
+      readable
       returnTo={returnTo}
       footer={
         phase === "warn" ? (

@@ -11,13 +11,16 @@ interface Props {
   // returnTo is what opened the sheet. Safari does not focus a button on
   // click, so the opener is named, not read from document.activeElement.
   returnTo?: RefObject<HTMLElement | null>;
+  // readable puts the scrolling body in the Tab order, for a sheet whose content
+  // is text a keyboard user must be able to scroll (it may hold nothing else to focus).
+  readable?: boolean;
 }
 
 // Sheet is a modal <dialog>: a bottom sheet below 768px (content-driven height
 // up to about 90dvh, scrollable body, pinned footer) and a centered dialog
 // above. It moves focus to its title on open, traps Tab, closes on Escape and
 // returns focus to what opened it.
-export function Sheet({ title, onClose, children, footer, className = "", returnTo }: Props) {
+export function Sheet({ title, onClose, children, footer, className = "", returnTo, readable = false }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const head = useRef<HTMLHeadingElement>(null);
   const id = useId();
@@ -76,7 +79,9 @@ export function Sheet({ title, onClose, children, footer, className = "", return
         <h2 id={id} ref={head} tabIndex={-1} className="sheet-title">
           {title}
         </h2>
-        <div className="sheet-scroll">{children}</div>
+        <div className="sheet-scroll" {...(readable ? { tabIndex: 0, role: "region", "aria-label": `${title} content` } : {})}>
+          {children}
+        </div>
         {footer && <div className="sheet-foot">{footer}</div>}
       </div>
     </dialog>

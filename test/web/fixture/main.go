@@ -1,0 +1,206 @@
+// Command fixture serves a seeded moose stack for the browser tests: the
+// moose-email accounts workspace and sign-in, and the moose-approver queue,
+// approval pages and enrollment, on one origin, over sqlite and a local
+// sealer, with fake provider adapters (no network). It exists only for
+// test/web and the axe SPA run; it is never built into a release, and it holds
+// a software passkey and control routes no deployment has.
+//
+//	fixture -listen 127.0.0.1:8101 -providers google
+//	fixture -listen 127.0.0.1:8102 -providers google,microsoft -corpus large
+//
+// Control routes (all under /__fixture/, POST unless noted):
+//
+//	reset?providers=&corpus=&enrolled=   rebuild the stack from scratch
+//	GET session                          set a signed-in workspace cookie
+//	GET info                             what is seeded (JSON)
+//	webauthn                             answer WebAuthn options with the passkey
+//	advance?seconds=N                    move the stack's clock forward
+//	request                              create a pending request now
+//	decide?id=&action=                   decide a request out of band
+//	outcome?id=&state=                   report a ledger outcome
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Server holds the current stack and swaps it on reset.
+type Server struct {
+	origin string
+	commit string
+	mu     sync.RWMutex
+	cur    *stack
+}
+
+func (f *Server) stack() *stack {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	return f.cur
+}
+
+func (f *Server) reset(o Options) error {
+	next, err := newStack(o, f.origin)
+	if err != nil {
+		return err
+	}
+	f.mu.Lock()
+	old := f.cur
+	f.cur = next
+	f.mu.Unlock()
+	if old != nil {
+		old.Close()
+	}
+	return nil
+}
+
+func boolParam(v string, def bool) bool {
+	if v == "" {
+		return def
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		return def
+	}
+	return b
+}
+
+// Handler serves the stack and the control routes.
+func (f *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /__fixture/reset", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		o := Options{Providers: q.Get("providers"), Corpus: q.Get("corpus"), Enrolled: boolParam(q.Get("enrolled"), true)}
+		if err := f.reset(o); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		f.writeInfo(w)
+	})
+	mux.HandleFunc("GET /__fixture/info", func(w http.ResponseWriter, _ *http.Request) { f.writeInfo(w) })
+	mux.HandleFunc("GET /__fixture/session", func(w http.ResponseWriter, r *http.Request) {
+		s := f.stack()
+		if _, err := s.guard.Start(w, r, owner); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("POST /__fixture/webauthn", func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<16))
+		out, err := f.stack().assert(body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(out)
+	})
+	mux.HandleFunc("POST /__fixture/advance", func(w http.ResponseWriter, r *http.Request) {
+		n, err := strconv.Atoi(r.URL.Query().Get("seconds"))
+		if err != nil {
+			http.Error(w, "seconds", http.StatusBadRequest)
+			return
+		}
+		f.stack().clk.off.Add(int64(time.Duration(n) * time.Second))
+		f.writeInfo(w)
+	})
+	mux.HandleFunc("POST /__fixture/request", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Key, Account, Subject, Body string
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&in); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		s := f.stack()
+		from := map[string]who{"dana": dana, "studio": studio, "light": light, "ink": ink}[in.Account]
+		if from.ID == "" {
+			from = dana
+		}
+		res, err := s.createMail(mailSpec{Key: in.Key, From: from, Subject: in.Subject, Body: in.Body + "\n"})
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		s.mu.Lock()
+		s.pending[in.Key] = res.RequestID
+		s.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(res)
+	})
+	mux.HandleFunc("POST /__fixture/decide", func(w http.ResponseWriter, r *http.Request) {
+		s := f.stack()
+		id, action := r.URL.Query().Get("id"), r.URL.Query().Get("action")
+		req, err := s.apprSt.GetRequest(r.Context(), id)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
+		if err := s.decide(id, req.PayloadSHA256, action, req.AccountID); err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("POST /__fixture/outcome", func(w http.ResponseWriter, r *http.Request) {
+		s := f.stack()
+		q := r.URL.Query()
+		seq, _ := strconv.ParseInt(q.Get("seq"), 10, 64)
+		if _, err := s.client.PushOutcome(r.Context(), q.Get("id"), outcomeBody(q.Get("state"), seq)); err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/__fixture/") {
+			http.NotFound(w, r)
+			return
+		}
+		f.stack().handler.ServeHTTP(w, r)
+	})
+	return mux
+}
+
+func (f *Server) writeInfo(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(f.stack().info(f.commit))
+}
+
+func main() {
+	listen := flag.String("listen", "127.0.0.1:8101", "address to serve on")
+	originFlag := flag.String("origin", "", "public origin; default http://localhost:<port>")
+	providers := flag.String("providers", "google", "google, or google,microsoft")
+	corpus := flag.String("corpus", "small", "small, large or empty")
+	flag.Parse()
+	_, port, err := net.SplitHostPort(*listen)
+	if err != nil {
+		log.Fatal(err)
+	}
+	origin := *originFlag
+	if origin == "" {
+		origin = "http://localhost:" + port
+	}
+	if _, err := url.Parse(origin); err != nil {
+		log.Fatal(err)
+	}
+	f := &Server{origin: origin, commit: os.Getenv("MOOSE_FIXTURE_COMMIT")}
+	if err := f.reset(Options{Providers: *providers, Corpus: *corpus, Enrolled: true}); err != nil {
+		log.Fatal(err)
+	}
+	fmt.Fprintf(os.Stderr, "fixture serving %s (providers %s, corpus %s)\n", origin, *providers, *corpus)
+	srv := &http.Server{Addr: *listen, Handler: f.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	log.Fatal(srv.ListenAndServe())
+}

@@ -322,8 +322,8 @@ export function Approvals() {
 
   return (
     <div className="appr" data-view={!wide && detailOpen ? "detail" : "list"}>
+      <h1 className="sr-only">Approvals</h1>
       <header className="appr-head">
-        <h1 className="sr-only">Approvals</h1>
         <div className="tabs" role="tablist" aria-label="Approvals" onKeyDown={onTabKey}>
           {(["pending", "history"] as Tab[]).map((t) => (
             <button key={t} type="button" role="tab" id={`tab-${t}`} aria-selected={tab === t} aria-controls="queue-panel" tabIndex={tab === t ? 0 : -1} className="tab" onClick={() => switchTab(t)}>

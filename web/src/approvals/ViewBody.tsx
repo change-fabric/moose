@@ -153,7 +153,7 @@ function CalendarBody({ cal }: { cal: Calendar }) {
       </dl>
       {cal.recipients.length > 0 && (
         <>
-          <h4>People who will be emailed</h4>
+          <h3>People who will be emailed</h3>
           <ul className="plain">
             {cal.recipients.map((r) => (
               <li key={r.address}>
@@ -225,7 +225,7 @@ export function ViewBody({ view, onRendered, ack, headingLevel = 2 }: Props) {
           <span>I compared these addresses and this is the account I mean to use.</span>
         </label>
       )}
-      {view.mail && !view.items && <MailBody mail={view.mail} />}
+      {view.mail && !view.items && <MailBody mail={view.mail} label={view.mail.subject ? `Email: ${view.mail.subject}` : undefined} />}
       {view.calendar && <CalendarBody cal={view.calendar} />}
       {view.trust && (
         <section aria-label="Contacts to trust">
@@ -241,9 +241,9 @@ export function ViewBody({ view, onRendered, ack, headingLevel = 2 }: Props) {
       )}
       {view.items?.map((it, i) => (
         <div key={it.id} className="batch-item">
-          <h4>
+          <h3>
             Message {i + 1} of {view.items?.length}
-          </h4>
+          </h3>
           <MailBody mail={it.mail} label={`Message ${i + 1}`} />
         </div>
       ))}

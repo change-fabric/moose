@@ -64,7 +64,7 @@ export function ColorPicker({ account, presets, csrf, onChange }: Props) {
 
   return (
     <section className="color" aria-labelledby={titleId}>
-      <h3 id={titleId}>Account color</h3>
+      <h2 id={titleId}>Account color</h2>
       <div className="swatches">
         <div role="radiogroup" aria-labelledby={titleId} className="swatch-group">
           {choices.map((c, i) => {
@@ -185,7 +185,7 @@ function CustomColor({ account, csrf, onClose, onApplied }: { account: Account; 
           }
         }}
       >
-        <h4 id={`${id}-t`}>Custom color</h4>
+        <h3 id={`${id}-t`}>Custom color</h3>
         <div className="field">
           <label htmlFor={`${id}-hex`}>Hex color</label>
           <input
