@@ -128,10 +128,18 @@ func PresetIndex(hex string) int {
 	return -1
 }
 
-// Name is the preset name for a hex, or Custom.
+// Name is the preset name for a hex, then the legacy name (so a migrated
+// account keeps the name it had), or Custom.
 func Name(hex string) string {
 	if i := PresetIndex(hex); i >= 0 {
 		return Presets[i].Name
+	}
+	if h, ok := NormalizeHex(hex); ok {
+		for _, c := range Legacy {
+			if c.Hex == h {
+				return c.Name
+			}
+		}
 	}
 	return Custom
 }

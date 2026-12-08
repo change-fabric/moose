@@ -185,3 +185,16 @@ func TestUsedColorContinuesPastLegacyAccounts(t *testing.T) {
 		t.Error("a stored colour was replaced")
 	}
 }
+
+// A migrated account (legacy hex and pattern written by moose-migrate-colors)
+// resolves to the same hex, pattern and name as before the migration, which is
+// what every surface draws through Resolve.
+func TestMigratedAccountLooksUnchanged(t *testing.T) {
+	for i := range len(Legacy) * len(Patterns) {
+		before := Resolve("", "", i)
+		after := Resolve(LegacyAt(i).Hex, LegacyPattern(i), i)
+		if after.Hex != before.Hex || after.Pattern != before.Pattern || after.Name != before.Name {
+			t.Errorf("index %d: before %s %s %s, after migration %s %s %s", i, before.Hex, before.Pattern, before.Name, after.Hex, after.Pattern, after.Name)
+		}
+	}
+}
