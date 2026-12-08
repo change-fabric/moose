@@ -2,7 +2,6 @@ package approver_test
 
 import (
 	"regexp"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -18,16 +17,17 @@ func TestBannerShowsTheAccountInItsPaletteColour(t *testing.T) {
 	body := h.get("/approve/r/" + id).Body
 
 	for _, want := range []string{
-		`class="banner pc0"`, // first account, first palette colour
-		`class="strip pat-none"`,
+		`class="banner acct ab"`,
+		`.ab{--acct:#1010f8;--acct-ink:#ffffff;`, // a preview with only color_index: the legacy first colour
+		`class="strip pat-solid"`,
 		`>Work</p>`, // nickname, large
 		`<span class="local">alice</span><wbr><span class="at">@</span><span class="domain">example.com</span>`, // local part and domain separated
 		`class="dn">Alice Doe`,                               // display name
 		`class="monogram" aria-hidden="true">W`,              // monogram
-		`Sending from &middot; ` + palette.At(0).Name,        // colour named in text, not by colour alone
+		`Sending from &middot; ` + palette.LegacyAt(0).Name,  // colour named in text, not by colour alone
 		`Last sent from this account 3h ago to 2 recipients`, // metadata-only context
 		`>Send from Work (alice@example.com)</button>`,       // the confirm button names the account
-		`role="region" aria-label="Sending account: Work, alice@example.com, colour ` + palette.At(0).Name + `"`,
+		`role="region" aria-label="Sending account: Work, alice@example.com, colour ` + palette.LegacyAt(0).Name + `"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("banner lacks %q", want)
@@ -47,7 +47,7 @@ func TestBannerShowsTheAccountInItsPaletteColour(t *testing.T) {
 
 func TestEnableBannerNamesTheActionAndShowsTheAddressOnce(t *testing.T) {
 	h := newHarness(t)
-	bare := acct{"acc_bare", "f3muletown@gmail.com", "f3muletown@gmail.com", "", 1}
+	bare := acct{"acc_bare", "f3muletown@gmail.com", "f3muletown@gmail.com", "", 1, "", ""}
 	body := h.get("/approve/r/" + h.create(enableBody(bare, "en-bare")).RequestID).Body
 	if !strings.Contains(body, `>Enable sending from f3muletown@gmail.com</button>`) {
 		t.Error("the enable button does not name the action and the address once")
@@ -71,27 +71,71 @@ func TestEnableBannerNamesTheActionAndShowsTheAddressOnce(t *testing.T) {
 	}
 }
 
-func TestEachPaletteColourAndPatternReachesThePage(t *testing.T) {
+func TestBannerFallsBackToLegacyIndex(t *testing.T) {
 	h := newHarness(t)
+	// Previews sealed before the deploy carry only color_index.
 	for _, idx := range []int{0, 5, 11, 12, 13, 25, 36} {
-		a := acct{"acc_" + string(rune('a'+idx%26)), "Acct" + string(rune('A'+idx%26)), "x" + string(rune('a'+idx%26)) + "@example.com", "", idx}
+		a := acct{"acc_" + string(rune('a'+idx%26)), "Acct" + string(rune('A'+idx%26)), "x" + string(rune('a'+idx%26)) + "@example.com", "", idx, "", ""}
 		id := h.create(sendBody(a, sendOpts{Draft: "d"})).RequestID
 		body := h.get("/approve/r/" + id).Body
-		if want := `class="banner pc` + strconv.Itoa(idx%palette.Len()) + `"`; !strings.Contains(body, want) {
+		c := palette.LegacyAt(idx)
+		if want := `class="strip pat-` + palette.LegacyPattern(idx) + `"`; !strings.Contains(body, want) {
 			t.Errorf("color_index %d: page lacks %q", idx, want)
 		}
-		if want := `class="strip pat-` + palette.Pattern(idx) + `"`; !strings.Contains(body, want) {
-			t.Errorf("color_index %d: page lacks %q", idx, want)
-		}
-		// The stylesheet defines the colour class with the palette's ink.
-		c := palette.At(idx)
-		if want := `.pc` + strconv.Itoa(idx%palette.Len()) + `{background:` + c.Hex + `;color:` + c.Ink + `}`; !strings.Contains(body, want) {
+		if want := `.ab{--acct:` + c.Hex + `;--acct-ink:` + c.Ink + `;`; !strings.Contains(body, want) {
 			t.Errorf("color_index %d: stylesheet lacks %q", idx, want)
 		}
+		if want := `Sending from &middot; ` + c.Name; !strings.Contains(body, want) {
+			t.Errorf("color_index %d: page does not name the colour %q", idx, c.Name)
+		}
 	}
-	// Account 13 onward is told apart by a pattern as well as the colour.
-	if palette.Pattern(13) == "none" {
-		t.Fatal("account 14 has no pattern overlay")
+	if palette.LegacyPattern(13) == palette.PatternSolid {
+		t.Fatal("legacy account 14 has no pattern overlay")
+	}
+}
+
+func TestBannerShowsStoredHexAndPattern(t *testing.T) {
+	h := newHarness(t)
+	for _, c := range []struct{ hex, pattern, name string }{
+		{"#4269b1", "dots", "Blue"},
+		{"#FFFFFF", "diagonal", "Custom"}, // near-white, upper case in the preview
+		{"#000000", "crosshatch", "Custom"},
+		{"#b8638d", "solid", "Rose"},
+	} {
+		a := acct{"acc_x", "Stored", "stored@example.com", "", 7, c.hex, c.pattern}
+		body := h.get("/approve/r/" + h.create(sendBody(a, sendOpts{Draft: "d-" + c.hex + c.pattern})).RequestID).Body
+		d, _ := palette.Derive(c.hex)
+		for _, want := range []string{
+			`class="strip pat-` + c.pattern + `"`,
+			`.ab{--acct:` + d.Hex + `;--acct-ink:` + d.Ink + `;--acct-tint:` + d.Tint + `;--acct-tint-dark:` + d.TintDark + `;--acct-border:` + d.Border + `;--acct-ring:` + d.Ring + `}`,
+			`Sending from &middot; ` + c.name,
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s %s: page lacks %q", c.hex, c.pattern, want)
+			}
+		}
+		if strings.Contains(body, "Legacy") || strings.Contains(body, palette.LegacyAt(7).Hex) {
+			t.Errorf("%s: a stored colour fell back to the legacy palette", c.hex)
+		}
+	}
+}
+
+func TestBannerNeverEmitsAHostileColour(t *testing.T) {
+	h := newHarness(t)
+	for _, bad := range []string{"red;}</style><script>alert(1)</script>", "url(https://evil.example/x)", "#12345", "expression(1)"} {
+		a := acct{"acc_y", "Hostile", "hostile@example.com", "", 2, bad, "dots\"><script>"}
+		body := h.get("/approve/r/" + h.create(sendBody(a, sendOpts{Draft: "d-" + bad[:3]})).RequestID).Body
+		if strings.Contains(body, "evil.example") || strings.Contains(body, "alert(1)") || strings.Contains(body, "expression(") {
+			t.Errorf("hostile colour %q reached the page", bad)
+		}
+		// It falls back to the legacy palette for color_index 2 (Yellow) and
+		// the legacy pattern rule.
+		if want := `.ab{--acct:` + palette.LegacyAt(2).Hex + `;`; !strings.Contains(body, want) {
+			t.Errorf("hostile colour %q did not fall back: no %q", bad, want)
+		}
+		if !strings.Contains(body, `class="strip pat-solid"`) {
+			t.Errorf("hostile pattern was not replaced for %q", bad)
+		}
 	}
 }
 

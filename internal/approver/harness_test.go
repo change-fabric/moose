@@ -42,11 +42,14 @@ var t0 = time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
 type acct struct {
 	ID, Nick, Addr, Display string
 	Color                   int
+	// Hex and Pattern are the stored look; empty means a preview from before
+	// accounts stored one, which falls back to Color (the legacy index).
+	Hex, Pattern string
 }
 
 var (
-	work     = acct{"acc_work", "Work", "alice@example.com", "Alice Doe", 0}
-	personal = acct{"acc_home", "Personal", "alice.doe@gmail.example", "Alice", 1}
+	work     = acct{"acc_work", "Work", "alice@example.com", "Alice Doe", 0, "", ""}
+	personal = acct{"acc_home", "Personal", "alice.doe@gmail.example", "Alice", 1, "", ""}
 )
 
 type harness struct {
@@ -314,7 +317,7 @@ func sendBody(a acct, o sendOpts) api.CreateBody {
 		TrustChanges: []api.TrustChange{{Address: o.To[0], To: "trusted"}},
 	})
 	preview, _ := json.Marshal(api.Preview{
-		AccountID: a.ID, Nickname: a.Nick, FromAddress: a.Addr, DisplayName: a.Display, ColorIndex: a.Color,
+		AccountID: a.ID, Nickname: a.Nick, FromAddress: a.Addr, DisplayName: a.Display, ColorIndex: a.Color, Color: a.Hex, Pattern: a.Pattern,
 		AccountStatus: o.Status, SendEnabled: &on, Siblings: o.Siblings, LastSent: o.Last,
 		Message: &api.Message{From: a.Addr, To: o.To, Subject: "Friday", Body: o.Body}, SemanticMatch: o.Semantic,
 	})
@@ -324,7 +327,7 @@ func sendBody(a acct, o sendOpts) api.CreateBody {
 func enableBody(a acct, key string) api.CreateBody {
 	payload, _ := json.Marshal(api.SendEnablePayload{Owner: owner, AccountID: a.ID, FromAddress: a.Addr})
 	preview, _ := json.Marshal(api.Preview{
-		Action: "Enable sending", AccountID: a.ID, Nickname: a.Nick, FromAddress: a.Addr, DisplayName: a.Display, ColorIndex: a.Color,
+		Action: "Enable sending", AccountID: a.ID, Nickname: a.Nick, FromAddress: a.Addr, DisplayName: a.Display, ColorIndex: a.Color, Color: a.Hex, Pattern: a.Pattern,
 	})
 	return api.CreateBody{IdempotencyKey: key, Kind: api.KindAccountSendEnable, Payload: payload, Preview: preview}
 }

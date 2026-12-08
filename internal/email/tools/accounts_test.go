@@ -194,3 +194,29 @@ func TestListAccountsIsAnnotatedReadOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestMCPColorHexAndCustomName(t *testing.T) {
+	st := seed(t)
+	ctx := context.Background()
+	// acc_one gets a stored preset, acc_two a custom hex in upper case; both
+	// keep their legacy color_index.
+	if err := st.UpdateAccount(ctx, "pat", "acc_one", store.AccountPatch{Color: store.Ptr("#287F79")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateAccount(ctx, "pat", "acc_two", store.AccountPatch{Color: store.Ptr("#FFFFFF")}); err != nil {
+		t.Fatal(err)
+	}
+	_, out := call(t, tools.Deps{Store: st, FallbackOwner: "pat"}, nil)
+	one, two := out.Accounts[0], out.Accounts[1]
+	if one.ColorHex != "#287f79" || one.ColorName != "Teal" || one.ColorIndex != 0 {
+		t.Errorf("preset account = hex %q name %q index %d, want #287f79 Teal 0", one.ColorHex, one.ColorName, one.ColorIndex)
+	}
+	if two.ColorHex != "#ffffff" || two.ColorName != "Custom" || two.ColorIndex != 1 {
+		t.Errorf("custom account = hex %q name %q index %d, want #ffffff Custom 1", two.ColorHex, two.ColorName, two.ColorIndex)
+	}
+	// An account with no stored colour still reports its legacy colour.
+	_, legacy := call(t, tools.Deps{Store: seed(t), FallbackOwner: "pat"}, nil)
+	if a := legacy.Accounts[0]; a.ColorHex != "#1010f8" || a.ColorName != "Blue" {
+		t.Errorf("legacy account = hex %q name %q, want #1010f8 Blue", a.ColorHex, a.ColorName)
+	}
+}

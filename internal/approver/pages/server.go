@@ -116,7 +116,7 @@ func secureHeaders(w http.ResponseWriter, n string) {
 
 func (s *Server) writePage(w http.ResponseWriter, status int, v pageView) {
 	n := nonce()
-	v.Nonce, v.CSS = n, template.CSS(s.css)
+	v.Nonce, v.CSS = n, template.CSS(s.css)+rules(v)
 	body, err := render(v, script)
 	if err != nil {
 		s.logf("render", err)
@@ -709,7 +709,8 @@ func (s *Server) queue(w http.ResponseWriter, r *http.Request) {
 					if g.Address == "" {
 						g.Address = pv.FromAddress
 					}
-					g.Swatch, g.ColorName = indexOf(pv.ColorIndex), palette.At(pv.ColorIndex).Name
+					look := palette.Resolve(pv.Color, pv.Pattern, pv.ColorIndex)
+					g.Class, g.Rule, g.ColorName = fmt.Sprintf("ag%d", g.N), accountRule(fmt.Sprintf("ag%d", g.N), look), look.Name
 				}
 			}
 			groups[key] = g
@@ -741,4 +742,16 @@ func (s *Server) queue(w http.ResponseWriter, r *http.Request) {
 		v.Groups = append(v.Groups, *groups[k])
 	}
 	s.writePage(w, http.StatusOK, v)
+}
+
+// rules is the per-account CSS for the banner and queue swatches on a page.
+func rules(v pageView) template.CSS {
+	var b strings.Builder
+	if v.Banner != nil {
+		b.WriteString(string(v.Banner.Rule))
+	}
+	for _, g := range v.Groups {
+		b.WriteString(string(g.Rule))
+	}
+	return template.CSS(b.String())
 }

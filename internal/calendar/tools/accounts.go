@@ -64,7 +64,8 @@ type AccountOut struct {
 	Groups      []string    `json:"groups,omitempty"`
 	IsDefault   bool        `json:"is_default"`
 	ColorIndex  int         `json:"color_index"`
-	ColorName   string      `json:"color_name"`
+	ColorHex    string      `json:"color_hex"`
+	ColorName   string      `json:"color_name"` // the preset name, or "Custom"
 	Status      string      `json:"status"`
 	LastError   string      `json:"last_error,omitempty"`
 	Calendar    CalendarOut `json:"calendar"`
@@ -121,14 +122,14 @@ func resolveError(ctx context.Context, err error) *sdk.CallToolResult {
 }
 
 func accountOut(a store.Account) AccountOut {
-	c := palette.At(a.ColorIndex)
+	c := palette.Resolve(a.Color, a.Pattern, a.ColorIndex)
 	groups := a.Groups
 	if groups == nil {
 		groups = []string{}
 	}
 	return AccountOut{
 		AccountID: a.ID, Provider: a.Provider, Address: a.Address, DisplayName: a.DisplayName,
-		Groups: groups, IsDefault: a.IsDefault, ColorIndex: a.ColorIndex, ColorName: c.Name, Status: a.Status,
+		Groups: groups, IsDefault: a.IsDefault, ColorIndex: a.ColorIndex, ColorHex: c.Hex, ColorName: c.Name, Status: a.Status,
 		LastError: a.LastError, Calendar: calendarOut(a),
 	}
 }

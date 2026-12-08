@@ -25,6 +25,7 @@ func (c ConnectApprover) CreateRequest(ctx context.Context, r connect.ApprovalRe
 		FromAddress: r.Preview["from_address"], DisplayName: r.Preview["display_name"], AccountStatus: r.Preview["account_status"],
 	}
 	pv.ColorIndex, _ = strconv.Atoi(r.Preview["color_index"])
+	pv.Color, pv.Pattern = r.Preview["color"], r.Preview["pattern"]
 	if raw := r.Preview["siblings"]; raw != "" {
 		_ = json.Unmarshal([]byte(raw), &pv.Siblings)
 	}

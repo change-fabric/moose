@@ -229,3 +229,24 @@ func TestServerCarriesInstructionsAndOnlyTheWriteToolsAreNotReadOnly(t *testing.
 		t.Fatalf("tools = %v, want exactly %v", got, want)
 	}
 }
+
+func TestMCPColorHexAndCustomName(t *testing.T) {
+	st := seed(t)
+	ctx := context.Background()
+	for id, hex := range map[string]string{"acc_full": "#4C7950", "acc_msp": "#010203"} { // a Google preset, a Microsoft custom
+		if err := st.UpdateAccount(ctx, "pat", id, store.AccountPatch{Color: store.Ptr(hex)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, out := call(t, tools.Deps{Store: st, FallbackOwner: "pat"}, nil)
+	got := byID(out)
+	if a := got["acc_full"]; a.ColorHex != "#4c7950" || a.ColorName != "Green" {
+		t.Errorf("preset account = hex %q name %q, want #4c7950 Green", a.ColorHex, a.ColorName)
+	}
+	if a := got["acc_msp"]; a.ColorHex != "#010203" || a.ColorName != "Custom" {
+		t.Errorf("custom Microsoft account = hex %q name %q, want #010203 Custom", a.ColorHex, a.ColorName)
+	}
+	if a := got["acc_part"]; a.ColorHex != "#a00000" || a.ColorName != "Crimson" {
+		t.Errorf("legacy account = hex %q name %q, want #a00000 Crimson", a.ColorHex, a.ColorName)
+	}
+}

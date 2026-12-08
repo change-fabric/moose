@@ -311,6 +311,11 @@ type Preview struct {
 	FromAddress string `json:"from_address,omitempty"`
 	DisplayName string `json:"display_name,omitempty"`
 	ColorIndex  int    `json:"color_index,omitempty"`
+	// Color (#rrggbb) and Pattern are the account's stored look. A preview
+	// sealed before they existed carries only ColorIndex, and the banner falls
+	// back to the legacy palette for it.
+	Color   string `json:"color,omitempty"`
+	Pattern string `json:"pattern,omitempty"`
 	// AccountStatus and SendEnabled are moose-email's view when it created
 	// the request; a send request for an account that is not ok and enabled
 	// is refused (R11). Dispatch rechecks them again.

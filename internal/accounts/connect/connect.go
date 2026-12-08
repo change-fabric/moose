@@ -31,6 +31,7 @@ import (
 	"golang.org/x/oauth2/google"
 
 	"github.com/change-fabric/moose/internal/accounts/envelope"
+	"github.com/change-fabric/moose/internal/accounts/palette"
 	"github.com/change-fabric/moose/internal/accounts/store"
 	"github.com/change-fabric/moose/internal/email/provider"
 	"github.com/change-fabric/moose/internal/workspace/session"
@@ -604,9 +605,14 @@ func (s *Server) saveAccount(ctx context.Context, owner string, ad Adapter, st s
 		}
 		return s.d.Store.GetAccount(ctx, owner, existing.ID)
 	}
+	used := make([]string, len(accts))
+	for i, o := range accts {
+		used[i] = o.Color
+	}
+	color, pattern := palette.Assign(used)
 	a := store.Account{
 		Owner: owner, ID: store.NewAccountID(), Provider: name, ProviderUID: uid, Address: p.Address,
-		DisplayName: p.DisplayName, ColorIndex: len(accts), Status: store.StatusOK,
+		DisplayName: p.DisplayName, ColorIndex: len(accts), Color: color, Pattern: pattern, Status: store.StatusOK,
 		SendEnabled: false, HourlyCap: store.DefaultHourlyCap, Caps: p.Caps, Scopes: allScopes,
 		Services:  mergeMailGrant(nil, mailScopes, now),
 		IsDefault: len(accts) == 0, Created: now, Updated: now,

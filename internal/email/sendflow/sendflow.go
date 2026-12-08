@@ -564,7 +564,7 @@ func (s *Service) accountPreview(ctx context.Context, a store.Account, action st
 	enabled := a.SendEnabled
 	pv := api.Preview{
 		Action: action, AccountID: a.ID, Nickname: nick, FromAddress: a.Address, DisplayName: a.DisplayName,
-		ColorIndex: a.ColorIndex, AccountStatus: a.Status, SendEnabled: &enabled,
+		ColorIndex: a.ColorIndex, Color: a.Color, Pattern: a.Pattern, AccountStatus: a.Status, SendEnabled: &enabled,
 	}
 	accts, err := s.Store.ListAccounts(ctx, a.Owner)
 	if err != nil {
