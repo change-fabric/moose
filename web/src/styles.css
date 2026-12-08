@@ -1,0 +1,114 @@
+/* One source of truth for tokens: the Go pages use the same file. */
+@import "../../internal/webui/tokens.css";
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--canvas);
+  color: var(--ink);
+  font: var(--text-base) / 20px var(--font);
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.shell {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  min-height: 100dvh;
+}
+
+.shell-main {
+  min-width: 0;
+  max-width: var(--content-max);
+  padding: var(--space-4) var(--gutter);
+  overflow-wrap: anywhere;
+}
+
+.shell-main h1 {
+  margin: 0 0 var(--space-4);
+  font-size: var(--text-2xl);
+  font-weight: 600;
+  line-height: 30px;
+}
+
+.nav {
+  display: flex;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.nav-link {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  min-height: var(--nav-height);
+  min-width: var(--target);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 16px;
+  text-decoration: none;
+}
+
+.nav-link[aria-current="page"] {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.nav-icon {
+  width: 24px;
+  height: 24px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+@media (min-width: 768px) {
+  .shell {
+    grid-template-columns: var(--rail) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .nav {
+    grid-column: 1;
+    grid-row: 1;
+    flex-direction: column;
+    justify-content: flex-start;
+    gap: var(--space-2);
+    padding: var(--space-4) 0;
+    border-top: 0;
+    border-right: 1px solid var(--border);
+  }
+
+  .nav-link {
+    flex: none;
+    min-height: var(--target);
+    padding: var(--space-2) 0;
+  }
+
+  .shell-main {
+    grid-column: 2;
+    grid-row: 1;
+    padding: var(--space-6);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

@@ -1,0 +1,44 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { Shell } from "./Shell";
+import { routeFor } from "./router";
+
+afterEach(() => {
+  cleanup();
+  window.history.replaceState(null, "", "/");
+});
+
+describe("routeFor", () => {
+  it("maps the workspace paths", () => {
+    expect(routeFor("/approve/queue")).toBe("approvals");
+    expect(routeFor("/approve/queue/")).toBe("approvals");
+    expect(routeFor("/approve/queue/abc")).toBe("approvals");
+    expect(routeFor("/connect/google")).toBe("accounts");
+    expect(routeFor("/anything")).toBe("accounts");
+  });
+});
+
+describe("Shell", () => {
+  it("marks exactly the active tab with aria-current=page", () => {
+    window.history.replaceState(null, "", "/approve/queue");
+    render(<Shell />);
+    const tabs = screen.getAllByRole("link");
+    expect(tabs.map((t) => t.textContent)).toEqual(["Accounts", "Approvals"]);
+    expect(tabs[0]?.getAttribute("aria-current")).toBeNull();
+    expect(tabs[1]?.getAttribute("aria-current")).toBe("page");
+  });
+
+  it("navigates client side and updates the path", () => {
+    window.history.replaceState(null, "", "/connect/google");
+    render(<Shell />);
+    fireEvent.click(screen.getByRole("link", { name: "Approvals" }));
+    expect(window.location.pathname).toBe("/approve/queue");
+    expect(screen.getByRole("link", { name: "Approvals" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Approvals");
+  });
+
+  it("uses no inline style attributes", () => {
+    const { container } = render(<Shell />);
+    expect(container.querySelector("[style]")).toBeNull();
+  });
+});

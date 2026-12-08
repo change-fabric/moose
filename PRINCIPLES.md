@@ -27,11 +27,22 @@ Advisory: deploy/lambda/moose-email.yaml
 
 ## Containers, not host installs
 
-Go runs in Docker through `scripts/go`, the hub runs under Docker Compose, and
-browser checks run in a browserless Chromium container. Nothing is installed
-on the host as a toolchain or daemon.
+Go runs in Docker through `scripts/go`, Node through `scripts/node`, the hub
+runs under Docker Compose, and browser checks run in a browserless Chromium
+container. Nothing is installed on the host as a toolchain or daemon.
 
 Advisory: scripts/go
+Advisory: scripts/node
+
+## No runtime Node
+
+The web app under `web/` is built at build time in the pinned node image,
+committed under `internal/webui/app` and embedded in the Go binaries with
+`go:embed`. No server, Lambda or container runs Node, and serving the bundle
+needs nothing but the embedded bytes. CI rebuilds the bundle and fails on any
+difference from the committed files.
+
+Enforcer: internal/webui/assets_test.go TestEmbeddedAssetsServedWithoutNode
 
 ## No stored mail content
 
