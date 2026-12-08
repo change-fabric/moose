@@ -342,12 +342,13 @@ main{max-width:32rem}
 </section>
 <section class="card alt" id="alt"><div class="qr">{{.QR}}</div><div><h2>Passkey on your phone instead?</h2><p>Scan this code with your phone camera to approve there. This page continues by itself once you approve.</p></div></section>{{end}}
 <section id="paste" class="card" hidden><h2>Paste this into Claude Code</h2><p>Copy the sign-in code below and paste it at the <code>URL &gt;</code> prompt. It works once and expires in a few minutes.</p><label for="code" class="sr">Sign-in code</label><textarea id="code" readonly></textarea><div class="actions"><button type="button" id="copy" class="primary">Copy sign-in code</button><a id="here" class="btn" href="#">Claude Code is on this computer</a></div></section>
+{{if .Restart}}<p id="restart" hidden><a class="btn" href="{{.Restart}}">Start again</a></p>{{end}}
 <noscript><p>This page needs JavaScript to notice the approval. Enable it, then reload.</p></noscript>
 <script nonce="{{.Nonce}}">
 (function(){
   var el=document.getElementById('status'),pk=document.getElementById('passkey'),alt=document.getElementById('alt'),done=false;
   function stop(t,bad){el.textContent=t;el.className=bad?'bad':'';}
-  function finish(t,bad){done=true;stop(t,bad);if(pk)pk.hidden=true;if(alt)alt.hidden=true;}
+  function finish(t,bad){done=true;stop(t,bad);if(pk)pk.hidden=true;if(alt)alt.hidden=true;var rs=document.getElementById('restart');if(bad&&rs)rs.hidden=false;}
   function b2u(buf){var s='',b=new Uint8Array(buf);for(var i=0;i<b.length;i++)s+=String.fromCharCode(b[i]);return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}
   function u2b(s){s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';var r=atob(s),a=new Uint8Array(r.length);for(var i=0;i<r.length;i++)a[i]=r.charCodeAt(i);return a.buffer;}
   function post(u,body){return fetch(u,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(function(r){return r.json().catch(function(){return {};}).then(function(j){if(!r.ok)throw new Error(j.message||j.error||('HTTP '+r.status));return j;});});}
@@ -381,6 +382,7 @@ main{max-width:32rem}
     });
     ta.addEventListener('focus',function(){ta.select();});b.focus();
   }
+  var restart={{if .Restart}}'Use Start again below.'{{else}}'Start again from the application.'{{end}};
   var timer,inflight=false,again=false;
   function later(ms){clearTimeout(timer);timer=setTimeout(tick,ms);}
   function tick(){
@@ -393,9 +395,9 @@ main{max-width:32rem}
         var h='';try{h=new URL(j.redirect).hostname;}catch(e){}
         if(h==='localhost'||h==='127.0.0.1'||h==='[::1]'){showPaste(j.redirect);return;}
         finish('Approved. Returning to the application');window.location.replace(j.redirect);return;}
-      if(j.status==='denied'){finish('The sign-in was denied. You can close this page.',true);return;}
-      if(j.status==='expired'){finish('The approval expired. Start again from the application.',true);return;}
-      if(j.status==='unknown'||j.status==='rejected'||j.status==='error'){finish('This sign-in can no longer complete. Start again from the application.',true);return;}
+      if(j.status==='denied'){finish('Sign-in denied. No session was created. '+restart,true);return;}
+      if(j.status==='expired'){finish('The approval expired. '+restart,true);return;}
+      if(j.status==='unknown'||j.status==='rejected'||j.status==='error'){finish('This sign-in can no longer complete. '+restart,true);return;}
       later(again?0:2000);
     }).catch(function(){inflight=false;if(!done)later(again?0:4000);});
   }
@@ -432,7 +434,7 @@ func (s *Server) waitPage(w http.ResponseWriter, client, host, approvalURL, lead
 	var buf bytes.Buffer
 	err = pageTmpl.Execute(&buf, map[string]any{
 		"Client": client, "Host": host, "URL": approvalURL, "QR": template.HTML(qr), //nolint:gosec // generated here from a bit matrix
-		"Nonce": nonce, "Poll": poll, "Lead": lead, "Href": href, "NewTab": newTab,
+		"Nonce": nonce, "Poll": poll, "Lead": lead, "Href": href, "NewTab": newTab, "Restart": restartPath(poll),
 	})
 	if err != nil {
 		s.d.Log.Error("oauthas: render page", "err", err)
@@ -463,7 +465,7 @@ func (s *Server) resumePage(w http.ResponseWriter, poll string) {
 	nonce := randomToken(16)
 	var buf bytes.Buffer
 	if err := pageTmpl.Execute(&buf, map[string]any{
-		"Resume": true, "Nonce": nonce, "Poll": poll, "Lead": "Your sign-in was approved.",
+		"Resume": true, "Nonce": nonce, "Poll": poll, "Restart": restartPath(poll), "Lead": "Your sign-in was approved.",
 	}); err != nil {
 		s.d.Log.Error("oauthas: render page", "err", err)
 		s.errorPage(w, http.StatusInternalServerError, "Something went wrong", "Try again in a moment.")
@@ -479,4 +481,13 @@ func (s *Server) errorPage(w http.ResponseWriter, status int, title, detail stri
 	s.pageHeaders(w, "")
 	w.WriteHeader(status)
 	_, _ = w.Write(buf.Bytes())
+}
+
+// restartPath is where a failed sign-in starts again. A dashboard login
+// restarts here; an OAuth sign-in can only restart from the application.
+func restartPath(poll string) string {
+	if poll == LoginPollPath {
+		return LoginPath
+	}
+	return ""
 }

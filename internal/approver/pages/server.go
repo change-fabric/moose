@@ -217,9 +217,14 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Status != store.StatusPending {
 		v.Heading, v.Message = stateHeading(req.Status)
-		if req.Status == store.StatusApproved && v.Continue != "" {
+		switch {
+		case req.Status == store.StatusApproved && v.Continue != "":
 			v.Message = "This sign-in was approved. Continuing the sign-in."
-		} else {
+		case req.Status == store.StatusDenied && req.Kind == api.KindDashboardSession:
+			// A denied sign-in never forwards: the continue page would only
+			// report the denial, and no session exists to continue into.
+			v.Heading, v.Message, v.Continue = "Sign-in denied", "No session was created. Start the sign-in again from the application or the moose sign-in page.", ""
+		default:
 			v.Continue = ""
 		}
 		v.Title = v.Heading
