@@ -337,7 +337,7 @@ main{max-width:32rem}
 <p class="lead">{{.Lead}}{{if not .Resume}} Check the details, then approve with your passkey.{{end}}</p>
 {{if .Resume}}<p id="status" role="status" aria-live="polite">Finishing your sign-in</p>{{else}}<section class="card sign" id="sign" aria-label="Approve this sign-in">
 <dl><dt>Application</dt><dd>{{.Client}}</dd><dt>Signs in at</dt><dd>{{.Host}}</dd></dl>
-<div class="actions"><a id="passkey" class="btn primary" href="{{.URL}}?continue={{.Continue}}" data-begin="{{.URL}}/begin" data-finish="{{.URL}}/finish">Approve with passkey</a></div>
+<div class="actions"><a id="passkey" class="btn primary" href="{{.Href}}" data-begin="{{.URL}}/begin" data-finish="{{.URL}}/finish"{{if .NewTab}} target="_blank" rel="noopener"{{end}}>Approve with passkey</a></div>
 <p id="status" role="status" aria-live="polite">Ready to approve. This page continues by itself once you do.</p>
 </section>
 <section class="card alt" id="alt"><div class="qr">{{.QR}}</div><div><h2>Passkey on your phone instead?</h2><p>Scan this code with your phone camera to approve there. This page continues by itself once you approve.</p></div></section>{{end}}
@@ -422,6 +422,7 @@ func (s *Server) pageHeaders(w http.ResponseWriter, nonce string) {
 
 func (s *Server) waitPage(w http.ResponseWriter, client, host, approvalURL, lead, poll, cont string) {
 	nonce := randomToken(16)
+	href, newTab := signInLink(s.issuer, approvalURL, cont)
 	qr, err := qrSVG(approvalURL)
 	if err != nil {
 		s.d.Log.Error("oauthas: render qr", "err", err)
@@ -431,7 +432,7 @@ func (s *Server) waitPage(w http.ResponseWriter, client, host, approvalURL, lead
 	var buf bytes.Buffer
 	err = pageTmpl.Execute(&buf, map[string]any{
 		"Client": client, "Host": host, "URL": approvalURL, "QR": template.HTML(qr), //nolint:gosec // generated here from a bit matrix
-		"Nonce": nonce, "Poll": poll, "Lead": lead, "Continue": cont,
+		"Nonce": nonce, "Poll": poll, "Lead": lead, "Href": href, "NewTab": newTab,
 	})
 	if err != nil {
 		s.d.Log.Error("oauthas: render page", "err", err)
@@ -440,6 +441,19 @@ func (s *Server) waitPage(w http.ResponseWriter, client, host, approvalURL, lead
 	}
 	s.pageHeaders(w, nonce)
 	_, _ = w.Write(buf.Bytes())
+}
+
+// signInLink is where the passkey button goes when the ceremony cannot run on
+// the sign-in page. An approver on this origin gets the same tab and a continue
+// path, which it resolves on this origin to come back here. An approver on
+// another origin cannot resolve that path, so the button opens it in a new tab
+// and this page keeps polling.
+func signInLink(issuer, approvalURL, cont string) (href string, newTab bool) {
+	u, err := url.Parse(approvalURL)
+	if err != nil || (u.Host != "" && u.Scheme+"://"+u.Host != issuer) {
+		return approvalURL, true
+	}
+	return approvalURL + "?continue=" + url.QueryEscape(cont), false
 }
 
 // resumePage is the sign-in page without its approve and QR cards. The

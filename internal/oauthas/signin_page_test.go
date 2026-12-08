@@ -8,7 +8,7 @@ import (
 )
 
 // The sign-in page approves in place: the passkey button stays in this tab
-// (no new tab, no window.open), runs the ceremony against the approval page's
+// (no window.open), runs the ceremony against the approval page's
 // begin and finish endpoints, and falls back to the approval page with a
 // continue path that brings the owner back here. The QR card shows only on a
 // computer.
@@ -19,8 +19,8 @@ func TestSignInPageApprovesInPlaceWithoutANewTab(t *testing.T) {
 	_, body := e.get(e.browser(), e.authorizeURL(authParams{clientID: clientID, redirect: claudeRedir, challenge: challenge}))
 	_, login := e.get(e.browser(), e.base+oauthas.LoginPath)
 	for name, page := range map[string]string{"authorize": body, "login": login} {
-		if strings.Contains(page, `target="_blank"`) || strings.Contains(page, "window.open") {
-			t.Errorf("%s: the sign-in page opens a new tab or window", name)
+		if strings.Contains(page, "window.open") {
+			t.Errorf("%s: the sign-in page opens a window", name)
 		}
 		for _, want := range []string{`id="passkey"`, `/begin"`, `/finish"`, "navigator.credentials.get", "window.location.replace(j.redirect)",
 			"@media (hover:hover) and (pointer:fine) and (min-width:40rem){.alt{display:flex}}"} {
@@ -29,11 +29,19 @@ func TestSignInPageApprovesInPlaceWithoutANewTab(t *testing.T) {
 			}
 		}
 	}
-	if !strings.Contains(body, "?continue=%2fauthorize%2fcontinue") {
-		t.Errorf("authorize: the fallback link does not continue at %s", oauthas.ContinuePath)
+}
+
+// On the approver's own origin the fallback stays in this tab and carries the
+// continue path; an approver on another origin opens in a new tab so this page
+// keeps polling.
+func TestSignInLinkStaysInTheTabOnlyOnTheSameOrigin(t *testing.T) {
+	href, newTab := oauthas.SignInLink("https://moose.example", "https://moose.example/approve/r/apr_1", oauthas.ContinuePath)
+	if newTab || href != "https://moose.example/approve/r/apr_1?continue=%2Fauthorize%2Fcontinue" {
+		t.Errorf("same origin = %q new tab %v", href, newTab)
 	}
-	if !strings.Contains(login, "?continue=%2fconnect%2flogin%2fcontinue") {
-		t.Errorf("login: the fallback link does not continue at %s", oauthas.LoginContinuePath)
+	href, newTab = oauthas.SignInLink("https://moose.example", "https://approve.example/approve/r/apr_1", oauthas.LoginContinuePath)
+	if !newTab || strings.Contains(href, "continue") {
+		t.Errorf("other origin = %q new tab %v", href, newTab)
 	}
 }
 
