@@ -308,6 +308,7 @@ func (s *Service) requestOne(ctx context.Context, a store.Account, p provider.Pr
 	case errors.Is(err, provider.ErrNotFound):
 		return Item{}, errf(CodeDraftNotFound, "draft %s does not exist in %s", draftID, a.Address)
 	case errors.Is(err, provider.ErrAuth):
+		store.MarkNeedsReauth(ctx, s.Store, a, "provider_auth_failed")
 		return Item{}, errf("needs_reauth", "%s needs to be reconnected on the moose accounts page", a.Address)
 	case mailmsg.IsProblem(err):
 		return Item{}, errf(CodeNotSendable, "%s", err.Error())

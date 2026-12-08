@@ -395,7 +395,7 @@ func (d Deps) registerGetMessage(s *sdk.Server) {
 		defer cancel()
 		var m provider.Message
 		if err := d.retry429(ctx, func() (e error) { m, e = p.GetMessage(ctx, raw); return }); err != nil {
-			return d.providerError(ctx, err), MessageOut{}, nil
+			return d.providerError(ctx, a, err), MessageOut{}, nil
 		}
 		tr := d.newTrust(a, p)
 		d.recordSent(ctx, a, m)
@@ -436,7 +436,7 @@ func (d Deps) registerGetThread(s *sdk.Server) {
 		defer cancel()
 		var t provider.Thread
 		if err := d.retry429(ctx, func() (e error) { t, e = p.GetThread(ctx, raw); return }); err != nil {
-			return d.providerError(ctx, err), ThreadOut{}, nil
+			return d.providerError(ctx, a, err), ThreadOut{}, nil
 		}
 		out := ThreadOut{ID: compositeID(a.ID, t.ID), Account: refOf(a), Messages: []MessageOut{}}
 		tr := d.newTrust(a, p)
@@ -579,7 +579,7 @@ func (d Deps) single(ctx context.Context, req *sdk.CallToolRequest, id string) (
 	}
 	p, err := d.provider(ctx, *acct)
 	if err != nil {
-		return store.Account{}, nil, "", d.providerError(ctx, err)
+		return store.Account{}, nil, "", d.providerError(ctx, *acct, err)
 	}
 	return *acct, p, raw, nil
 }
@@ -588,11 +588,14 @@ func (d Deps) provider(ctx context.Context, a store.Account) (provider.Provider,
 	return d.Providers.Provider(ctx, a)
 }
 
-func (d Deps) providerError(ctx context.Context, err error) *sdk.CallToolResult {
+// providerError maps a provider error to a tool error. An auth failure also
+// marks the account needs_reauth so the accounts page offers Reconnect.
+func (d Deps) providerError(ctx context.Context, a store.Account, err error) *sdk.CallToolResult {
 	switch {
 	case errors.Is(err, provider.ErrNotFound):
 		return mcpkit.ErrorResult(ctx, "not_found", "the provider has no such message or thread in that account")
 	case errors.Is(err, provider.ErrAuth):
+		store.MarkNeedsReauth(ctx, d.Store, a, "provider_auth_failed")
 		return mcpkit.ErrorResult(ctx, "needs_reauth", "this account needs to be reconnected on the moose accounts page")
 	case errors.Is(err, provider.ErrUnsupported):
 		return mcpkit.ErrorResult(ctx, provider.CodeUnsupportedForProvider, "this account's provider does not support that yet")

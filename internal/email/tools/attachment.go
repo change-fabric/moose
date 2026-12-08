@@ -89,7 +89,7 @@ func (d Deps) getAttachment(ctx context.Context, req *sdk.CallToolRequest, in Ge
 
 	var m provider.Message
 	if err := d.retry429(ctx, func() (e error) { m, e = p.GetMessage(ctx, rawMsg); return }); err != nil {
-		return d.providerError(ctx, err), AttachmentResult{}, nil
+		return d.providerError(ctx, a, err), AttachmentResult{}, nil
 	}
 	found := false
 	for _, at := range m.Attachments {
@@ -107,7 +107,7 @@ func (d Deps) getAttachment(ctx context.Context, req *sdk.CallToolRequest, in Ge
 	case errors.Is(err, attach.ErrTooLarge), errors.Is(err, provider.ErrTooLarge):
 		return mcpkit.ErrorResult(ctx, "attachment_too_large", fmt.Sprintf("attachments over %d MiB are not fetched", provider.MaxAttachment>>20)), AttachmentResult{}, nil
 	case errors.Is(err, provider.ErrNotFound), errors.Is(err, provider.ErrAuth), errors.Is(err, provider.ErrRateLimited), errors.Is(err, context.DeadlineExceeded):
-		return d.providerError(ctx, err), AttachmentResult{}, nil
+		return d.providerError(ctx, a, err), AttachmentResult{}, nil
 	case err != nil:
 		return mcpkit.ErrorResult(ctx, "attachment_error", "the attachment could not be fetched"), AttachmentResult{}, nil
 	}

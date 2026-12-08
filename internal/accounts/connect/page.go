@@ -80,7 +80,9 @@ type rowView struct {
 	SendEnabled, IsDefault       bool
 	NeedsReauth, Disconnected    bool
 	CanReconnect, CanEnableSend  bool
-	LastError                    string
+	// SendScopeNote asks for a reconnect when the mail grant lacks send permission.
+	SendScopeNote string
+	LastError     string
 	// CalendarLine says where the calendar grant stands; it is empty when
 	// calendar is not offered. CanGrantCalendar shows the Grant calendar button,
 	// labelled GrantLabel.
@@ -148,15 +150,20 @@ func rows(accts []store.Account, approverReady, calendarEnabled bool, reg *Regis
 			ColorName: c.Name, Hex: c.Hex, Ink: c.Ink, Pattern: palette.Pattern(a.ColorIndex),
 			Groups: strings.Join(a.Groups, ", "), Status: a.Status, StatusLabel: label, LastSync: last,
 			SendEnabled: a.SendEnabled, IsDefault: a.IsDefault,
-			NeedsReauth:   a.Status == store.StatusNeedsReauth,
-			Disconnected:  a.Status == store.StatusDisconnected,
-			CanReconnect:  !off && (a.Status == store.StatusNeedsReauth || a.Status == store.StatusDisconnected),
-			CanEnableSend: !a.SendEnabled && a.Status == store.StatusOK && approverReady && !a.Caps.ReadOnly,
+			NeedsReauth:  a.Status == store.StatusNeedsReauth,
+			Disconnected: a.Status == store.StatusDisconnected,
+			// Reconnect is always offered while the provider is on, so consent
+			// can be redone even when the stored status still says ok.
+			CanReconnect:  !off,
+			CanEnableSend: !a.SendEnabled && a.Status == store.StatusOK && approverReady && !a.Caps.ReadOnly && !lacksCompose(a),
 			LastError:     a.LastError,
 		})
 		if calendarEnabled && a.Status != store.StatusDisconnected {
 			rv := &out[len(out)-1]
 			rv.CalendarLine, rv.GrantLabel, rv.CanGrantCalendar = calendarView(a, !off && a.Status == store.StatusOK)
+		}
+		if !a.SendEnabled && a.Status == store.StatusOK && !a.Caps.ReadOnly && lacksCompose(a) {
+			out[len(out)-1].SendScopeNote = "Reconnect to grant send permission"
 		}
 		if a.Caps.ReadOnly {
 			out[len(out)-1].ReadOnlyNote = "Read-only: sending is not available for " + providerLabel(reg, prov) + " accounts yet."
@@ -165,6 +172,24 @@ func rows(accts []store.Account, approverReady, calendarEnabled bool, reg *Regis
 	// accts arrive in connect order and the sort is stable.
 	sort.SliceStable(out, func(i, j int) bool { return out[i].NeedsReauth && !out[j].NeedsReauth })
 	return out
+}
+
+// lacksCompose reports a Google account whose mail grant does not include
+// gmail.compose, which drafting and sending need.
+func lacksCompose(a store.Account) bool {
+	if accountProvider(a) != ProviderGoogle {
+		return false
+	}
+	granted := a.Scopes
+	if g, ok := a.Services[store.ServiceMail]; ok {
+		granted = g.Scopes
+	}
+	for _, sc := range granted {
+		if sc == ScopeCompose {
+			return false
+		}
+	}
+	return true
 }
 
 // initial is the monogram: the address's first character, upper-cased.
@@ -300,6 +325,7 @@ var pageTmpl = template.Must(template.New("page").Parse(`<!doctype html>
     <span class="meta">{{.LastSync}}</span></div>
    <div class="meta">{{if .IsDefault}}Default · {{end}}{{.ColorName}} · {{if .SendEnabled}}Sending on{{else}}Read-only{{end}}</div>
    {{if .ReadOnlyNote}}<div class="meta">{{.ReadOnlyNote}}</div>{{end}}
+   {{if .SendScopeNote}}<div class="meta">{{.SendScopeNote}}</div>{{end}}
    {{if .CalendarLine}}<div class="meta">{{.CalendarLine}}</div>{{end}}
    {{if .DisplayName}}<div class="meta">{{.DisplayName}}{{if .Groups}} · {{.Groups}}{{end}}</div>{{end}}
    {{if .LastError}}<div class="err">{{.LastError}}</div>{{end}}

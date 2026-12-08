@@ -264,7 +264,7 @@ func (r *rig) seed(nick, addr string, color int, status string) store.Account {
 	r.t.Helper()
 	a := store.Account{Owner: owner, ID: store.NewAccountID(), Provider: store.ProviderGoogle, ProviderUID: addr, Address: addr, Nickname: nick,
 		ColorIndex: color, Status: status, HourlyCap: store.DefaultHourlyCap, Created: time.Now().Add(time.Duration(color) * time.Second),
-		RefreshToken: []byte("sealed")}
+		RefreshToken: []byte("sealed"), Scopes: []string{connect.ScopeReadonly, connect.ScopeCompose}}
 	if err := r.st.CreateAccount(context.Background(), a); err != nil {
 		r.t.Fatal(err)
 	}
@@ -627,6 +627,27 @@ func TestPageRowsAndControls(t *testing.T) {
 	}
 	if strings.Contains(body, "/connect/accounts/"+delta.ID+"/disconnect") {
 		t.Error("a disconnected account offers Disconnect")
+	}
+}
+
+func TestPageOffersReconnectToHealthyAccountsAndAsksForComposeBeforeSend(t *testing.T) {
+	r := newRig(t)
+	full := r.seed("Alpha", "alpha@x.example", 0, store.StatusOK)
+	narrow := r.seed("Bravo", "bravo@x.example", 1, store.StatusOK)
+	_ = r.st.UpdateAccount(context.Background(), narrow.Owner, narrow.ID, store.AccountPatch{
+		Services: store.Ptr(map[string]store.ServiceGrant{store.ServiceMail: {Scopes: []string{connect.ScopeReadonly}}})})
+	_, body := r.get(connect.PagePath)
+	if n := strings.Count(body, ">Reconnect<"); n != 2 {
+		t.Errorf("Reconnect buttons = %d, want one per healthy account", n)
+	}
+	if !strings.Contains(body, "/connect/accounts/"+full.ID+"/enable-send") {
+		t.Error("a full grant does not offer Enable sending")
+	}
+	if strings.Contains(body, "/connect/accounts/"+narrow.ID+"/enable-send") {
+		t.Error("a grant without gmail.compose offers Enable sending")
+	}
+	if strings.Count(body, "Reconnect to grant send permission") != 1 {
+		t.Error("the narrow grant lacks the reconnect note")
 	}
 }
 
