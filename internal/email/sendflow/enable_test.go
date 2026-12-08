@@ -235,6 +235,17 @@ func TestEnableRequestCarriesTheBannerFields(t *testing.T) {
 	}
 }
 
+// The sealed preview carries the account's hourly cap and sends this hour, so
+// the approver can warn before a bulk approval passes the cap.
+func TestPreviewCarriesHourlyCapAndSends(t *testing.T) {
+	r := newRig(t, true)
+	it := r.request(r.draft("bob@elsewhere.example", "Hi", "Body"))
+	pv := r.ap.Preview(it.RequestID)
+	if pv.HourlyCap != r.acct.HourlyCap || pv.HourlyCap <= 0 || pv.SentThisHour != 0 {
+		t.Fatalf("preview cap %d sent %d, want the account's cap %d and 0 sent", pv.HourlyCap, pv.SentThisHour, r.acct.HourlyCap)
+	}
+}
+
 func asErr(err error, target **sendflow.Error) bool {
 	e, ok := err.(*sendflow.Error)
 	if ok {
