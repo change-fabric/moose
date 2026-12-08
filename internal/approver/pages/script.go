@@ -88,6 +88,9 @@ const script = `
   function get(pk) { return navigator.credentials.get({ publicKey: pk }); }
   function create(pk) { return navigator.credentials.create({ publicKey: pk }); }
   function reload() { location.reload(); }
+  var main = $("main"), cont = main && main.dataset.continue;
+  function approvedNext() { if (cont) { location.replace(cont); } else { reload(); } }
+  if (cont && !$("approve")) location.replace(cont);
 
   var fromBtn = $("confirm-from");
   if (fromBtn) fromBtn.addEventListener("click", function () {
@@ -106,7 +109,7 @@ const script = `
   function decide(action) {
     var drops = [];
     document.querySelectorAll('input[name="drop-item"]').forEach(function (i) { if (!i.checked) drops.push(i.value); });
-    ceremony(base + "/begin", base + "/finish", { action: action, drop: drops }, get, assertion, reload);
+    ceremony(base + "/begin", base + "/finish", { action: action, drop: drops }, get, assertion, action === "approve" ? approvedNext : reload);
   }
   var ap = $("approve"), dn = $("deny");
   if (ap) ap.addEventListener("click", function () { decide("approve"); });

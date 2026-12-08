@@ -608,7 +608,8 @@ func TestPageRowsAndControls(t *testing.T) {
 	}
 	for _, want := range []string{
 		"alpha@x.example", palette.At(0).Name, palette.At(1).Name, palette.At(2).Name, palette.At(3).Name, // address and colour name per row
-		"Access: Needs reconnect", "Access: verified", "Sending: on", "Sending: off (read-only)", "Disconnected", "Not used by Claude yet",
+		`<dt>Access</dt><dd class="bad">Needs reconnect</dd>`, `<dt>Access</dt><dd class="ok">Working</dd>`, `<dt>Sending</dt><dd class="ok">On</dd>`, `<dt>Sending</dt><dd class="off">Off</dd>`, "Disconnected", "Not used by Claude yet",
+		"4 accounts, 1 can send, 1 needs attention.",
 		">Reconnect<",
 		"/connect/accounts/" + ok.ID + "/enable-send", "/connect/accounts/" + sendOn.ID + "/disable-send",
 		"/connect/accounts/" + reauth.ID + "/disconnect", "Type <b>alpha@x.example</b> to confirm",
@@ -680,13 +681,13 @@ func TestPageExplainsErrorCodesInPlainLanguage(t *testing.T) {
 	a := r.seed("Alpha", "alpha@x.example", 0, store.StatusNeedsReauth)
 	_ = r.st.UpdateAccount(context.Background(), a.Owner, a.ID, store.AccountPatch{LastError: store.Ptr("invalid_grant")})
 	_, body := r.get(connect.PagePath)
-	if !strings.Contains(body, `<div class="err">moose lost access to this account. Reconnect with Google to restore it.</div>`) {
+	if !strings.Contains(body, `<p class="err">moose lost access to this account. Reconnect with Google to restore it.</p>`) {
 		t.Error("page lacks the plain-language problem")
 	}
-	if strings.Contains(body, `<div class="err">invalid_grant`) || !strings.Contains(body, `<div class="meta">Details: invalid_grant</div>`) {
+	if strings.Contains(body, `<p class="err">invalid_grant`) || !strings.Contains(body, `<div class="meta">Details: invalid_grant</div>`) {
 		t.Error("raw code is not demoted to a muted detail")
 	}
-	if !(strings.Index(body, "Access: Needs reconnect") < strings.Index(body, "Sending: off") && strings.Index(body, "Sending: off") < strings.Index(body, palette.At(0).Name+"</div>")) {
+	if !(strings.Index(body, ">Needs reconnect</dd>") < strings.Index(body, "<dt>Sending</dt>") && strings.Index(body, "<dt>Sending</dt>") < strings.Index(body, `class="err"`)) {
 		t.Error("access and sending lines do not lead the card")
 	}
 }

@@ -2,6 +2,7 @@ package connect
 
 import (
 	"context"
+	"fmt"
 	"html/template"
 	"net/http"
 	"sort"
@@ -88,26 +89,32 @@ type rowView struct {
 	SendScopeNote string
 	// Problem is LastError in plain language; LastError stays as the raw code.
 	Problem, LastError string
-	// AccessLine and SendLine are the card's two headline facts.
-	AccessLine, SendLine string
-	// CalendarLine says where the calendar grant stands; it is empty when
-	// calendar is not offered. CanGrantCalendar shows the Grant calendar button,
-	// labelled GrantLabel.
-	CalendarLine     string
+	// Nickname titles the card when it says more than the address.
+	Nickname string
+	// Access, Send and Calendar are the card's facts, each a short value with a
+	// tone (ok, bad or off) that only reinforces the words. Calendar is empty
+	// when calendar is not offered; CalendarNote adds what is missing.
+	Access, AccessTone     string
+	Send, SendTone         string
+	Calendar, CalendarTone string
+	CalendarNote           string
+	// Attention marks a card whose account needs the owner to act.
+	Attention bool
+	// CanGrantCalendar shows the Grant calendar button, labelled GrantLabel.
 	CanGrantCalendar bool
 	GrantLabel       string
 }
 
 // calendarView describes an account's calendar grant for the page.
-func calendarView(a store.Account, usable bool) (line, label string, can bool) {
+func calendarView(a store.Account, usable bool) (value, tone, note, label string, can bool) {
 	grant, has := a.Services[store.ServiceCalendar]
 	if !has || len(grant.Scopes) == 0 {
-		return "Calendar: not granted", "Grant calendar", usable
+		return "Not granted", "off", "", "Grant calendar", usable
 	}
 	if missing := scopes.Missing(accountProvider(a), store.ServiceCalendar, a.ProviderUID, grant.Scopes); len(missing) > 0 {
-		return "Calendar: partly granted, missing " + strings.Join(missing, ", "), "Grant missing calendar access", usable
+		return "Partly granted", "bad", "Calendar is partly granted, missing " + strings.Join(missing, ", ") + ".", "Grant missing calendar access", usable
 	}
-	return "Calendar: granted", "", false
+	return "Granted", "ok", "", "", false
 }
 
 // providerView is one Connect button and its help paragraph.
@@ -118,12 +125,14 @@ type pageView struct {
 	Providers []providerView
 	Rows      []rowView
 	Notice    string
+	// Summary counts the accounts by what they can do.
+	Summary string
 	// SendNote explains why Enable send is unavailable, when it is.
 	SendNote string
 }
 
 var statusLabels = map[string]string{
-	store.StatusOK:           "verified",
+	store.StatusOK:           "Working",
 	store.StatusNeedsReauth:  "Needs reconnect",
 	store.StatusError:        "Error",
 	store.StatusDisconnected: "Disconnected",
@@ -151,8 +160,23 @@ func rows(accts []store.Account, approverReady, calendarEnabled bool, reg *Regis
 		if a.LastSyncAt != nil {
 			last = "Last used by Claude " + a.LastSyncAt.UTC().Format("Jan 2, 15:04 UTC")
 		}
+		nick := a.Nickname
+		if strings.EqualFold(strings.TrimSpace(nick), a.Address) {
+			nick = ""
+		}
+		accessTone := "bad"
+		switch a.Status {
+		case store.StatusOK:
+			accessTone = "ok"
+		case store.StatusDisconnected, store.StatusProviderDisabled:
+			accessTone = "off"
+		}
+		sendValue, sendTone := "Off", "off"
+		if a.SendEnabled {
+			sendValue, sendTone = "On", "ok"
+		}
 		out = append(out, rowView{
-			ID: a.ID, Initial: initial(a.Address), Address: a.Address, DisplayName: a.DisplayName,
+			ID: a.ID, Initial: initial(a.Address), Address: a.Address, DisplayName: a.DisplayName, Nickname: nick,
 			Provider: prov, ProviderLabel: providerLabel(reg, prov),
 			ColorName: c.Name, Hex: c.Hex, Ink: c.Ink, Pattern: palette.Pattern(a.ColorIndex),
 			Groups: strings.Join(a.Groups, ", "), Status: a.Status, StatusLabel: label, LastSync: last,
@@ -167,12 +191,13 @@ func rows(accts []store.Account, approverReady, calendarEnabled bool, reg *Regis
 			CanEnableSend:     !a.SendEnabled && a.Status == store.StatusOK && approverReady && !a.Caps.ReadOnly && !lacksCompose(a),
 			LastError:         a.LastError,
 			Problem:           problemText(a.LastError, providerLabel(reg, prov)),
-			AccessLine:        "Access: " + label,
-			SendLine:          sendLine(a),
+			Access:            label, AccessTone: accessTone,
+			Send: sendValue, SendTone: sendTone,
+			Attention: accessTone == "bad",
 		})
 		if calendarEnabled && a.Status != store.StatusDisconnected {
 			rv := &out[len(out)-1]
-			rv.CalendarLine, rv.GrantLabel, rv.CanGrantCalendar = calendarView(a, !off && a.Status == store.StatusOK)
+			rv.Calendar, rv.CalendarTone, rv.CalendarNote, rv.GrantLabel, rv.CanGrantCalendar = calendarView(a, !off && a.Status == store.StatusOK)
 		}
 		if !a.SendEnabled && a.Status == store.StatusOK && !a.Caps.ReadOnly && lacksCompose(a) {
 			out[len(out)-1].SendScopeNote = "Reconnect to grant send permission"
@@ -194,12 +219,32 @@ func sendingSentence(a store.Account) string {
 	return "Sending is off; turn it on below, approved on your phone."
 }
 
-// sendLine is the card's sending headline.
-func sendLine(a store.Account) string {
-	if a.SendEnabled {
-		return "Sending: on"
+// summary counts the rows by what they can do, for the page header.
+func summary(rs []rowView) string {
+	if len(rs) == 0 {
+		return ""
 	}
-	return "Sending: off (read-only)"
+	sending, attention := 0, 0
+	for _, r := range rs {
+		if r.SendEnabled {
+			sending++
+		}
+		if r.Attention {
+			attention++
+		}
+	}
+	noun := "accounts"
+	if len(rs) == 1 {
+		noun = "account"
+	}
+	out := fmt.Sprintf("%d %s, %d can send", len(rs), noun, sending)
+	switch {
+	case attention == 1:
+		out += ", 1 needs attention"
+	case attention > 1:
+		out += fmt.Sprintf(", %d need attention", attention)
+	}
+	return out + "."
 }
 
 // problemText turns a stored error code into a sentence for the owner. The
@@ -262,6 +307,7 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	}
 	http.SetCookie(w, s.cookie(csrfCookie, csrf, 3600, http.SameSiteStrictMode))
 	v := pageView{CSRF: csrf, Rows: rows(accts, s.d.Approver != nil, s.d.CalendarEnabled, s.adapters)}
+	v.Summary = summary(v.Rows)
 	for _, name := range s.order {
 		if ad, err := s.adapters.Get(name); err == nil {
 			v.Providers = append(v.Providers, providerView{Name: name, Label: ad.Label(), Help: ad.Help()})
@@ -310,46 +356,68 @@ func (s *Server) internal(w http.ResponseWriter, what string, err error) {
 	s.fail(w, http.StatusInternalServerError, "Something went wrong", "The request could not be completed. Nothing was changed that you need to undo; try again.")
 }
 
-// css is the shared webui modules plus the account row: swatch, status chip,
-// the action bar and the typed disconnect confirmation.
+// css is the shared webui modules plus the account card: swatch, the fact
+// strip, the action bar and the typed disconnect confirmation.
 var css = webui.Tokens + webui.Base + `
-.top{display:flex;flex-wrap:wrap;gap:1rem;align-items:flex-end;justify-content:space-between}
-.top h1{margin:0}
+.top{display:flex;flex-wrap:wrap;gap:1rem;align-items:center;justify-content:space-between;margin-bottom:1.5rem}
+.top h1{margin:0;font-size:1.728rem}
 .top p{margin:.25rem 0 0}
 form{margin:0}
 ul.accts{list-style:none;margin:0;padding:0;display:grid;gap:1rem}
-ul.accts .card{margin:0}
-.swatch{display:inline-grid;place-items:center;flex:none;width:2.5rem;height:2.5rem;border-radius:var(--radius);font-weight:700;border:1px solid var(--line)}
+ul.accts .card{margin:0;padding:0;overflow:hidden;box-shadow:0 1px 2px color-mix(in srgb,var(--ink) 8%,transparent)}
+ul.accts .card.attn{border-color:var(--bad);border-left-width:.25rem}
+.swatch{display:inline-grid;place-items:center;flex:none;width:2.75rem;height:2.75rem;border-radius:50%;font-weight:700;font-size:1.2rem;border:1px solid var(--line)}
 .pat-stripes{background-image:repeating-linear-gradient(45deg,rgba(0,0,0,.28) 0 4px,transparent 4px 9px)}
 .pat-dots{background-image:radial-gradient(rgba(0,0,0,.35) 2px,transparent 2px);background-size:8px 8px}
 .pat-checks{background-image:conic-gradient(rgba(0,0,0,.3) 25%,transparent 0 50%,rgba(0,0,0,.3) 0 75%,transparent 0);background-size:10px 10px}
-.chip.ok{color:var(--ok)}.chip.needs_reauth,.chip.error{color:var(--bad)}.chip.disconnected,.chip.provider_disabled{color:var(--muted)}
-.badge{display:inline-block;padding:0 .5rem;border:1px solid var(--field);border-radius:var(--radius);font-size:.833rem;font-weight:600}
-.notice{border-color:var(--ok);color:var(--ok)}
-.err{color:var(--bad)}
-.lead{font-weight:600}
+.badge{display:inline-block;padding:0 .5rem;border:1px solid var(--field);border-radius:1rem;font-size:.833rem;font-weight:400;color:var(--muted);vertical-align:.1rem;font-family:var(--font)}
+.notice{border-color:var(--ok);color:var(--ok);font-weight:600}
+.err{color:var(--bad);font-weight:600;margin:0}
 details.help{margin:1rem 0}
 details.help>summary{display:inline-flex;align-items:center;min-height:var(--target);cursor:pointer;color:var(--accent)}
-details.help p{margin:0;color:var(--muted)}
-.head{display:flex;gap:1rem;align-items:flex-start}
-.ident{display:grid;gap:.25rem;min-width:0;flex:1}
-.ident .mono{font-weight:600}
+details.help p{margin:0 0 .5rem;color:var(--muted)}
+.head{display:flex;gap:1rem;align-items:center;padding:1rem}
+.ident{min-width:0;flex:1}
+.ident h2{margin:0;font-size:1.2rem;overflow-wrap:anywhere}
+.ident h2.mono{font-size:1rem}
+.ident .addr{margin:0;color:var(--muted);font-family:var(--mono);font-size:.833rem;overflow-wrap:anywhere}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(5.5rem,1fr));gap:0;margin:0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.facts>div{padding:.5rem 1rem}
+.facts>div+div{border-left:1px solid var(--line)}
+.facts dt{font-size:.833rem;color:var(--muted);margin:0}
+.facts dd{font-weight:600;display:flex;align-items:center;gap:.5rem;white-space:nowrap}
+.facts dd::before{content:"";flex:none;width:.5rem;height:.5rem;border-radius:50%;border:1px solid currentColor}
+.facts dd.ok::before{background:var(--ok);border-color:var(--ok)}
+.facts dd.bad{color:var(--bad)}.facts dd.bad::before{background:var(--bad)}
+.facts dd.off{color:var(--muted)}
+.more{padding:.5rem 1rem 0;display:grid;gap:.25rem}
 .meta{color:var(--muted);font-size:.833rem}
-.bar{display:flex;flex-wrap:wrap;gap:.5rem;justify-content:space-between;margin-top:1rem;padding-top:1rem;border-top:1px solid var(--line)}
+.bar{display:flex;flex-wrap:wrap;gap:.5rem;justify-content:space-between;align-items:flex-start;padding:1rem}
 .group{display:flex;flex-wrap:wrap;gap:.5rem}
-details.danger-zone>summary{list-style:none;display:inline-flex;align-items:center;min-height:var(--target);padding:.5rem 1rem;border:1px solid var(--bad);border-radius:var(--radius);color:var(--bad);font-weight:600;cursor:pointer}
+.bar{justify-content:flex-end}.bar>.group{margin-right:auto}.bar>.group:has(form){flex-basis:100%}
+button.quiet{background:none;border-color:transparent;color:var(--accent);font-weight:600}
+details.danger-zone>summary{list-style:none;display:inline-flex;align-items:center;min-height:var(--target);padding:.5rem 1rem;border:1px solid transparent;border-radius:var(--radius);color:var(--bad);font-weight:600;cursor:pointer}
 details.danger-zone>summary::-webkit-details-marker{display:none}
 details.danger-zone[open]{flex-basis:100%}
 details.danger-zone[open]>summary{color:var(--fg);border-color:var(--field)}
 details.danger-zone .opened,details.danger-zone[open] .closed{display:none}
 details.danger-zone[open] .opened{display:inline}
-.confirm{margin-top:.5rem;border-color:var(--bad)}
-.confirm p{color:var(--bad)}
+.confirm{margin:.5rem 0 0;padding:1rem;border-color:var(--bad)}
+.confirm p{color:var(--bad);margin-top:0}
 .confirm form{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
 .confirm label{flex-basis:100%}
 .confirm input{flex:1 1 12rem;min-width:0;min-height:var(--target);padding:0 .5rem;font:inherit;border:1px solid var(--field);border-radius:var(--radius);background:var(--card);color:var(--fg)}
-button.quiet{background:none;border:none;color:var(--accent);text-decoration:underline;padding:0;min-height:var(--target)}
 .confirm button.danger{background:var(--bad);color:var(--card)}
+.empty{text-align:center;padding:1.5rem 1rem}
+.glance{padding:.5rem 1rem}
+.glance table{width:100%;border-collapse:collapse}
+.glance th,.glance td{text-align:left;padding:.5rem .5rem .5rem 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.glance thead th{border-top:0;font-size:.833rem;font-weight:400;color:var(--muted)}
+.glance a{display:inline-flex;align-items:center;min-height:1.5rem}
+.glance td{font-weight:600}.glance td.bad{color:var(--bad)}.glance td.off{color:var(--muted)}
+ul.accts .card{scroll-margin-top:1rem}
+.empty h2{margin-top:0}
+@media (max-width:30rem){.facts>div{padding:.5rem}.facts>div:first-child{padding-left:1rem}.facts dd{white-space:normal;font-size:.833rem}.top>.group,.top form,.top button{width:100%}.bar>.group{flex:1 1 100%}.bar>.group form{flex:1 1 auto}.bar>.group button{width:100%}}
 `
 
 var pageTmpl = template.Must(template.New("page").Parse(`<!doctype html>
@@ -358,40 +426,39 @@ var pageTmpl = template.Must(template.New("page").Parse(`<!doctype html>
 <body><main>
 <header class="top">
  <div><h1>Connected accounts</h1>
- <p class="note">The mail accounts Claude can reach through this moose connection.</p></div>
- <div class="group">{{range .Providers}}<form method="post" action="/connect/{{.Name}}/start"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="primary" type="submit">Connect {{.Label}} account</button></form>{{end}}</div>
+ <p class="note">{{if .Summary}}{{.Summary}}{{else}}The mail accounts Claude can reach through moose.{{end}}</p></div>
+ <div class="group">{{range .Providers}}<form method="post" action="/connect/{{.Name}}/start"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="primary" type="submit">Connect {{.Label}} account</button></form>{{end}}<form method="post" action="/connect/signout"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" id="signout">Sign out</button></form></div>
 </header>
-<details class="help"><summary>What happens when I connect?</summary>
- {{range .Providers}}<p><b>{{.Label}}.</b> {{.Help}}</p>{{end}}
-</details>
 {{if .Notice}}<p class="card notice" role="status">{{.Notice}}</p>{{end}}
 {{if .SendNote}}<p class="note">{{.SendNote}}</p>{{end}}
+{{if gt (len .Rows) 1}}<nav class="card glance" aria-label="Accounts at a glance"><table><thead><tr><th scope="col">Account</th><th scope="col">Access</th><th scope="col">Sending</th></tr></thead><tbody>
+{{range .Rows}}<tr><th scope="row"><a href="#a-{{.ID}}">{{if .Nickname}}{{.Nickname}}{{else}}{{.Address}}{{end}}</a></th><td class="{{.AccessTone}}">{{.Access}}</td><td class="{{.SendTone}}">{{.Send}}</td></tr>
+{{end}}</tbody></table></nav>{{end}}
 {{if .Rows}}<ul class="accts">
-{{range .Rows}}<li class="card"><section aria-labelledby="n-{{.ID}}">
+{{range .Rows}}<li class="card{{if .Attention}} attn{{end}}" id="a-{{.ID}}"><section aria-labelledby="n-{{.ID}}">
  <div class="head">
   <span class="swatch pat-{{.Pattern}}" style="background-color:{{.Hex}};color:{{.Ink}}" role="img" aria-label="Colour {{.ColorName}}" title="{{.ColorName}}">{{.Initial}}</span>
   <div class="ident">
-   <div class="mono" id="n-{{.ID}}">{{.Address}} <span class="badge">{{.ProviderLabel}}</span></div>
-   <div class="lead"><span class="chip {{.Status}}">{{.AccessLine}}</span></div>
-   <div class="lead">{{.SendLine}}</div>
-   <div class="meta">{{.LastSync}}</div>
-   <div class="meta">{{if .IsDefault}}Default · {{end}}{{.ColorName}}</div>
-   {{if .ReadOnlyNote}}<div class="meta">{{.ReadOnlyNote}}</div>{{end}}
-   {{if .SendScopeNote}}<div class="meta">{{.SendScopeNote}}</div>{{end}}
-   {{if .CalendarLine}}<div class="meta">{{.CalendarLine}}</div>{{end}}
-   {{if .DisplayName}}<div class="meta">{{.DisplayName}}{{if .Groups}} · {{.Groups}}{{end}}</div>{{end}}
-   {{if .Problem}}<div class="err">{{.Problem}}</div><div class="meta">Details: {{.LastError}}</div>{{end}}
+   {{if .Nickname}}<h2 id="n-{{.ID}}">{{.Nickname}} <span class="badge">{{.ProviderLabel}}</span></h2>
+   <p class="addr">{{.Address}}</p>{{else}}<h2 class="mono" id="n-{{.ID}}">{{.Address}} <span class="badge">{{.ProviderLabel}}</span></h2>{{end}}
   </div>
  </div>
+ <dl class="facts">
+  <div><dt>Access</dt><dd class="{{.AccessTone}}">{{.Access}}</dd></div>
+  <div><dt>Sending</dt><dd class="{{.SendTone}}">{{.Send}}</dd></div>
+  {{if .Calendar}}<div><dt>Calendar</dt><dd class="{{.CalendarTone}}">{{.Calendar}}</dd></div>{{end}}
+ </dl>
+ <div class="more">{{if .Problem}}<p class="err">{{.Problem}}</p><div class="meta">Details: {{.LastError}}</div>{{end}}{{if .ReadOnlyNote}}<div class="meta">{{.ReadOnlyNote}}</div>{{end}}{{if .SendScopeNote}}<div class="meta">{{.SendScopeNote}}</div>{{end}}{{if .CalendarNote}}<div class="meta">{{.CalendarNote}}</div>{{end}}
+  <div class="meta">{{.LastSync}} &middot; {{if .IsDefault}}Default &middot; {{end}}{{.ColorName}}{{if .DisplayName}} &middot; {{.DisplayName}}{{end}}{{if .Groups}} &middot; {{.Groups}}{{end}}</div></div>
  <div class="bar">
   <div class="group">
    {{if .CanReconnect}}<form method="post" action="/connect/{{.Provider}}/start"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="account_id" value="{{.ID}}"><button class="primary" type="submit">Reconnect</button></form>{{end}}
-   {{if .SendEnabled}}<form method="post" action="/connect/accounts/{{.ID}}/disable-send"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit">Turn off sending</button></form>{{end}}
-   {{if .CanEnableSend}}<form method="post" action="/connect/accounts/{{.ID}}/enable-send"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit">Enable sending...</button></form>{{end}}
+   {{if .CanEnableSend}}<form method="post" action="/connect/accounts/{{.ID}}/enable-send"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit">Enable sending</button></form>{{end}}
    {{if .CanGrantCalendar}}<form method="post" action="/connect/accounts/{{.ID}}/grant-calendar"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit">{{.GrantLabel}}</button></form>{{end}}
+   {{if .SendEnabled}}<form method="post" action="/connect/accounts/{{.ID}}/disable-send"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit">Turn off sending</button></form>{{end}}
   </div>
   {{if .CanRefreshConsent}}<form method="post" action="/connect/{{.Provider}}/start"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="account_id" value="{{.ID}}"><button class="quiet" type="submit">Reconnect with {{.ProviderLabel}}</button></form>{{end}}
-  {{if not .Disconnected}}<details class="danger-zone"><summary><span class="closed">Disconnect...</span><span class="opened">Cancel</span></summary>
+  {{if not .Disconnected}}<details class="danger-zone"><summary><span class="closed">Disconnect</span><span class="opened">Cancel</span></summary>
    <div class="card confirm">
    <p>This deletes the stored {{.ProviderLabel}} tokens for <b>{{.Address}}</b>. Claude loses access until you connect it again.</p>
    <form method="post" action="/connect/accounts/{{.ID}}/disconnect"><input type="hidden" name="csrf" value="{{$.CSRF}}">
@@ -402,7 +469,10 @@ var pageTmpl = template.Must(template.New("page").Parse(`<!doctype html>
   </details>{{end}}
  </div>
 </section></li>{{end}}
-</ul>{{else}}<p class="card note">No accounts connected yet. Use a Connect button above to add your first one.</p>{{end}}
+</ul>{{else}}<div class="card empty"><h2>No accounts yet</h2><p class="note">Connect a mail account so Claude can read it. Sending stays off until you turn it on and approve with your passkey.</p></div>{{end}}
+<details class="help"><summary>What happens when I connect?</summary>
+ {{range .Providers}}<p><b>{{.Label}}.</b> {{.Help}}</p>{{end}}
+</details>
 </main></body></html>`))
 
 var errTmpl = template.Must(template.New("err").Parse(`<!doctype html>

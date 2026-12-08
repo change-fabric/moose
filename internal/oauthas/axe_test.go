@@ -33,8 +33,8 @@ func TestDumpPagesForAxe(t *testing.T) {
 	write("login-wait", wait)
 	write("login-approved", strings.NewReplacer(
 		`id="paste" class="card" hidden`, `id="paste" class="card"`,
-		`class="qr"`, `class="qr" hidden`, `class="scan"`, `class="scan" hidden`, `class="here"`, `class="here" hidden`,
-		`aria-live="polite">Waiting for approval`, `aria-live="polite">Approved. One step left.`,
+		`id="passkey" class="btn primary"`, `id="passkey" hidden class="btn primary"`, `class="card alt" id="alt"`, `class="card alt" id="alt" hidden`,
+		`aria-live="polite">Ready to approve. This page continues by itself once you do.`, `aria-live="polite">Approved. One step left.`,
 	).Replace(wait))
 
 	e.ap.failCreate = true

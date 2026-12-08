@@ -212,8 +212,21 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := pageView{Kind: req.Kind, Title: "Approval request", Heading: "Approval request"}
+	if c := r.URL.Query().Get("continue"); req.Kind == api.KindDashboardSession && api.SignInContinuePaths[c] {
+		v.Continue = c
+	}
 	if req.Status != store.StatusPending {
 		v.Heading, v.Message = stateHeading(req.Status)
+		switch {
+		case req.Status == store.StatusApproved && v.Continue != "":
+			v.Message = "This sign-in was approved. Continuing the sign-in."
+		case req.Status == store.StatusDenied && req.Kind == api.KindDashboardSession:
+			// A denied sign-in never forwards: the continue page would only
+			// report the denial, and no session exists to continue into.
+			v.Heading, v.Message, v.Continue = "Sign-in denied", "No session was created. Start the sign-in again from the application or the moose sign-in page.", ""
+		default:
+			v.Continue = ""
+		}
 		v.Title = v.Heading
 		s.writePage(w, http.StatusOK, v)
 		return
@@ -221,6 +234,7 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	pv, err := s.loadPreview(r, req)
 	if err != nil {
 		v.Heading, v.Message = "Preview unavailable", "The preview for this request is no longer available, so it cannot be approved. Ask for a new request."
+		v.Continue = ""
 		s.writePage(w, http.StatusOK, v)
 		return
 	}

@@ -18,6 +18,9 @@ const (
 	// LoginPath starts a dashboard login; LoginPollPath is polled by its page.
 	LoginPath     = "/connect/login"
 	LoginPollPath = "/connect/login/poll"
+	// LoginContinuePath is where the approval page sends a dashboard login
+	// approved in this tab; it finishes the login like the wait page does.
+	LoginContinuePath = "/connect/login/continue"
 	// DashboardCookie is the dashboard session cookie the connect page reads.
 	DashboardCookie = "moose_session"
 	// DashboardClientID names the dashboard in the approval the phone shows.
@@ -70,7 +73,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		Name: loginCookie, Value: handle, Path: LoginPath, MaxAge: int(TxnTTL / time.Second),
 		HttpOnly: true, Secure: !s.d.InsecureCookies, SameSite: http.SameSiteLaxMode,
 	})
-	s.waitPage(w, "moose dashboard", host, resp.ApprovalURL, "You are signing in to the moose dashboard to connect email accounts.", LoginPollPath)
+	s.waitPage(w, "moose dashboard", host, resp.ApprovalURL, "You are signing in to the moose dashboard to connect email accounts.", LoginPollPath, LoginContinuePath)
 }
 
 // loginPoll completes a dashboard login once the approver has approved it and

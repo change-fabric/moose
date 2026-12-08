@@ -118,6 +118,7 @@ locals {
     "ANY /register",
     "GET /authorize",
     "GET /authorize/poll",
+    "GET /authorize/continue",
     "ANY /token",
     "ANY /connect/{proxy+}",
   ]

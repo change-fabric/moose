@@ -61,7 +61,10 @@ const (
 	RegisterPath   = "/register"
 	AuthorizePath  = "/authorize"
 	PollPath       = "/authorize/poll"
-	TokenPath      = "/token"
+	// ContinuePath is where the approval page sends an OAuth sign-in approved
+	// in this tab; it finishes the sign-in like the wait page does.
+	ContinuePath = "/authorize/continue"
+	TokenPath    = "/token"
 	// MCPPath is the email resource's path, the default resource. Each moose
 	// module serves MCP under its own prefix on the shared host.
 	MCPPath = "/email/mcp"
@@ -245,6 +248,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET "+PollPath, s.poll)
 	mux.HandleFunc("GET "+LoginPath, s.login)
 	mux.HandleFunc("GET "+LoginPollPath, s.loginPoll)
+	mux.HandleFunc("GET "+ContinuePath, func(w http.ResponseWriter, _ *http.Request) { s.resumePage(w, PollPath) })
+	mux.HandleFunc("GET "+LoginContinuePath, func(w http.ResponseWriter, _ *http.Request) { s.resumePage(w, LoginPollPath) })
 	return noStore(mux)
 }
 

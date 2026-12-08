@@ -224,7 +224,7 @@ func TestOAuthProtectsMCPAndServesTheAuthorizationServer(t *testing.T) {
 	if res.StatusCode != http.StatusCreated {
 		t.Errorf("/register = %d", res.StatusCode)
 	}
-	for path, want := range map[string]int{"/authorize": 400, "/authorize/poll": 404, "/token": 405, connect.PagePath: 303} {
+	for path, want := range map[string]int{"/authorize": 400, "/authorize/poll": 404, "/authorize/continue": 200, "/connect/login/continue": 200, "/token": 405, connect.PagePath: 303} {
 		res, err = noRedirect.Get(srv.URL + path)
 		if err != nil {
 			t.Fatal(err)

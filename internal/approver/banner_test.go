@@ -33,7 +33,7 @@ func TestBannerShowsTheAccountInItsPaletteColour(t *testing.T) {
 			t.Errorf("banner lacks %q", want)
 		}
 	}
-	if strings.Contains(body, "Similar to") {
+	if strings.Contains(body, "Similar saved account") {
 		t.Error("a look-alike warning appeared with no look-alike account")
 	}
 	// The banner comes before the message it frames, and the page has one h1.
@@ -110,20 +110,20 @@ func TestLookAlikeFixtureShowsTheWarningWithHighlights(t *testing.T) {
 	id := h.create(sendBody(work, sendOpts{Siblings: siblings})).RequestID
 	body := h.get("/approve/r/" + id).Body
 
-	if n := strings.Count(body, `class="lookalike" role="alert"`); n != 3 {
-		t.Fatalf("%d warnings, want 3 (Old work, Typo, Namesake)", n)
+	if n := strings.Count(body, `class="match"`); n != 3 || strings.Count(body, `class="lookalike" role="alert"`) != 1 {
+		t.Fatalf("%d warnings, want 3 (Old work, Typo, Namesake) in one alert", n)
 	}
 	for _, want := range []string{
-		"Similar to Old work (",
+		"</span> (Old work)",
 		"<mark>а</mark>lice@example.com", // theirs: the Cyrillic letter marked
 		"<mark>a</mark>lice@example.com", // ours: the Latin letter marked
-		"Similar to Typo (",
+		"</span> (Typo)",
 		"alice@exa<mark>rn</mark>ple.com", // theirs: rn marked
 		"alice@exa<mark>m</mark>ple.com",  // ours: m marked
-		"confusable characters",
-		"address within 2 edits",
-		"Similar to Namesake (",
-		"same display name",
+		"look-alike characters",
+		"similar email address",
+		"</span> (Namesake)",
+		"same display name", "<dt>Shared display name</dt><dd>alice doe</dd>",
 		"Check the address before you approve.",
 	} {
 		if !strings.Contains(body, want) {
@@ -134,11 +134,11 @@ func TestLookAlikeFixtureShowsTheWarningWithHighlights(t *testing.T) {
 		t.Error("an unrelated account triggered a warning")
 	}
 	// Nearest first: the Cyrillic swap (1 edit) before the rn/m swap (2).
-	if strings.Index(body, "Similar to Old work") > strings.Index(body, "Similar to Typo") {
+	if strings.Index(body, "(Old work)") > strings.Index(body, "(Typo)") {
 		t.Error("warnings are not ordered nearest first")
 	}
 	// The warnings sit directly under the banner, before the message.
-	if strings.Index(body, "Similar to Old work") > strings.Index(body, "Hello Bob") {
+	if strings.Index(body, "(Old work)") > strings.Index(body, "Hello Bob") {
 		t.Error("the warnings come after the message")
 	}
 }

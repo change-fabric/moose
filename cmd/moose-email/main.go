@@ -111,12 +111,13 @@ func registerTools(w *wiring, cfg config.Config) func(*sdk.Server) {
 }
 
 // oauthMounts routes the authorization server's paths to it. They match the
-// API Gateway route map: /.well-known/*, /register, /authorize, /authorize/poll
-// and /token, plus the dashboard login under /connect/login.
+// API Gateway route map: /.well-known/*, /register, /authorize, /authorize/poll,
+// /authorize/continue and /token, plus the dashboard login, its poll and its
+// continue page under /connect/login.
 func oauthMounts(as *oauthas.Server) []mount {
 	h := as.Handler()
 	var ms []mount
-	for _, p := range []string{"/.well-known/", oauthas.RegisterPath, oauthas.AuthorizePath, oauthas.AuthorizePath + "/", oauthas.TokenPath, oauthas.LoginPath, oauthas.LoginPollPath} {
+	for _, p := range []string{"/.well-known/", oauthas.RegisterPath, oauthas.AuthorizePath, oauthas.AuthorizePath + "/", oauthas.TokenPath, oauthas.LoginPath, oauthas.LoginPollPath, oauthas.LoginContinuePath} {
 		ms = append(ms, mount{p, h})
 	}
 	return ms
