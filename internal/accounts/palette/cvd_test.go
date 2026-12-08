@@ -124,3 +124,37 @@ func TestColorPatternPairsDistinctUnderCVD(t *testing.T) {
 		t.Log(fmt.Sprintf("%s: closest same-pattern pair %s/%s at deltaE %.1f", kind, wa, wb, worst))
 	}
 }
+
+// The documented limit: some 4 presets are pairwise CVD-close, so with 4
+// patterns no assignment keeps a second pass CVD-distinct. If the presets
+// change and this stops holding, the limit in the package comment can go.
+func TestNoFourPatternSchemeSeparatesAPassPastTheFirst(t *testing.T) {
+	close := func(i, j int) bool {
+		for kind := range cvdMatrices {
+			if deltaE76(simulate(t, Presets[i].Hex, kind), simulate(t, Presets[j].Hex, kind)) < minDeltaE {
+				return true
+			}
+		}
+		return false
+	}
+	n := len(Presets)
+	for a := 0; a < n; a++ {
+		for b := a + 1; b < n; b++ {
+			for c := b + 1; c < n; c++ {
+				for d := c + 1; d < n; d++ {
+					q := []int{a, b, c, d}
+					all := true
+					for i := range q {
+						for j := i + 1; j < len(q); j++ {
+							all = all && close(q[i], q[j])
+						}
+					}
+					if all && len(q) == len(Patterns) {
+						return // a clique the size of the pattern set: the limit holds
+					}
+				}
+			}
+		}
+	}
+	t.Fatal("no 4 presets are pairwise CVD-close; the package comment's limit is stale")
+}

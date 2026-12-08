@@ -4,9 +4,13 @@
 // the contrast-safe foreground, tints and ring for it.
 //
 // The pattern, not the hue, is the colour vision deficiency cue: it is assigned
-// from creation order and never changes with the colour, so (colour, pattern)
-// stays distinct even where two hues are close under a deficiency. The check on
-// those pairs is cvd_test.go.
+// from creation order and never changes with the colour. Within the first 8
+// accounts, presets that a deficiency pulls close together never share a
+// pattern. Past 8 that cannot hold with 4 patterns: Blue, Teal, Green and Slate
+// are pairwise close under some deficiency, so they already use all 4 patterns
+// in the first pass and a second Blue must share one with them. From the 9th
+// account on, (colour, pattern) pairs stay unique but not CVD-distinct.
+// TestNoFourPatternSchemeSeparatesAPassPastTheFirst pins that limit.
 //
 // Accounts created before the stored Color existed carry only a ColorIndex into
 // Legacy, the original 12 colours. They keep rendering through LegacyAt until
