@@ -542,7 +542,8 @@ export function trustOutcome(e: HistoryEntry): TrustOutcome {
     if (r.length === 0) return "requested";
     const trusted = r.filter((a) => a.result === "trusted").length;
     if (trusted === r.length) return "applied";
-    return trusted > 0 ? "partly_applied" : "none_applied";
+    if (trusted > 0) return "partly_applied";
+    return r.every((a) => a.result) ? "none_applied" : "unconfirmed";
   }
   if (e.outcome === "failed" || e.status === "denied" || e.status === "expired") return "not_applied";
   return "unconfirmed";
