@@ -47,3 +47,16 @@ button:focus-visible,a:focus-visible,input:focus-visible,summary:focus-visible,t
 @media (prefers-reduced-motion:no-preference){button{transition:background-color .15s,color .15s}}
 @media (max-width:30rem){dl{grid-template-columns:1fr}dt{margin-top:.5rem}dt:first-child{margin-top:0}}
 `
+
+// SignIn is the one sign-in layout: the queue sign-in, the dashboard sign-in
+// at /connect/login and the standalone dashboard-session approval all use it,
+// so the same task looks the same wherever it starts. A 30rem column centered
+// on both axes: heading, a muted lead, then a card whose primary button spans it.
+const SignIn = `main.signin{max-width:30rem;min-height:100dvh;display:flex;flex-direction:column;justify-content:center}
+main.signin h1{font-size:var(--text-3xl);line-height:34px}
+main.signin .lead{color:var(--muted);margin:0 0 var(--space-4)}
+main.signin .card .primary{width:100%;min-height:3.5rem;font-size:1.2rem}
+main.signin .card .actions{margin:0}
+main.signin .status{margin:var(--space-3) 0 0}
+main.signin .status:empty{display:none}
+`

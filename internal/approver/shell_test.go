@@ -76,8 +76,7 @@ func TestSignInNamesMooseAndCentersOnePasskeyButton(t *testing.T) {
 	}
 	for _, want := range []string{
 		`<title>Sign in to moose`, `<h1>Sign in to moose</h1>`, `<main id="main" class="signin"`,
-		`main.signin{max-width:24rem;min-height:100dvh;display:flex;flex-direction:column;justify-content:center;text-align:center}`,
-		`main.signin h1{font-size:var(--text-3xl);line-height:34px}`,
+		webui.SignIn, `<p class="lead">Sign in with your passkey to see pending approvals.</p>`,
 	} {
 		if !strings.Contains(r.Body, want) {
 			t.Errorf("sign-in page lacks %s", want)
