@@ -143,10 +143,18 @@ func TestScriptEchoesRenderedAttributesOnBegin(t *testing.T) {
 func TestBannerLeadsWithAddress(t *testing.T) {
 	v := fixtures(t)["mail-single"]
 	v.From.Nickname = "WorkNick"
+	v.From.ShowNick = true
 	body := page(t, v)
-	addr := strings.Index(body, `class="addr lead"`)
+	local := html.EscapeString(v.From.Address[:strings.Index(v.From.Address, "@")])
+	addr := strings.Index(body, `class="addr lead"><span class="local">`+local+`</span>`)
 	nick := strings.Index(body, `class="nick">WorkNick`)
 	if addr < 0 || nick < 0 || addr > nick {
-		t.Fatalf("address must precede the nickname: addr at %d, nick at %d", addr, nick)
+		t.Fatalf("the address must render and precede the nickname: addr at %d, nick at %d", addr, nick)
+	}
+
+	// A nickname that is only the address is not repeated under it.
+	v.From.ShowNick = false
+	if body := page(t, v); strings.Contains(body, `class="nick"`) || !strings.Contains(body, `class="addr lead"`) {
+		t.Error("a nickname equal to the address must stay hidden while the address still leads")
 	}
 }
