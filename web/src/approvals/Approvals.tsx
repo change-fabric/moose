@@ -15,7 +15,7 @@ import { useHistory } from "./useHistory";
 import { useQueue } from "./useQueue";
 import { useShortcuts } from "./useShortcuts";
 import { useWide } from "./useWide";
-import { TintedPane, ViewBody } from "./ViewBody";
+import { TintedPane, ViewBody, type TrustOutcome } from "./ViewBody";
 import "../accounts/accounts.css";
 import "./approvals.css";
 
@@ -513,6 +513,15 @@ export function Approvals() {
   );
 }
 
+// trustOutcome says what a record can claim about its trust change: only a
+// sent email had it applied, and only a failed, denied or expired one surely
+// did not. Anything else (uncertain, executing, not yet reported) is open.
+export function trustOutcome(e: HistoryEntry): TrustOutcome {
+  if (e.outcome === "sent") return "requested";
+  if (e.outcome === "failed" || e.status === "denied" || e.status === "expired") return "not_applied";
+  return "unconfirmed";
+}
+
 function HistoryDetail({ entry }: { entry: HistoryEntry }) {
   const st = historyRow(entry);
   const rows: [string, string | undefined][] = [
@@ -532,7 +541,7 @@ function HistoryDetail({ entry }: { entry: HistoryEntry }) {
         ))}
       </dl>
       {entry.view ? (
-        <ViewBody view={entry.view} record sent={entry.outcome === "sent"} />
+        <ViewBody view={entry.view} record trust={trustOutcome(entry)} />
       ) : (
         <p className="hint" role="status">
           The message content is no longer kept; it was available until {dateText(entry.content_until)}. Only the decision and its outcome are kept.

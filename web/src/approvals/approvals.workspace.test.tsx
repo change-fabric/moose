@@ -244,18 +244,24 @@ describe("history states", () => {
     expect(within(g).queryByText(/now trusts/)).toBeNull();
   });
 
-  it("says a trust change was not applied when the email was not sent", async () => {
-    wide(true);
-    const e = entry("mail-single", { n: 1, outcome: "failed" });
-    if (e.view?.mail) e.view.mail.trust_changes = [{ address: "bob@elsewhere.example", to: "trusted" }];
-    await renderApprovals(makeServer([], [e]), "/approve/queue/history");
-    await screen.findByText(/Search covers/);
-    const g = within(detail()).getByRole("group", { name: "Trust change in this request" });
-    expect(within(g).getByText("Trust change not applied")).toBeTruthy();
-    expect(within(g).getByText("unchanged")).toBeTruthy();
-    expect(within(g).getByText(/only when the email is sent/)).toBeTruthy();
-    expect(within(g).queryByText("trusted")).toBeNull();
-  });
+  for (const [outcome, status, title, tag] of [
+    ["failed", "approved", "Trust change not applied", "unchanged"],
+    ["", "denied", "Trust change not applied", "unchanged"],
+    ["uncertain", "approved", "Trust change waiting on the send's outcome", "requested: trusted"],
+    ["", "approved", "Trust change waiting on the send's outcome", "requested: trusted"],
+  ] as const) {
+    it(`words a trust change for outcome "${outcome}" and status ${status} without overclaiming`, async () => {
+      wide(true);
+      const e = entry("mail-single", { n: 1, outcome, status });
+      if (e.view?.mail) e.view.mail.trust_changes = [{ address: "bob@elsewhere.example", to: "trusted" }];
+      await renderApprovals(makeServer([], [e]), "/approve/queue/history");
+      await screen.findByText(/Search covers/);
+      const g = within(detail()).getByRole("group", { name: "Trust change in this request" });
+      expect(within(g).getByText(title)).toBeTruthy();
+      expect(within(g).getByText(tag)).toBeTruthy();
+      expect(within(g).queryByText(/now trusts/)).toBeNull();
+    });
+  }
 });
 
 describe("address typography", () => {

@@ -91,7 +91,25 @@ function Who({ label, list }: { label: string; list?: Recipient[] }) {
   );
 }
 
-export function MailBody({ mail, label, record, sent }: { mail: Mail; label?: string; record?: boolean; sent?: boolean }) {
+// TrustOutcome is what a History record can say about its trust change:
+// requested (the email was sent; moose applies it then, skipping blocked
+// addresses), not_applied (confirmed not sent: failed, denied or expired) or
+// unconfirmed (the send's outcome is not known yet).
+export type TrustOutcome = "requested" | "not_applied" | "unconfirmed";
+
+const trustTitle: Record<TrustOutcome, string> = {
+  requested: "Trust change requested with this email",
+  not_applied: "Trust change not applied",
+  unconfirmed: "Trust change waiting on the send's outcome",
+};
+const trustHint: Record<TrustOutcome, string> = {
+  requested: "moose applies it after the send. An address you blocked stays blocked.",
+  not_applied: "moose applies a trust change only when the email is sent, and this one was not.",
+  unconfirmed: "moose applies it only if the email was sent, and that is not confirmed yet.",
+};
+
+export function MailBody({ mail, label, record, trust }: { mail: Mail; label?: string; record?: boolean; trust?: TrustOutcome }) {
+  const t: TrustOutcome = trust ?? "unconfirmed";
   return (
     <section className="mail" aria-label={label ?? "Email"}>
       <dl className="meta">
@@ -114,15 +132,14 @@ export function MailBody({ mail, label, record, sent }: { mail: Mail; label?: st
       {mail.trust_changes && mail.trust_changes.length > 0 && (
         <div className="warn-card" role="group" aria-label={record ? "Trust change in this request" : "Trusted after this"}>
           <p className="warn-title">
-            <WarningIcon /> {!record ? "Approving also changes who moose trusts" : sent ? "Trust change requested with this email" : "Trust change not applied"}
+            <WarningIcon /> {!record ? "Approving also changes who moose trusts" : trustTitle[t]}
           </p>
           {!record && <p className="hint">Approving also marks these as trusted contacts, so they are no longer flagged as new. Every send still needs your approval.</p>}
-          {record && !sent && <p className="hint">moose applies a trust change only when the email is sent, and this one was not.</p>}
-          {record && sent && <p className="hint">moose applies it after the send. An address you blocked stays blocked.</p>}
+          {record && <p className="hint">{trustHint[t]}</p>}
           <ul className="plain">
             {mail.trust_changes.map((c) => (
               <li key={c.address}>
-                <span className="addr-text">{c.address}</span> <span className="tag">{!record ? `becomes ${c.to}` : sent ? `requested: ${c.to}` : "unchanged"}</span>
+                <span className="addr-text">{c.address}</span> <span className="tag">{!record ? `becomes ${c.to}` : t === "not_applied" ? "unchanged" : `requested: ${c.to}`}</span>
               </li>
             ))}
           </ul>
@@ -185,8 +202,8 @@ interface Props {
   headingLevel?: 2 | 3;
   /** A History record: read-only, so the heading names the request instead of asking for approval. */
   record?: boolean;
-  /** For a record: the email was sent, so its trust changes were applied. */
-  sent?: boolean;
+  /** For a record: what it can say about its trust change. */
+  trust?: TrustOutcome;
 }
 
 // ViewBody renders one ApprovalView in full: the sending account (the loudest
@@ -199,7 +216,7 @@ export function recordHeading(title: string): string {
   return m ? `${(m[1] ?? "").toUpperCase()}${m[2] ?? ""} request` : `${title} request`;
 }
 
-export function ViewBody({ view, onRendered, ack, headingLevel = 2, record, sent }: Props) {
+export function ViewBody({ view, onRendered, ack, headingLevel = 2, record, trust }: Props) {
   const H = `h${headingLevel}` as "h2" | "h3";
   const ackId = useId();
   const from = view.from;
@@ -239,7 +256,7 @@ export function ViewBody({ view, onRendered, ack, headingLevel = 2, record, sent
           <span>I compared these addresses and this is the account I mean to use.</span>
         </label>
       )}
-      {view.mail && !view.items && <MailBody mail={view.mail} record={record} sent={sent} label={view.mail.subject ? `Email: ${view.mail.subject}` : undefined} />}
+      {view.mail && !view.items && <MailBody mail={view.mail} record={record} trust={trust} label={view.mail.subject ? `Email: ${view.mail.subject}` : undefined} />}
       {view.calendar && <CalendarBody cal={view.calendar} />}
       {view.trust && (
         <section aria-label="Contacts to trust">
@@ -258,7 +275,7 @@ export function ViewBody({ view, onRendered, ack, headingLevel = 2, record, sent
           <h3>
             Message {i + 1} of {view.items?.length}
           </h3>
-          <MailBody mail={it.mail} record={record} sent={sent} label={`Message ${i + 1}`} />
+          <MailBody mail={it.mail} record={record} trust={trust} label={`Message ${i + 1}`} />
         </div>
       ))}
     </article>
