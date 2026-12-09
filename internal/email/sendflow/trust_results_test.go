@@ -237,7 +237,15 @@ func TestTheLargestAllowedEnrollFitsOneTransaction(t *testing.T) {
 		}
 	}
 	id := r.approved(r.draftTo(to...))
+	counter := &countBatches{Store: r.st}
+	r.svc.Store = counter
 	r.status(id)
+	if counter.n != 1 {
+		t.Fatalf("contact batches = %d, want exactly 1", counter.n)
+	}
+	if _, err := r.st.GetContactBatch(ctx, id+"#1"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatal("a request within the cap was split into a second batch")
+	}
 	row, _ := r.st.GetSend(ctx, id)
 	if len(row.TrustResults) != store.MaxContactBatch {
 		t.Fatalf("results = %d, want the %d trust changes applied", len(row.TrustResults), store.MaxContactBatch)
@@ -249,6 +257,56 @@ func TestTheLargestAllowedEnrollFitsOneTransaction(t *testing.T) {
 	}
 	if got := r.trustOf(r.acct.ID, to[0]); got != store.TrustKnown {
 		t.Fatalf("a recipient found in Sent is %q, want known", got)
+	}
+}
+
+// countBatches counts contact batches; with no contention each is one
+// transaction.
+type countBatches struct {
+	store.Store
+	n int
+}
+
+func (c *countBatches) ApplyContactBatch(ctx context.Context, row store.ContactBatchRow, addrs []string) (store.ContactBatchRow, error) {
+	c.n++
+	return c.Store.ApplyContactBatch(ctx, row, addrs)
+}
+
+// deleteFails cannot drop the snapshot.
+type deleteFails struct{ store.Store }
+
+func (d deleteFails) TransitionApproval(ctx context.Context, id string, from []string, to string, clear bool) (store.Approval, error) {
+	if clear {
+		return store.Approval{}, errors.New("store down")
+	}
+	return d.Store.TransitionApproval(ctx, id, from, to, clear)
+}
+
+// A failed snapshot delete keeps the post-send work pending, though the rest
+// of it lands, and recovery retries the delete until the snapshot is gone.
+func TestAFailedSnapshotDeleteIsRetried(t *testing.T) {
+	r := newRig(t, true)
+	id := r.approved(r.draftTo("a@x.org"))
+	r.svc.Store = deleteFails{r.st}
+	r.status(id)
+	if row := r.row(id); !row.PostSendPending || len(row.TrustResults) != 1 {
+		t.Fatalf("row = %+v, want results recorded and work pending", row)
+	}
+	if len(r.approval(id).Snapshot) == 0 {
+		t.Fatal("test setup: the snapshot is already gone")
+	}
+	r.clk.Advance(sendflow.TrustRecoveryGrace)
+	r.status(id) // still failing: stays pending
+	if !r.row(id).PostSendPending {
+		t.Fatal("the row was marked done while the snapshot was held")
+	}
+	r.svc.Store = r.st
+	r.status(id)
+	if len(r.approval(id).Snapshot) != 0 || r.row(id).PostSendPending {
+		t.Fatalf("row = %+v, want the snapshot gone and the work done", r.row(id))
+	}
+	if r.sentAudits(id) != 1 {
+		t.Fatalf("sent audit entries = %d, want 1", r.sentAudits(id))
 	}
 }
 

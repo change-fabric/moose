@@ -22,7 +22,10 @@ func TestEnrollChunksFitOneTransactionEach(t *testing.T) {
 		return out
 	}
 	for _, tc := range []struct{ trust, known, chunks int }{
-		{0, 0, 0}, {0, 5, 1}, {50, 10, 1}, {50, 50, 2}, {100, 0, 2}, {120, 30, 3},
+		// Within the cap: always one batch, whatever the known count.
+		{0, 0, 0}, {0, 5, 1}, {50, 10, 1}, {50, 50, 1},
+		// Over the cap (requests made before it): split.
+		{100, 0, 2}, {120, 30, 3}, {51, 60, 2}, {50 + 51, 99, 4},
 	} {
 		cs := enrollChunks(addrs("t", tc.trust), addrs("k", tc.known))
 		if len(cs) != tc.chunks {
@@ -30,7 +33,7 @@ func TestEnrollChunksFitOneTransactionEach(t *testing.T) {
 		}
 		nt, nk := 0, 0
 		for _, c := range cs {
-			if len(c.trust) > store.MaxContactBatch || 1+len(c.trust)+len(c.known) > store.MaxTransactWrites {
+			if tc.trust > store.MaxContactBatch && (len(c.trust) > store.MaxContactBatch || 1+len(c.trust)+len(c.known) > store.MaxTransactWrites) {
 				t.Errorf("%d trust, %d known: chunk of %d trust, %d known is too large", tc.trust, tc.known, len(c.trust), len(c.known))
 			}
 			nt, nk = nt+len(c.trust), nk+len(c.known)

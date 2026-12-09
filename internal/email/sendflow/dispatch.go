@@ -503,13 +503,12 @@ func (s *Service) failFrom(ctx context.Context, ap store.Approval, a store.Accou
 // (enrollment of the approved trust changes and the sent audit entry);
 // otherwise the outcome's audit entry. Only unknown keeps the snapshot, until
 // its 24 hour backstop. After a send the snapshot is dropped first, whatever
-// the post-send work does: that work reads only the payload, so no content is
-// kept to drive a retry.
+// the rest of the post-send work does: that work reads only the payload, so
+// no content is kept to drive a retry.
 func (s *Service) finish(ctx context.Context, ap store.Approval, a store.Account, row store.SendRow) {
 	var pl api.EmailSendPayload
 	_ = json.Unmarshal(ap.Payload, &pl)
 	if row.State == store.SendSent {
-		s.dropSnapshot(ctx, ap.ID)
 		if err := s.postSend(ctx, ap, a, pl, row); err != nil {
 			// The ledger still marks the work pending; recoverSent retries it.
 			s.logf("post-send", "request", ap.ID, "err", err.Error())
@@ -517,20 +516,29 @@ func (s *Service) finish(ctx context.Context, ap store.Approval, a store.Account
 		return
 	}
 	s.audit(ctx, a, toolSendStatus, ap.ID, pl.Recipients, ap.RFC822SHA256, row.State)
-	s.dropSnapshot(ctx, ap.ID)
-}
-
-func (s *Service) dropSnapshot(ctx context.Context, requestID string) {
-	if _, err := s.Store.TransitionApproval(ctx, requestID, []string{store.ApprovalPending, store.ApprovalConsumed}, store.ApprovalConsumed, true); err != nil {
-		s.logf("delete snapshot", "request", requestID, "err", err.Error())
+	if err := s.dropSnapshot(ctx, ap.ID); err != nil {
+		s.logf("delete snapshot", "request", ap.ID, "err", err.Error())
 	}
 }
 
+// dropSnapshot deletes the sealed snapshot. An approval already consumed
+// without one, or gone, counts as dropped.
+func (s *Service) dropSnapshot(ctx context.Context, requestID string) error {
+	_, err := s.Store.TransitionApproval(ctx, requestID, []string{store.ApprovalPending, store.ApprovalConsumed}, store.ApprovalConsumed, true)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	return err
+}
+
 // postSend does the work a sent row owes, every step idempotent, and clears
-// the ledger's pending mark only once all of it succeeded: the contact batch
+// the ledger's pending mark only once all of it succeeded: the snapshot
+// delete (first, so content goes whatever else fails), the contact batch
 // (claimed once per request), the results (taken once by the ledger) and the
-// sent audit entry (written once per request, at the sent time).
+// sent audit entry (written once per request, at the sent time). A failed
+// delete does not stop the rest, but keeps the row pending so it is retried.
 func (s *Service) postSend(ctx context.Context, ap store.Approval, a store.Account, pl api.EmailSendPayload, row store.SendRow) error {
+	dropErr := s.dropSnapshot(ctx, ap.ID)
 	results, err := s.enroll(ctx, ap, a, pl)
 	if err != nil {
 		return err
@@ -540,6 +548,9 @@ func (s *Service) postSend(ctx context.Context, ap store.Approval, a store.Accou
 	}
 	if err := s.auditSent(ctx, ap, a, pl, sentAt(row)); err != nil {
 		return err
+	}
+	if dropErr != nil {
+		return dropErr
 	}
 	return s.Store.MarkPostSendDone(ctx, ap.ID)
 }
@@ -604,12 +615,21 @@ func (s *Service) enroll(ctx context.Context, ap store.Approval, a store.Account
 // enrollChunk is one contact batch of an enrollment.
 type enrollChunk struct{ trust, known []string }
 
-// enrollChunks splits an enrollment into batches that each fit one
-// transaction: at most store.MaxContactBatch trust changes per batch, and
-// known marks filling the last batch up to store.MaxTransactWrites (one write
-// is the claim) before starting another. A request within the cap is one
-// batch (enrollWrites).
+// enrollChunks splits an enrollment into contact batches. A request within
+// the cap is always one batch: the store writes a known mark only for a
+// recipient with no contact, so its writes stay within enrollWrites, which
+// fits one transaction. Only a request made before the cap, with more trust
+// changes than one batch holds, is split: at most store.MaxContactBatch trust
+// changes per batch, and known marks filling the last batch up to
+// store.MaxTransactWrites (one write is the claim, and each mark is counted
+// as a write) before starting another.
 func enrollChunks(trust, known []string) []enrollChunk {
+	if len(trust)+len(known) == 0 {
+		return nil
+	}
+	if len(trust) <= store.MaxContactBatch {
+		return []enrollChunk{{trust: trust, known: known}}
+	}
 	var cs []enrollChunk
 	for i := 0; i < len(trust); i += store.MaxContactBatch {
 		cs = append(cs, enrollChunk{trust: trust[i:min(i+store.MaxContactBatch, len(trust))]})
@@ -694,9 +714,11 @@ func (s *Service) postSendDue(row store.SendRow) bool {
 // contact to trusted: the approval authorized that change, owners cannot set
 // a contact to known (only block or tag), and a block still wins.
 func (s *Service) recoverSent(ctx context.Context, ap store.Approval, a store.Account, row store.SendRow) error {
-	s.dropSnapshot(ctx, ap.ID)
 	var pl api.EmailSendPayload
 	if err := json.Unmarshal(ap.Payload, &pl); err != nil {
+		if derr := s.dropSnapshot(ctx, ap.ID); derr != nil {
+			return derr
+		}
 		return err
 	}
 	return s.postSend(ctx, ap, a, pl, row)
