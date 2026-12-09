@@ -76,7 +76,7 @@ func TestOutcomeEndpointRefusesMalformedTrustResults(t *testing.T) {
 		"not sent":       {State: "failed", Seq: 3, Trust: []api.TrustResult{{AddressSHA256: good, Result: "trusted"}}},
 		"plain address":  {State: "sent", Seq: 3, Trust: []api.TrustResult{{AddressSHA256: "bob@elsewhere.example", Result: "trusted"}}},
 		"unknown result": {State: "sent", Seq: 3, Trust: []api.TrustResult{{AddressSHA256: good, Result: "maybe"}}},
-		"too many":       {State: "sent", Seq: 3, Trust: make([]api.TrustResult, 101)},
+		"too many":       {State: "sent", Seq: 3, Trust: wellFormed(101)},
 	} {
 		_, err := h.client.PushOutcome(ctx, c.RequestID, body)
 		if !errors.As(err, &apiErr) || apiErr.Status != http.StatusUnprocessableEntity {
@@ -159,4 +159,13 @@ func TestOutcomeEndpointAcceptsExactlyOneHundredTrustResults(t *testing.T) {
 	if req, _ := h.st.GetRequest(ctx, c.RequestID); len(req.TrustResults) != 100 {
 		t.Fatalf("stored %d results, want 100", len(req.TrustResults))
 	}
+}
+
+// wellFormed returns n valid results, so only their count can be wrong.
+func wellFormed(n int) []api.TrustResult {
+	out := make([]api.TrustResult, n)
+	for i := range out {
+		out[i] = api.TrustResult{AddressSHA256: estore.AddressSHA256(fmt.Sprintf("p%d@x.org", i)), Result: estore.TrustResultTrusted}
+	}
+	return out
 }

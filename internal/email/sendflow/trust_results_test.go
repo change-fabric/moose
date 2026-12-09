@@ -215,3 +215,17 @@ func TestALaterStatusReadRecordsLostTrustResultsWithoutWritingContacts(t *testin
 		t.Fatalf("pushed %q", s)
 	}
 }
+
+func TestRecoveryRecordsFailedForAContactItCannotRead(t *testing.T) {
+	r := newRig(t, true)
+	id := r.approved(r.draftTo("ok@x.org", "gone@x.org"))
+	r.svc.Store = trustWriteFails{r.st}
+	r.status(id)
+	r.svc.Store = getFails{Store: r.st, addr: "gone@x.org"}
+	r.status(id)
+	row, _ := r.st.GetSend(ctx, id)
+	got := resultsByAddress(row.TrustResults)
+	if got[store.AddressSHA256("gone@x.org")] != store.TrustResultFailed || got[store.AddressSHA256("ok@x.org")] != store.TrustResultTrusted {
+		t.Fatalf("recovered results = %+v, want gone failed and ok trusted", row.TrustResults)
+	}
+}
