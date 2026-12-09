@@ -306,7 +306,8 @@ describe("history states", () => {
     expect(within(g).queryByText(/from Contacts/)).toBeNull();
   });
 
-  it("waits on the outcome for failed plus no result, and still lists each result", async () => {
+  // #106: the send is confirmed here, so the heading must not say it waits on it.
+  it("says partly reported for a sent record with failed plus no result, and still lists each result", async () => {
     wide(true);
     const e = entry("mail-single", {
       n: 1,
@@ -318,7 +319,8 @@ describe("history states", () => {
     await renderApprovals(makeServer([], [e]), "/approve/queue/history");
     await screen.findByText(/Search covers/);
     const g = within(detail()).getByRole("group", { name: "Trust change in this request" });
-    expect(within(g).getByText("Trust change waiting on the send's outcome")).toBeTruthy();
+    expect(within(g).getByText("Trust change partly reported")).toBeTruthy();
+    expect(within(g).queryByText(/waiting|unconfirmed/i)).toBeNull();
     expect(within(g).getByText("moose did not report a result for every address. An address you blocked stays blocked.")).toBeTruthy();
     expect(within(g).queryByText(/not confirmed/)).toBeNull();
     const items = within(g).getAllByRole("listitem").map((li) => li.textContent);
