@@ -372,7 +372,7 @@ export function Approvals() {
             {q.waiting.length} new {q.waiting.length === 1 ? "request" : "requests"}. Show
           </button>
         )}
-        {!isHistory && (
+        {!isHistory && (pendingRows.length > 0 || selectMode) && (
           <div className="select-bar">
             <button type="button" className="btn quiet" aria-pressed={selectMode} onClick={() => { setSelectMode(!selectMode); clearPicks(); }}>
               {selectMode ? "Done selecting" : "Select"}
@@ -449,12 +449,13 @@ export function Approvals() {
               <ViewBody view={view} ack={{ checked: acked.has(view.id ?? ""), onChange: (on) => setAcked((s) => { const n = new Set(s); if (on) n.add(view.id ?? ""); else n.delete(view.id ?? ""); return n; }) }} />
             ) : entry ? (
               <HistoryDetail entry={entry} />
-            ) : (
+            ) : total > 0 ? (
+              // An empty list already says so; the pane adds no second message.
               <div className="empty">
-                <h2>{total === 0 ? "All caught up" : "Choose a request"}</h2>
-                <p className="muted">{total === 0 ? "Nothing is waiting for you." : "Open one from the list to review it."}</p>
+                <h2>Choose a request</h2>
+                <p className="muted">Open one from the list to review it.</p>
               </div>
-            )}
+            ) : null}
           </div>
           {view && picked.length > 0 && (
             <p className="bar-note">

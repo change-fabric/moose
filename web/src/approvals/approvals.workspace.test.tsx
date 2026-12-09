@@ -57,6 +57,24 @@ describe("pending queue", () => {
   });
 });
 
+describe("an empty queue", () => {
+  it("offers no Select and says nothing is pending once", async () => {
+    wide(true);
+    await renderApprovals(makeServer([]));
+    expect(await screen.findByRole("heading", { name: "No pending approvals" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Select" })).toBeNull();
+    expect(screen.queryByText("All caught up")).toBeNull();
+    expect(screen.queryByText("Nothing is waiting for you.")).toBeNull();
+    expect(screen.getAllByRole("heading", { level: 2 }).filter((h) => h.closest(".empty"))).toHaveLength(1);
+  });
+
+  it("still offers Select once a request is pending", async () => {
+    wide(true);
+    await renderApprovals(makeServer([item("mail-single")]));
+    expect(await screen.findByRole("button", { name: "Select" })).toBeTruthy();
+  });
+});
+
 describe("a decision", () => {
   it("approve confirms the FROM account then asks for the passkey, and never says sent", async () => {
     wide(true);
