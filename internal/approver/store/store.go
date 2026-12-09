@@ -321,6 +321,12 @@ func retry(fn func() (stop bool, err error)) error {
 // again with the same owner and idempotency key returns the stored request and
 // created=false, or ErrIdempotencyReuse if the payload hash differs.
 func (s *Store) CreateRequest(ctx context.Context, r Request, preview []byte) (Request, bool, error) {
+	return s.create(ctx, r, preview, nil)
+}
+
+// create is CreateRequest with extra conditional writes in the same
+// transaction. If one of them loses its condition, it returns errSlotTaken.
+func (s *Store) create(ctx context.Context, r Request, preview []byte, extra []estore.Op) (Request, bool, error) {
 	if r.ID == "" || r.Owner == "" || r.Kind == "" || r.IdempotencyKey == "" || r.PayloadSHA256 == "" {
 		return Request{}, false, errors.New("approver store: request needs id, owner, kind, idempotency key and payload hash")
 	}
@@ -346,12 +352,16 @@ func (s *Store) CreateRequest(ctx context.Context, r Request, preview []byte) (R
 		hist,
 	}
 	ops = append(ops, s.sideOps(r)...)
+	firstExtra := len(ops)
+	ops = append(ops, extra...)
 	ops = append(ops, s.verOp(r.Owner))
 	err = s.b.Transact(ctx, ops)
 	var ce *estore.CondError
 	switch {
 	case err == nil:
 		return r, true, nil
+	case errors.As(err, &ce) && ce.Index >= firstExtra && ce.Index < firstExtra+len(extra):
+		return Request{}, false, errSlotTaken
 	case errors.As(err, &ce) && ce.Index == 2:
 		it, ok, gerr := s.b.Get(ctx, idemPK(r.Owner), Hash(r.IdempotencyKey))
 		if gerr != nil || !ok {
@@ -373,6 +383,91 @@ func (s *Store) CreateRequest(ctx context.Context, r Request, preview []byte) (R
 		return Request{}, false, ErrConflict
 	}
 	return Request{}, false, err
+}
+
+// ---- sign-in slots ----
+
+// Open sign-in caps. A sign-in request is created before anyone has proven who
+// they are, so its creation claims one of MaxOpenSignIns slots for the owner
+// and one of MaxOpenSignInsPerClient for its application, in the same
+// transaction as the request. A slot is free again once the request that holds
+// it has expired, decided or not, so the caps bound how many sign-ins can be
+// created per request lifetime.
+const (
+	MaxOpenSignIns          = 20
+	MaxOpenSignInsPerClient = 5
+)
+
+// ErrSignInsFull is returned by CreateSignIn when a cap is reached.
+var ErrSignInsFull = errors.New("approver store: too many sign-ins are open")
+
+var errSlotTaken = errors.New("approver store: sign-in slot taken concurrently")
+
+type signInSlot struct {
+	RequestID string    `json:"request_id"`
+	Expires   time.Time `json:"expires"`
+}
+
+func slotPK(owner, scope string) string { return "SIGNIN#" + owner + "#" + scope }
+
+// claimSlot returns a conditional write that claims a free slot in pk for r:
+// one never used (absent) or one whose request has expired (same version).
+func (s *Store) claimSlot(ctx context.Context, pk string, n int, r Request) (estore.Op, bool, error) {
+	data := encode(signInSlot{RequestID: r.ID, Expires: r.Expires})
+	for i := range n {
+		sk := fmt.Sprint(i)
+		it, ok, err := s.b.Get(ctx, pk, sk)
+		if err != nil {
+			return estore.Op{}, false, err
+		}
+		item := estore.Item{PK: pk, SK: sk, Data: data, TTL: r.Expires.Add(time.Hour)}
+		if !ok {
+			return estore.Op{Kind: estore.OpPut, Item: item, Cond: estore.Cond{Kind: estore.CondAbsent}}, true, nil
+		}
+		var sl signInSlot
+		if json.Unmarshal(it.Data, &sl) != nil || !s.now().Before(sl.Expires) {
+			item.Ver = it.Ver + 1
+			return estore.Op{Kind: estore.OpPut, Item: item, Cond: estore.Cond{Kind: estore.CondVer, Ver: it.Ver}}, true, nil
+		}
+	}
+	return estore.Op{}, false, nil
+}
+
+// mustClaim is claimSlot with a full set reported as ErrSignInsFull.
+func (s *Store) mustClaim(ctx context.Context, pk string, n int, r Request) (estore.Op, error) {
+	op, ok, err := s.claimSlot(ctx, pk, n, r)
+	if err == nil && !ok {
+		err = ErrSignInsFull
+	}
+	return op, err
+}
+
+// CreateSignIn is CreateRequest for a dashboard-session request, bounded by
+// the open sign-in caps. Concurrent creators cannot both take the last slot:
+// the slot write is conditional and in the request's transaction. A replay of
+// an idempotency key already used takes no slot.
+func (s *Store) CreateSignIn(ctx context.Context, r Request, preview []byte) (Request, bool, error) {
+	for range 10 {
+		if _, ok, err := s.b.Get(ctx, idemPK(r.Owner), Hash(r.IdempotencyKey)); err != nil {
+			return Request{}, false, err
+		} else if ok {
+			return s.CreateRequest(ctx, r, preview)
+		}
+		all, err := s.mustClaim(ctx, slotPK(r.Owner, "all"), MaxOpenSignIns, r)
+		if err != nil {
+			return Request{}, false, err
+		}
+		one, err := s.mustClaim(ctx, slotPK(r.Owner, "client#"+r.ClientID), MaxOpenSignInsPerClient, r)
+		if err != nil {
+			return Request{}, false, err
+		}
+		got, created, err := s.create(ctx, r, preview, []estore.Op{all, one})
+		if errors.Is(err, errSlotTaken) {
+			continue
+		}
+		return got, created, err
+	}
+	return Request{}, false, fmt.Errorf("%w: too much contention for sign-in slots", ErrConflict)
 }
 
 // GetRequest loads a request. It does not apply expiry; see Fresh.

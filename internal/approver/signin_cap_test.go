@@ -31,7 +31,7 @@ func TestOpenSignInsAreCappedPerClientAndInTotal(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	var first api.CreateResponse
-	for i := range api.MaxOpenSignInsPerClient {
+	for i := range store.MaxOpenSignInsPerClient {
 		r, _, err := h.client.Create(ctx, signInBody("a", fmt.Sprint("a", i)))
 		if err != nil {
 			t.Fatalf("sign-in %d: %v", i, err)
@@ -47,8 +47,8 @@ func TestOpenSignInsAreCappedPerClientAndInTotal(t *testing.T) {
 		t.Fatalf("replay at the cap = %v %v %v, want the open request back", r.RequestID, created, err)
 	}
 	// Other applications fill the total.
-	for i := api.MaxOpenSignInsPerClient; i < api.MaxOpenSignIns; i++ {
-		client := fmt.Sprint("c", i/api.MaxOpenSignInsPerClient)
+	for i := store.MaxOpenSignInsPerClient; i < store.MaxOpenSignIns; i++ {
+		client := fmt.Sprint("c", i/store.MaxOpenSignInsPerClient)
 		if _, _, err := h.client.Create(ctx, signInBody(client, fmt.Sprint("t", i))); err != nil {
 			t.Fatalf("sign-in %d for %s: %v", i, client, err)
 		}

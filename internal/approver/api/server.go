@@ -185,21 +185,15 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 		AccountID: p.AccountID, FromAddress: p.From, PayloadSHA256: p.SHA256, Payload: p.Canonical,
 		Created: now.UTC(), Expires: now.Add(store.RequestLifetime).UTC(),
 	}
+	create := s.Store.CreateRequest
 	if p.Dashboard != nil {
-		req.ClientID = p.Dashboard.ClientID
-		full, err := s.signInsFull(r, req, now)
-		if err != nil {
-			s.logf("count open sign-ins", err)
-			fail(w, http.StatusInternalServerError, "internal", "")
-			return
-		}
-		if full {
-			fail(w, http.StatusTooManyRequests, "too_many_sign_ins", "too many sign-ins are waiting for approval; approve one or wait for one to expire")
-			return
-		}
+		req.ClientID, create = p.Dashboard.ClientID, s.Store.CreateSignIn
 	}
-	got, created, err := s.Store.CreateRequest(r.Context(), req, rawPreview)
+	got, created, err := create(r.Context(), req, rawPreview)
 	switch {
+	case errors.Is(err, store.ErrSignInsFull):
+		fail(w, http.StatusTooManyRequests, "too_many_sign_ins", "too many sign-ins are waiting for approval; approve one or wait for one to expire")
+		return
 	case errors.Is(err, store.ErrIdempotencyReuse):
 		fail(w, http.StatusConflict, "idempotency_conflict", "that idempotency_key was used with a different payload")
 		return
@@ -213,39 +207,6 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 		code = http.StatusCreated
 	}
 	writeJSON(w, code, CreateResponse{RequestID: got.ID, PayloadSHA256: got.OrigPayloadSHA256, ApprovalURL: s.approvalURL(got.ID), ExpiresAt: got.Expires})
-}
-
-// Open sign-in caps. A sign-in approval is created before anyone has proven
-// who they are, so these bound what anonymous traffic can leave pending: at
-// most MaxOpenSignIns live in total and MaxOpenSignInsPerClient per
-// application. Each one expires with the request lifetime.
-const (
-	MaxOpenSignIns          = 20
-	MaxOpenSignInsPerClient = 5
-)
-
-// signInsFull reports whether creating req would pass a sign-in cap. A replay
-// of an idempotency key that is already open is never refused: it creates
-// nothing.
-func (s *Server) signInsFull(r *http.Request, req store.Request, now time.Time) (bool, error) {
-	open, err := s.Store.ListOpen(r.Context(), req.Owner)
-	if err != nil {
-		return false, err
-	}
-	total, client := 0, 0
-	for _, q := range open {
-		if q.Kind != KindDashboardSession || q.Status != store.StatusPending || !now.Before(q.Expires) {
-			continue
-		}
-		if q.IdempotencyKey == req.IdempotencyKey {
-			return false, nil
-		}
-		total++
-		if q.ClientID == req.ClientID {
-			client++
-		}
-	}
-	return total >= MaxOpenSignIns || client >= MaxOpenSignInsPerClient, nil
 }
 
 type check struct{ code, msg string }
