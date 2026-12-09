@@ -25,6 +25,20 @@ for (const [name, width] of [["desktop", WIDE], ["phone", NARROW]] as const) {
       await expect(panel).toBeHidden();
     });
 
+    test(`${name}: Reconnect never squeezes the address`, async ({ page }) => {
+      await openAccounts(page);
+      const row = page.locator("li.acct", { hasText: "bookings@whitfield.example" });
+      const addr = await row.locator(".addr").boundingBox();
+      const btn = await row.getByRole("button", { name: "Reconnect", exact: true }).boundingBox();
+      expect(addr && btn).toBeTruthy();
+      // The address stays on one line at both widths.
+      expect(addr!.height).toBeLessThan(30);
+      if (name === "phone") {
+        // On a phone, Reconnect sits on its own line below the address.
+        expect(btn!.y).toBeGreaterThanOrEqual(addr!.y + addr!.height);
+      }
+    });
+
     test(`${name}: a custom color applies and persists, and cancel stores nothing`, async ({ page }) => {
       const request = page.request;
       await openAccounts(page);
