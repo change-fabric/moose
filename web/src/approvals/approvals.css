@@ -135,3 +135,5 @@ body[data-bar] .shell-main.full { height: 100dvh; }
   .sheet.sheet-wide { width: min(56rem, calc(100vw - 2 * var(--gutter))); }
   .toast { left: calc(var(--rail) + var(--gutter)); bottom: var(--space-6); }
 }
+
+.bar-note { margin: 0; padding: var(--space-3) var(--space-4); border-top: 1px solid var(--border); color: var(--muted); font-size: var(--text-sm); }
