@@ -585,7 +585,11 @@ func (s *Service) recoverTrust(ctx context.Context, ap store.Approval, a store.A
 		}
 		seen[addr] = true
 		res := store.TrustResult{AddressSHA256: store.AddressSHA256(addr), Result: store.TrustResultFailed}
-		if cur, err := s.Store.GetContact(ctx, a.ID, addr); err == nil {
+		cur, err := s.Store.GetContact(ctx, a.ID, addr)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return // unknown is not failed: leave it for a later read to retry
+		}
+		if err == nil {
 			switch cur.Trust {
 			case store.TrustTrusted:
 				res.Result = store.TrustResultTrusted

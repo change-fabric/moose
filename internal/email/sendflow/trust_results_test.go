@@ -218,7 +218,7 @@ func TestALaterStatusReadRecordsLostTrustResultsWithoutWritingContacts(t *testin
 	}
 }
 
-func TestRecoveryRecordsFailedForAContactItCannotRead(t *testing.T) {
+func TestRecoveryRetriesAContactItCannotRead(t *testing.T) {
 	r := newRig(t, true)
 	id := r.approved(r.draftTo("ok@x.org", "gone@x.org"))
 	r.svc.Store = trustWriteFails{r.st}
@@ -226,10 +226,15 @@ func TestRecoveryRecordsFailedForAContactItCannotRead(t *testing.T) {
 	r.clk.Advance(sendflow.TrustRecoveryGrace)
 	r.svc.Store = getFails{Store: r.st, addr: "gone@x.org"}
 	r.status(id)
+	if row, _ := r.st.GetSend(ctx, id); len(row.TrustResults) != 0 {
+		t.Fatalf("a read error during recovery recorded %+v, want nothing", row.TrustResults)
+	}
+	r.svc.Store = r.st
+	r.status(id)
 	row, _ := r.st.GetSend(ctx, id)
 	got := resultsByAddress(row.TrustResults)
-	if got[store.AddressSHA256("gone@x.org")] != store.TrustResultFailed || got[store.AddressSHA256("ok@x.org")] != store.TrustResultTrusted {
-		t.Fatalf("recovered results = %+v, want gone failed and ok trusted", row.TrustResults)
+	if got[store.AddressSHA256("ok@x.org")] != store.TrustResultTrusted || got[store.AddressSHA256("gone@x.org")] != store.TrustResultTrusted {
+		t.Fatalf("after the error cleared results = %+v, want both trusted", row.TrustResults)
 	}
 }
 
