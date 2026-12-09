@@ -89,7 +89,7 @@ body[data-bar] .shell-main.full { height: 100dvh; }
    than any warning card below it. */
 .from { --from-fill: color-mix(in srgb, var(--acct-ring, var(--control-edge)) 26%, var(--surface)); display: flex; gap: var(--space-3); align-items: center; padding: var(--space-3) var(--space-4); background: var(--from-fill); border: 2px solid var(--acct-ring, var(--control-edge)); border-left-width: 10px; border-radius: var(--radius-lg); }
 @media (prefers-color-scheme: dark) { .from { --from-fill: color-mix(in srgb, var(--acct-ring, var(--control-edge)) 34%, var(--surface)); } }
-.from .eyebrow, .from .from-sub { color: var(--ink); }
+.from .eyebrow, .from .from-sub, .from .hint { color: var(--ink); }
 .from .eyebrow { font-weight: 600; letter-spacing: 0.02em; }
 @media (max-width: 767px) { .from .from-addr { font-size: var(--text-xl); line-height: 26px; } }
 .from-text { min-width: 0; }
