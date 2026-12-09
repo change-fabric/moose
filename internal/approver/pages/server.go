@@ -546,7 +546,7 @@ func (s *Server) approved(w http.ResponseWriter, err error) {
 func (s *Server) registerPage(w http.ResponseWriter, r *http.Request) {
 	t, err := s.Store.PeekEnrollToken(r.Context(), store.Hash(r.PathValue("token")), s.now())
 	if err != nil {
-		s.writePage(w, http.StatusNotFound, pageView{Title: "Link not valid", Heading: "Link not valid", Message: "This enrollment link is not valid, was already used, or has expired. Run moose-approver enroll for a new one."})
+		s.writePage(w, http.StatusNotFound, pageView{Title: "Link not valid", Heading: "Link not valid", Body: "register-invalid"})
 		return
 	}
 	s.writePage(w, http.StatusOK, pageView{Title: "Create passkey", Heading: "Create your passkey", Body: "register", Account: t.Owner})
