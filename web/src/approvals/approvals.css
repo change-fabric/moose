@@ -91,7 +91,7 @@ body[data-bar] .shell-main.full { height: 100dvh; }
 @media (prefers-color-scheme: dark) { .from { --from-fill: color-mix(in srgb, var(--acct-ring, var(--control-edge)) 34%, var(--surface)); } }
 .from .eyebrow, .from .from-sub { color: var(--ink); }
 .from .eyebrow { font-weight: 600; letter-spacing: 0.02em; }
-@media (max-width: 767px) { .from-addr { font-size: var(--text-xl); line-height: 26px; } }
+@media (max-width: 767px) { .from .from-addr { font-size: var(--text-xl); line-height: 26px; } }
 .from-text { min-width: 0; }
 .eyebrow { margin: 0; color: var(--muted); font-size: var(--text-sm); }
 .from-addr { margin: 0; font-size: var(--text-2xl); line-height: 30px; overflow-wrap: anywhere; }
