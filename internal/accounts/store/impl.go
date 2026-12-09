@@ -489,7 +489,12 @@ func (s *impl) RevokeSession(ctx context.Context, hash string) error {
 	return err
 }
 
-func wsRevPK(sid string) string { return "WSREV#" + sid }
+// WorkspaceRevocationKey is where the revocation row of workspace session sid
+// lives. moose-approver reads the row at this key straight from the moose-email
+// table, so both sides must agree on it.
+func WorkspaceRevocationKey(sid string) (pk, sk string) { return "WSREV#" + sid, "META" }
+
+func wsRevPK(sid string) string { pk, _ := WorkspaceRevocationKey(sid); return pk }
 
 func (s *impl) RevokeWorkspaceSession(ctx context.Context, sid string, until time.Time) error {
 	if sid == "" {

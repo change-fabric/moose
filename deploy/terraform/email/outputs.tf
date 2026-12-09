@@ -75,14 +75,15 @@ output "receipt_public_key_pem" {
 output "approver_env" {
   description = "Environment moose-approver needs outside Lambda, for the enroll command."
   value = {
-    MOOSE_ENV                      = "prod"
-    MOOSE_DYNAMO_TABLE             = aws_dynamodb_table.approver.name
-    MOOSE_APPROVER_RP_ID           = var.domain_name
-    MOOSE_APPROVER_ORIGIN          = local.origin
-    MOOSE_APPROVER_OWNER           = var.owner
-    MOOSE_APPROVER_SIGNING_KEY_ID  = aws_kms_key.receipt.arn
-    MOOSE_APPROVER_KMS_KEY_ID      = aws_kms_key.preview.arn
-    MOOSE_APPROVER_HMAC_SECRET_ARN = aws_secretsmanager_secret.service_hmac.arn
+    MOOSE_ENV                       = "prod"
+    MOOSE_DYNAMO_TABLE              = aws_dynamodb_table.approver.name
+    MOOSE_APPROVER_RP_ID            = var.domain_name
+    MOOSE_APPROVER_ORIGIN           = local.origin
+    MOOSE_APPROVER_OWNER            = var.owner
+    MOOSE_APPROVER_SIGNING_KEY_ID   = aws_kms_key.receipt.arn
+    MOOSE_APPROVER_KMS_KEY_ID       = aws_kms_key.preview.arn
+    MOOSE_APPROVER_HMAC_SECRET_ARN  = aws_secretsmanager_secret.service_hmac.arn
+    MOOSE_APPROVER_REVOCATION_TABLE = aws_dynamodb_table.email.name
   }
 }
 

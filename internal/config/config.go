@@ -214,6 +214,10 @@ type Approver struct {
 	// that authenticates the service API; HMACSecret is the dev alternative.
 	HMACSecretARN string `yaml:"-"`
 	HMACSecret    string `yaml:"-"`
+	// RevocationTable names moose-email's DynamoDB table. When set, the
+	// approver reads workspace-session revocation rows from it directly
+	// instead of asking moose-email over HTTPS. Required in prod.
+	RevocationTable string `yaml:"-"`
 	// DevKey (base64, 32 bytes) stands in for the symmetric KMS key in dev.
 	DevKey string `yaml:"-"`
 	// DevSigningKey is a PEM EC private key standing in for the KMS signing key
@@ -362,6 +366,7 @@ func applyEnv(cfg *Config, getenv func(string) string) {
 		set(&cfg.Approver.KMSKeyID, "MOOSE_APPROVER_KMS_KEY_ID")
 		set(&cfg.Approver.HMACSecretARN, "MOOSE_APPROVER_HMAC_SECRET_ARN")
 		set(&cfg.Approver.HMACSecret, "MOOSE_APPROVER_HMAC_SECRET")
+		set(&cfg.Approver.RevocationTable, "MOOSE_APPROVER_REVOCATION_TABLE")
 		set(&cfg.Approver.DevKey, "MOOSE_APPROVER_DEV_KEY")
 		set(&cfg.Approver.DevSigningKey, "MOOSE_APPROVER_DEV_SIGNING_KEY")
 	}
@@ -713,6 +718,9 @@ func (c Config) ValidateApproverServe() error {
 		}
 		if a.KMSKeyID == "" || a.DevKey != "" || a.DevSigningKey != "" || a.HMACSecret != "" {
 			errs = append(errs, errors.New("prod needs approver.kms_key_id and MOOSE_APPROVER_HMAC_SECRET_ARN, and refuses the MOOSE_APPROVER_DEV_* and MOOSE_APPROVER_HMAC_SECRET settings"))
+		}
+		if a.RevocationTable == "" {
+			errs = append(errs, errors.New("MOOSE_APPROVER_REVOCATION_TABLE is required when env is prod"))
 		}
 	}
 	return joinErrs(errs)

@@ -148,6 +148,22 @@ data "aws_iam_policy_document" "approver" {
     resources = [aws_dynamodb_table.approver.arn, "${aws_dynamodb_table.approver.arn}/index/*"]
   }
 
+  # The workspace-session revocation check reads moose-email's WSREV# rows
+  # directly (one GetItem per request) instead of calling moose-email over
+  # HTTPS. Read only, and only those rows; sign-out still writes through
+  # moose-email.
+  statement {
+    sid       = "ReadSessionRevocations"
+    actions   = ["dynamodb:GetItem"]
+    resources = [aws_dynamodb_table.email.arn]
+
+    condition {
+      test     = "ForAllValues:StringLike"
+      variable = "dynamodb:LeadingKeys"
+      values   = ["WSREV#*"]
+    }
+  }
+
   statement {
     sid       = "Seal"
     actions   = ["kms:GenerateDataKey", "kms:Decrypt"]
@@ -176,15 +192,16 @@ module "approver" {
   api_execution_arn = aws_apigatewayv2_api.this.execution_arn
 
   environment = {
-    MOOSE_CONFIG                   = "/var/task/moose.yaml"
-    MOOSE_ENV                      = "prod"
-    MOOSE_DYNAMO_TABLE             = aws_dynamodb_table.approver.name
-    MOOSE_APPROVER_RP_ID           = var.domain_name
-    MOOSE_APPROVER_ORIGIN          = local.origin
-    MOOSE_APPROVER_OWNER           = var.owner
-    MOOSE_APPROVER_SIGNING_KEY_ID  = aws_kms_key.receipt.arn
-    MOOSE_APPROVER_KMS_KEY_ID      = aws_kms_key.preview.arn
-    MOOSE_APPROVER_HMAC_SECRET_ARN = aws_secretsmanager_secret.service_hmac.arn
+    MOOSE_CONFIG                    = "/var/task/moose.yaml"
+    MOOSE_ENV                       = "prod"
+    MOOSE_DYNAMO_TABLE              = aws_dynamodb_table.approver.name
+    MOOSE_APPROVER_RP_ID            = var.domain_name
+    MOOSE_APPROVER_ORIGIN           = local.origin
+    MOOSE_APPROVER_OWNER            = var.owner
+    MOOSE_APPROVER_SIGNING_KEY_ID   = aws_kms_key.receipt.arn
+    MOOSE_APPROVER_KMS_KEY_ID       = aws_kms_key.preview.arn
+    MOOSE_APPROVER_HMAC_SECRET_ARN  = aws_secretsmanager_secret.service_hmac.arn
+    MOOSE_APPROVER_REVOCATION_TABLE = aws_dynamodb_table.email.name
   }
 }
 

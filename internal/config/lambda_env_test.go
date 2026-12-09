@@ -56,15 +56,16 @@ func TestEmailLambdaConfigAcceptsTheEnvironmentTerraformSets(t *testing.T) {
 
 func TestApproverLambdaConfigAcceptsTheEnvironmentTerraformSets(t *testing.T) {
 	cfg, err := Load(env(map[string]string{
-		"MOOSE_CONFIG":                   "../../deploy/lambda/moose-approver.yaml",
-		"MOOSE_ENV":                      "prod",
-		"MOOSE_DYNAMO_TABLE":             "moose-approver-prod",
-		"MOOSE_APPROVER_RP_ID":           "moose.example.org",
-		"MOOSE_APPROVER_ORIGIN":          "https://moose.example.org",
-		"MOOSE_APPROVER_OWNER":           "patrick",
-		"MOOSE_APPROVER_SIGNING_KEY_ID":  "arn:aws:kms:us-east-1:111122223333:key/sig",
-		"MOOSE_APPROVER_KMS_KEY_ID":      "arn:aws:kms:us-east-1:111122223333:key/seal",
-		"MOOSE_APPROVER_HMAC_SECRET_ARN": "arn:aws:secretsmanager:us-east-1:111122223333:secret:h",
+		"MOOSE_CONFIG":                    "../../deploy/lambda/moose-approver.yaml",
+		"MOOSE_ENV":                       "prod",
+		"MOOSE_DYNAMO_TABLE":              "moose-approver-prod",
+		"MOOSE_APPROVER_RP_ID":            "moose.example.org",
+		"MOOSE_APPROVER_ORIGIN":           "https://moose.example.org",
+		"MOOSE_APPROVER_OWNER":            "patrick",
+		"MOOSE_APPROVER_SIGNING_KEY_ID":   "arn:aws:kms:us-east-1:111122223333:key/sig",
+		"MOOSE_APPROVER_KMS_KEY_ID":       "arn:aws:kms:us-east-1:111122223333:key/seal",
+		"MOOSE_APPROVER_HMAC_SECRET_ARN":  "arn:aws:secretsmanager:us-east-1:111122223333:secret:h",
+		"MOOSE_APPROVER_REVOCATION_TABLE": "moose-email-prod",
 	}))
 	if err != nil {
 		t.Fatal(err)

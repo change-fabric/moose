@@ -43,6 +43,9 @@ type wiring struct {
 	secret    []byte
 	wa        *webauthn.Service
 	log       *slog.Logger
+	// revoked reads a workspace session's revocation row straight from
+	// moose-email's table. Nil means ask moose-email over HTTPS instead.
+	revoked func(ctx context.Context, sid string) (bool, error)
 }
 
 // build opens the store, the preview sealer, the receipt signer and the API
@@ -130,12 +133,31 @@ func build(ctx context.Context, cfg config.Config, log *slog.Logger, loadAWS fun
 		return fail(errors.New("the service API secret must be at least 32 bytes"))
 	}
 
+	if a.RevocationTable != "" {
+		ac, err := needAWS()
+		if err != nil {
+			return fail(err)
+		}
+		w.revoked = revocationReader(emaildynamo.New(dynamodb.NewFromConfig(ac), a.RevocationTable))
+	}
+
 	w.store = store.New(backend, seal).WithRetention(a.History.ContentRetention(), a.History.MetadataRetention())
 	w.wa, err = webauthn.New(webauthn.Config{RPID: a.RPID, Origin: a.Origin}, w.store, time.Now)
 	if err != nil {
 		return fail(err)
 	}
 	return w, nil
+}
+
+// revocationReader answers "is sid revoked" with one read of moose-email's
+// revocation row. A row past its ttl that DynamoDB has not yet removed still
+// counts as revoked, which only keeps a session signed out longer.
+func revocationReader(b estore.Backend) func(context.Context, string) (bool, error) {
+	return func(ctx context.Context, sid string) (bool, error) {
+		pk, sk := estore.WorkspaceRevocationKey(sid)
+		_, ok, err := b.Get(ctx, pk, sk)
+		return ok, err
+	}
 }
 
 func devSigner(pem string, log *slog.Logger) (*receipt.LocalSigner, error) {
@@ -192,12 +214,18 @@ func (w *wiring) handler() http.Handler {
 	}).Handler())
 	insecure := origin != nil && origin.Scheme != "https"
 	// The workspace session is signed with a key derived from service_hmac and
-	// checked against moose-email's revocation row on every request, over HMAC
-	// to the same public origin. No answer means signed out.
+	// checked against moose-email's revocation row on every request. In prod
+	// the row is read from moose-email's table directly; otherwise, and for
+	// every sign-out write, the approver asks moose-email over HMAC to the same
+	// public origin. No answer means signed out.
 	guard := &session.Guard{Insecure: insecure, Log: w.log}
 	if mgr, err := session.NewManager(w.secret); err == nil {
 		guard.Manager = mgr
-		guard.Revocations = &session.Remote{BaseURL: w.cfg.Origin, Secret: w.secret}
+		remote := &session.Remote{BaseURL: w.cfg.Origin, Secret: w.secret}
+		guard.Revocations = remote
+		if w.revoked != nil {
+			guard.Revocations = session.Split{Read: w.revoked, Write: remote}
+		}
 	} else {
 		w.log.Error("moose-approver: workspace sessions disabled", "err", err)
 		guard = nil
