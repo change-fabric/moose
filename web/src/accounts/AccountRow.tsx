@@ -8,10 +8,12 @@ import { Swatch } from "./Swatch";
 import type { Account, ActionResponse, CapabilityId, CatalogEntry, Capability, Preset } from "./types";
 
 const CAP_TITLE: Record<CapabilityId, string> = { read: "Read email", send: "Send email", calendar: "Calendar" };
-const CAP_BLURB: Record<CapabilityId, string> = {
-  read: "Claude can read this mailbox.",
-  send: "Every send needs your passkey approval.",
-  calendar: "Claude can read and manage this calendar.",
+// What a capability gives Claude: stated as fact only while it works, and as
+// what it would give otherwise, so a broken or ungranted row never claims access.
+const CAP_BLURB: Record<CapabilityId, { now: string; then: string }> = {
+  read: { now: "Claude can read this mailbox.", then: "Once this works, Claude can read this mailbox." },
+  send: { now: "Every send needs your passkey approval.", then: "When sending is on, every send needs your passkey approval." },
+  calendar: { now: "Claude can read and manage this calendar.", then: "Once granted, Claude can read and manage this calendar." },
 };
 
 // States that mean the capability works, as opposed to one that is off or needs you.
@@ -162,7 +164,7 @@ export function AccountRow({ account, entry, presets, csrf, onChange }: Props) {
                   <p className={`cap-summary ${GOOD.has(c.state) ? "ok" : BAD.has(c.state) ? "bad" : ""}`}>
                     <StateMark state={c.state} /> {c.summary}
                   </p>
-                  <p className="muted">{CAP_BLURB[c.id]}</p>
+                  <p className="muted">{GOOD.has(c.state) ? CAP_BLURB[c.id].now : CAP_BLURB[c.id].then}</p>
                   {c.note && <p className="muted">{c.note}</p>}
                 </div>
                 <div className="cap-actions">

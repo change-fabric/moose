@@ -208,3 +208,20 @@ describe("account health in the collapsed row", () => {
     expect(within(r).getByRole("button", { name: "Reconnect" })).toBeTruthy();
   });
 });
+
+describe("capability descriptions", () => {
+  it("states access as fact only where it works", async () => {
+    await renderAccounts(fix);
+    fireEvent.click(toggle("bookings@whitfield.example"));
+    const broken = screen.getByRole("region", { name: "bookings@whitfield.example details" });
+    expect(within(broken).queryByText("Claude can read this mailbox.")).toBeNull();
+    expect(within(broken).getByText("Once this works, Claude can read this mailbox.")).toBeTruthy();
+    expect(within(broken).queryByText("Claude can read and manage this calendar.")).toBeNull();
+    expect(within(broken).getByText("Once granted, Claude can read and manage this calendar.")).toBeTruthy();
+    fireEvent.click(toggle("dana@gmail.example"));
+    const working = screen.getByRole("region", { name: "dana@gmail.example details" });
+    expect(within(working).getByText("Claude can read this mailbox.")).toBeTruthy();
+    expect(within(working).getByText("Every send needs your passkey approval.")).toBeTruthy();
+    expect(within(working).getByText("Claude can read and manage this calendar.")).toBeTruthy();
+  });
+});
