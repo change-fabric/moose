@@ -532,7 +532,7 @@ function HistoryDetail({ entry }: { entry: HistoryEntry }) {
         ))}
       </dl>
       {entry.view ? (
-        <ViewBody view={entry.view} record />
+        <ViewBody view={entry.view} record sent={entry.outcome === "sent"} />
       ) : (
         <p className="hint" role="status">
           The message content is no longer kept; it was available until {dateText(entry.content_until)}. Only the decision and its outcome are kept.

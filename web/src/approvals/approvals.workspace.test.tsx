@@ -238,7 +238,21 @@ describe("history states", () => {
     expect(within(d).queryByText(/^Approve this/)).toBeNull();
     expect(within(d).queryByText(/Approving also/)).toBeNull();
     const g = within(d).getByRole("group", { name: "Trust change in this request" });
-    expect(within(g).getByText("set to trusted")).toBeTruthy();
+    expect(within(g).getByText("moose now trusts these addresses")).toBeTruthy();
+    expect(within(g).getByText("trusted")).toBeTruthy();
+  });
+
+  it("says a trust change was not applied when the email was not sent", async () => {
+    wide(true);
+    const e = entry("mail-single", { n: 1, outcome: "failed" });
+    if (e.view?.mail) e.view.mail.trust_changes = [{ address: "bob@elsewhere.example", to: "trusted" }];
+    await renderApprovals(makeServer([], [e]), "/approve/queue/history");
+    await screen.findByText(/Search covers/);
+    const g = within(detail()).getByRole("group", { name: "Trust change in this request" });
+    expect(within(g).getByText("Trust change not applied")).toBeTruthy();
+    expect(within(g).getByText("unchanged")).toBeTruthy();
+    expect(within(g).getByText(/only when the email is sent/)).toBeTruthy();
+    expect(within(g).queryByText("trusted")).toBeNull();
   });
 });
 
