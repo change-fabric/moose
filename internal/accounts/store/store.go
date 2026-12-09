@@ -32,6 +32,7 @@ import (
 var (
 	ErrNotFound          = errors.New("emailstore: not found")
 	ErrConflict          = errors.New("emailstore: conflict")
+	ErrBatchTooLarge     = errors.New("emailstore: contact batch too large")
 	ErrInvalidColor      = errors.New("emailstore: color must be #rrggbb")
 	ErrInvalidPattern    = errors.New("emailstore: pattern is not one of the palette patterns")
 	ErrNicknameTaken     = errors.New("emailstore: nickname already used by another account")
@@ -391,7 +392,12 @@ type ContactBatchRow struct {
 	Applied []string `json:"applied"`
 	// Skipped lists approved addresses that were left alone because they are
 	// blocked: a block set after the request was made still wins.
-	Skipped []string  `json:"skipped,omitempty"`
+	Skipped []string `json:"skipped,omitempty"`
+	// Known, on input, lists addresses to record as known if they have no
+	// contact yet (the recipients of a send that carried no trust change for
+	// them). On output it lists the ones created. A contact that exists is
+	// left alone, whatever its trust.
+	Known   []string  `json:"known,omitempty"`
 	Created time.Time `json:"created"`
 	TTL     time.Time `json:"-"`
 }
@@ -661,8 +667,11 @@ type Contacts interface {
 	ListContacts(ctx context.Context, accountID string, f ContactFilter) ([]Contact, error)
 	// ApplyContactBatch promotes addresses to trusted and records row, in one
 	// atomic write: either the claim and every change land, or nothing does.
-	// Addresses that are blocked are skipped and listed in the row. It returns
-	// ErrConflict, changing nothing, when row.RequestID was already applied.
+	// Addresses that are blocked are skipped and listed in the row. Tags are
+	// kept. row.Known addresses with no contact become known in the same
+	// write. It returns ErrConflict, changing nothing, when row.RequestID was
+	// already applied, and ErrBatchTooLarge when the writes do not fit one
+	// transaction. addresses may be empty when row.Known is not.
 	ApplyContactBatch(ctx context.Context, row ContactBatchRow, addresses []string) (ContactBatchRow, error)
 	// GetContactBatch returns the ledger row of an applied batch, or ErrNotFound.
 	GetContactBatch(ctx context.Context, requestID string) (ContactBatchRow, error)

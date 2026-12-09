@@ -1078,22 +1078,33 @@ func (s *impl) GetContactBatch(ctx context.Context, requestID string) (ContactBa
 	return r, err
 }
 
+// maxTransactOps is the most writes DynamoDB takes in one transaction.
+const maxTransactOps = 100
+
 func (s *impl) ApplyContactBatch(ctx context.Context, row ContactBatchRow, addresses []string) (ContactBatchRow, error) {
 	if row.RequestID == "" || row.AccountID == "" {
 		return ContactBatchRow{}, errors.New("emailstore: contact batch needs request id and account id")
 	}
 	seen := map[string]bool{}
-	var addrs []string
-	for _, a := range addresses {
-		a = strings.ToLower(strings.TrimSpace(a))
-		if a != "" && !seen[a] {
-			seen[a] = true
-			addrs = append(addrs, a)
+	clean := func(in []string) []string {
+		var out []string
+		for _, a := range in {
+			a = strings.ToLower(strings.TrimSpace(a))
+			if a != "" && !seen[a] {
+				seen[a] = true
+				out = append(out, a)
+			}
 		}
+		sort.Strings(out)
+		return out
 	}
-	sort.Strings(addrs)
-	if len(addrs) == 0 || len(addrs) > MaxContactBatch {
-		return ContactBatchRow{}, fmt.Errorf("emailstore: a contact batch holds 1 to %d addresses", MaxContactBatch)
+	addrs := clean(addresses)
+	known := clean(row.Known) // an address in both is a trust change only
+	if len(addrs)+len(known) == 0 {
+		return ContactBatchRow{}, errors.New("emailstore: a contact batch needs an address")
+	}
+	if len(addrs) > MaxContactBatch {
+		return ContactBatchRow{}, fmt.Errorf("%w: at most %d trust changes", ErrBatchTooLarge, MaxContactBatch)
 	}
 	now := s.now().UTC()
 	if row.Created.IsZero() {
@@ -1125,6 +1136,23 @@ func (s *impl) ApplyContactBatch(ctx context.Context, row ContactBatchRow, addre
 			next.PK, next.SK, next.Data, next.Ver = capPK(row.AccountID), contactSK(addr), encode(c), it.Ver+1
 			ops = append(ops, Op{Kind: OpPut, Cond: cond, Item: next})
 			row.Applied = append(row.Applied, addr)
+		}
+		row.Known = nil
+		for _, addr := range known {
+			_, ok, err := s.b.Get(ctx, capPK(row.AccountID), contactSK(addr))
+			if err != nil {
+				return ContactBatchRow{}, err
+			}
+			if ok {
+				continue // existing trust, whatever it is, stays
+			}
+			c := Contact{AccountID: row.AccountID, Address: addr, Trust: TrustKnown, Updated: now}
+			ops = append(ops, Op{Kind: OpPut, Cond: Cond{Kind: CondAbsent}, Item: Item{
+				PK: capPK(row.AccountID), SK: contactSK(addr), Data: encode(c), Ver: 1}})
+			row.Known = append(row.Known, addr)
+		}
+		if len(ops) > maxTransactOps {
+			return ContactBatchRow{}, fmt.Errorf("%w: %d writes", ErrBatchTooLarge, len(ops))
 		}
 		ops[0] = Op{Kind: OpPut, Cond: Cond{Kind: CondAbsent}, Item: Item{
 			PK: cbatchPK(row.RequestID), SK: "META", Data: encode(row), TTL: secs(row.Created.Add(LedgerTTL))}}

@@ -14,19 +14,6 @@ import (
 	"github.com/change-fabric/moose/internal/email/sendflow"
 )
 
-// putFails refuses to write one contact, the way a store outage would.
-type putFails struct {
-	store.Store
-	addr string
-}
-
-func (p putFails) PutContact(ctx context.Context, c store.Contact) error {
-	if c.Address == p.addr {
-		return errors.New("store down")
-	}
-	return p.Store.PutContact(ctx, c)
-}
-
 func (r *rig) draftTo(to ...string) string {
 	r.t.Helper()
 	raw, err := mailmsg.Build(mailmsg.Message{From: r.acct.Address, To: to, Subject: "s", Body: "b"}, r.clk.Now())
@@ -38,6 +25,12 @@ func (r *rig) draftTo(to ...string) string {
 		r.t.Fatal(err)
 	}
 	return d.ID
+}
+
+// writtenBefore puts a message to addr in Sent, so the request treats addr as
+// known (no trust change) while it still has no contact row.
+func (r *rig) writtenBefore(addr string) {
+	r.prov.AddMessage(provider.Message{ID: "sent-" + addr, Mailboxes: []string{provider.MailboxSent}, To: []provider.Address{{Email: addr}}})
 }
 
 func mustJSON(t *testing.T, v any) []byte {
@@ -57,15 +50,32 @@ func resultsByAddress(rs []store.TrustResult) map[string]string {
 	return out
 }
 
-func TestEnrollRecordsTrustedKeptBlockedAndFailed(t *testing.T) {
+func (r *rig) sentAudits(id string) int {
+	r.t.Helper()
+	events, err := r.st.ListAudit(ctx, r.acct.Owner, time.Time{}, 1000)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	n := 0
+	for _, e := range events {
+		if e.RequestID == id && e.Tool == "email_send_status" && e.Detail == store.SendSent {
+			n++
+		}
+	}
+	return n
+}
+
+func TestEnrollRecordsTrustedAndKeptBlockedAndKeepsTags(t *testing.T) {
 	r := newRig(t, true)
 	p, _ := withOutbox(r)
-	id := r.approved(r.draftTo("ok@x.org", "Blocked@x.org", "broken@x.org"))
+	id := r.approved(r.draftTo("ok@x.org", "Blocked@x.org", "tagged@x.org"))
 	// A block set after the request still wins over the approved change.
 	if err := r.st.PutContact(ctx, store.Contact{AccountID: r.acct.ID, Address: "blocked@x.org", Trust: store.TrustBlocked}); err != nil {
 		t.Fatal(err)
 	}
-	r.svc.Store = putFails{Store: r.st, addr: "broken@x.org"}
+	if err := r.st.PutContact(ctx, store.Contact{AccountID: r.acct.ID, Address: "tagged@x.org", Trust: store.TrustNew, Tags: []string{"vendor"}}); err != nil {
+		t.Fatal(err)
+	}
 	if out := r.status(id); out.Status != store.SendSent {
 		t.Fatalf("status = %+v", out)
 	}
@@ -77,7 +87,7 @@ func TestEnrollRecordsTrustedKeptBlockedAndFailed(t *testing.T) {
 	want := map[string]string{
 		store.AddressSHA256("ok@x.org"):      store.TrustResultTrusted,
 		store.AddressSHA256("blocked@x.org"): store.TrustResultKeptBlocked,
-		store.AddressSHA256("broken@x.org"):  store.TrustResultFailed,
+		store.AddressSHA256("tagged@x.org"):  store.TrustResultTrusted,
 	}
 	got := resultsByAddress(row.TrustResults)
 	if len(got) != len(want) {
@@ -88,8 +98,17 @@ func TestEnrollRecordsTrustedKeptBlockedAndFailed(t *testing.T) {
 			t.Errorf("ledger result for %s = %q, want %q", k, got[k], v)
 		}
 	}
+	if c, _ := r.st.GetContact(ctx, r.acct.ID, "tagged@x.org"); c.Trust != store.TrustTrusted || len(c.Tags) != 1 || c.Tags[0] != "vendor" {
+		t.Errorf("tagged = %+v, want trusted with its tag", c)
+	}
 	if strings.Contains(strings.ToLower(string(mustJSON(t, row))), "x.org") {
 		t.Errorf("the ledger row holds a plain address: %+v", row)
+	}
+	if len(r.approval(id).Snapshot) != 0 {
+		t.Error("the snapshot outlived a finished send")
+	}
+	if n := r.sentAudits(id); n != 1 {
+		t.Errorf("sent audit entries = %d, want 1", n)
 	}
 
 	// The results reach the approver after the sent report, under a later
@@ -105,6 +124,19 @@ func TestEnrollRecordsTrustedKeptBlockedAndFailed(t *testing.T) {
 		if pushed[k] != v {
 			t.Errorf("pushed result for %s = %q, want %q", k, pushed[k], v)
 		}
+	}
+}
+
+func TestEnrollMarksOtherRecipientsKnown(t *testing.T) {
+	r := newRig(t, true)
+	r.writtenBefore("old@x.org")
+	id := r.approved(r.draftTo("old@x.org"))
+	if a := r.approval(id); strings.Contains(string(a.Payload), `"to":"trusted"`) {
+		t.Fatalf("a recipient written to before became a trust change: %s", a.Payload)
+	}
+	r.status(id)
+	if got := r.trustOf(r.acct.ID, "old@x.org"); got != store.TrustKnown {
+		t.Fatalf("recipient is %q, want known", got)
 	}
 }
 
@@ -150,43 +182,48 @@ func TestAReplayedStatusRecordsTrustResultsOnce(t *testing.T) {
 	}
 }
 
-// getFails cannot read one contact, so its trust is unknown.
-type getFails struct {
-	store.Store
-	addr string
+// batchFails refuses every contact batch, the way a store outage would.
+type batchFails struct{ store.Store }
+
+func (batchFails) ApplyContactBatch(context.Context, store.ContactBatchRow, []string) (store.ContactBatchRow, error) {
+	return store.ContactBatchRow{}, errors.New("store down")
 }
 
-func (g getFails) GetContact(ctx context.Context, accountID, addr string) (store.Contact, error) {
-	if addr == g.addr {
-		return store.Contact{}, errors.New("store down")
-	}
-	return g.Store.GetContact(ctx, accountID, addr)
-}
-
-func TestEnrollDoesNotTrustAContactItCannotRead(t *testing.T) {
+// A failed batch applies nothing and records nothing; recovery past the grace
+// applies the whole batch.
+func TestAFailedBatchAppliesNothingUntilRecovery(t *testing.T) {
 	r := newRig(t, true)
-	id := r.approved(r.draftTo("maybe@x.org"))
-	if err := r.st.PutContact(ctx, store.Contact{AccountID: r.acct.ID, Address: "maybe@x.org", Trust: store.TrustBlocked}); err != nil {
-		t.Fatal(err)
-	}
-	r.svc.Store = getFails{Store: r.st, addr: "maybe@x.org"}
+	id := r.approved(r.draftTo("a@x.org", "b@x.org"))
+	r.svc.Store = batchFails{r.st}
 	r.status(id)
-	if got := r.trustOf(r.acct.ID, "maybe@x.org"); got != store.TrustBlocked {
-		t.Fatalf("an unreadable contact became %q, want the block kept", got)
+	for _, addr := range []string{"a@x.org", "b@x.org"} {
+		if got := r.trustOf(r.acct.ID, addr); got != store.TrustNew {
+			t.Fatalf("%s is %q after a failed batch, want untouched", addr, got)
+		}
 	}
+	if row, _ := r.st.GetSend(ctx, id); len(row.TrustResults) != 0 {
+		t.Fatalf("a failed batch recorded %+v", row.TrustResults)
+	}
+	r.svc.Store = r.st
+	r.clk.Advance(sendflow.TrustRecoveryGrace)
+	r.status(id)
 	row, _ := r.st.GetSend(ctx, id)
-	if len(row.TrustResults) != 1 || row.TrustResults[0].Result != store.TrustResultFailed {
-		t.Fatalf("results = %+v, want failed", row.TrustResults)
+	got := resultsByAddress(row.TrustResults)
+	if len(got) != 2 || got[store.AddressSHA256("a@x.org")] != store.TrustResultTrusted || got[store.AddressSHA256("b@x.org")] != store.TrustResultTrusted {
+		t.Fatalf("recovered results = %+v", row.TrustResults)
 	}
 }
 
-// trustWriteFails loses the results write, as a crash after the move to sent would.
+// trustWriteFails loses the results write.
 type trustWriteFails struct{ store.Store }
 
 func (trustWriteFails) RecordSendTrust(context.Context, string, []store.TrustResult, time.Time) (store.SendRow, error) {
 	return store.SendRow{}, errors.New("store down")
 }
 
+// After a lost results write, recovery reports the batch that was applied: a
+// block the owner sets afterwards does not change the recorded outcome, and
+// recovery writes no contact over it.
 func TestALaterStatusReadRecordsLostTrustResultsAndKeepsALaterBlock(t *testing.T) {
 	r := newRig(t, true)
 	p, _ := withOutbox(r)
@@ -196,7 +233,6 @@ func TestALaterStatusReadRecordsLostTrustResultsAndKeepsALaterBlock(t *testing.T
 	if row, _ := r.st.GetSend(ctx, id); len(row.TrustResults) != 0 {
 		t.Fatalf("results were written: %+v", row.TrustResults)
 	}
-	// After the send, the owner blocks one; recovery must report it, not undo it.
 	if err := r.st.PutContact(ctx, store.Contact{AccountID: r.acct.ID, Address: "later@x.org", Trust: store.TrustBlocked}); err != nil {
 		t.Fatal(err)
 	}
@@ -207,8 +243,8 @@ func TestALaterStatusReadRecordsLostTrustResultsAndKeepsALaterBlock(t *testing.T
 	}
 	row, _ := r.st.GetSend(ctx, id)
 	got := resultsByAddress(row.TrustResults)
-	if got[store.AddressSHA256("ok@x.org")] != store.TrustResultTrusted || got[store.AddressSHA256("later@x.org")] != store.TrustResultKeptBlocked {
-		t.Fatalf("recovered results = %+v", row.TrustResults)
+	if got[store.AddressSHA256("ok@x.org")] != store.TrustResultTrusted || got[store.AddressSHA256("later@x.org")] != store.TrustResultTrusted {
+		t.Fatalf("recovered results = %+v, want what the applied batch did", row.TrustResults)
 	}
 	if r.trustOf(r.acct.ID, "later@x.org") != store.TrustBlocked {
 		t.Fatal("recovery overwrote a block")
@@ -218,36 +254,46 @@ func TestALaterStatusReadRecordsLostTrustResultsAndKeepsALaterBlock(t *testing.T
 	}
 }
 
-func TestRecoveryRetriesAContactItCannotRead(t *testing.T) {
+// A status read right after sent can overtake the call that sent and is still
+// finishing. It must leave the row alone until the grace period passes.
+func TestRecoveryWaitsOutTheGraceAfterSent(t *testing.T) {
 	r := newRig(t, true)
-	id := r.approved(r.draftTo("ok@x.org", "gone@x.org"))
-	r.svc.Store = trustWriteFails{r.st}
-	r.status(id)
-	r.clk.Advance(sendflow.TrustRecoveryGrace)
-	r.svc.Store = getFails{Store: r.st, addr: "gone@x.org"}
+	id := r.crashedSend("new@x.org")
+	r.clk.Advance(sendflow.TrustRecoveryGrace - time.Second)
 	r.status(id)
 	if row, _ := r.st.GetSend(ctx, id); len(row.TrustResults) != 0 {
-		t.Fatalf("a read error during recovery recorded %+v, want nothing", row.TrustResults)
+		t.Fatalf("recovered inside the grace period: %+v", row.TrustResults)
 	}
-	r.svc.Store = r.st
+	r.clk.Advance(time.Second)
 	r.status(id)
 	row, _ := r.st.GetSend(ctx, id)
-	got := resultsByAddress(row.TrustResults)
-	if got[store.AddressSHA256("ok@x.org")] != store.TrustResultTrusted || got[store.AddressSHA256("gone@x.org")] != store.TrustResultTrusted {
-		t.Fatalf("after the error cleared results = %+v, want both trusted", row.TrustResults)
+	if len(row.TrustResults) != 1 || row.TrustResults[0].Result != store.TrustResultTrusted {
+		t.Fatalf("after the grace period results = %+v, want new@x.org trusted", row.TrustResults)
 	}
 }
 
 // crashBeforeEnroll leaves the state a call that died right after the move to
-// sent leaves: no contact written by enrollment and no results recorded.
+// sent leaves: no contact batch, no results, no sent audit and the snapshot
+// still held.
 type crashBeforeEnroll struct{ store.Store }
 
-func (crashBeforeEnroll) PutContact(context.Context, store.Contact) error {
-	return errors.New("crashed")
+func (crashBeforeEnroll) ApplyContactBatch(context.Context, store.ContactBatchRow, []string) (store.ContactBatchRow, error) {
+	return store.ContactBatchRow{}, errors.New("crashed")
 }
 
 func (crashBeforeEnroll) RecordSendTrust(context.Context, string, []store.TrustResult, time.Time) (store.SendRow, error) {
 	return store.SendRow{}, errors.New("crashed")
+}
+
+func (crashBeforeEnroll) ListAudit(context.Context, string, time.Time, int) ([]store.AuditEvent, error) {
+	return nil, errors.New("crashed")
+}
+
+func (c crashBeforeEnroll) TransitionApproval(ctx context.Context, id string, from []string, to string, clear bool) (store.Approval, error) {
+	if clear {
+		return store.Approval{}, errors.New("crashed")
+	}
+	return c.Store.TransitionApproval(ctx, id, from, to, clear)
 }
 
 func (r *rig) crashedSend(to ...string) string {
@@ -261,27 +307,30 @@ func (r *rig) crashedSend(to ...string) string {
 	if row, _ := r.st.GetSend(ctx, id); row.State != store.SendSent || len(row.TrustResults) != 0 {
 		r.t.Fatalf("crash left row %+v, want sent with no results", row)
 	}
+	if len(r.approval(id).Snapshot) == 0 || r.sentAudits(id) != 0 {
+		r.t.Fatal("the crash ran the cleanup it should have skipped")
+	}
 	for _, addr := range to {
-		if got := r.trustOf(r.acct.ID, addr); got == store.TrustTrusted {
+		if got := r.trustOf(r.acct.ID, strings.ToLower(addr)); got == store.TrustTrusted {
 			r.t.Fatalf("%s is trusted before recovery", addr)
 		}
 	}
 	return id
 }
 
-func TestRecoveryAppliesTrustTheCrashedCallNeverApplied(t *testing.T) {
+func TestRecoveryFinishesASendThatCrashedBeforeEnroll(t *testing.T) {
 	r := newRig(t, true)
 	p, _ := withOutbox(r)
-	id := r.crashedSend("new@x.org", "known@x.org")
-	// The owner tags one after the send; recovery must keep the tag.
-	if err := r.st.PutContact(ctx, store.Contact{AccountID: r.acct.ID, Address: "known@x.org", Trust: store.TrustKnown, Tags: []string{"vendor"}}); err != nil {
+	r.writtenBefore("old@x.org")
+	id := r.crashedSend("new@x.org", "tagged@x.org", "old@x.org")
+	if err := r.st.PutContact(ctx, store.Contact{AccountID: r.acct.ID, Address: "tagged@x.org", Trust: store.TrustNew, Tags: []string{"vendor"}}); err != nil {
 		t.Fatal(err)
 	}
 	r.clk.Advance(sendflow.TrustRecoveryGrace)
 	r.status(id)
 	row, _ := r.st.GetSend(ctx, id)
 	got := resultsByAddress(row.TrustResults)
-	for _, addr := range []string{"new@x.org", "known@x.org"} {
+	for _, addr := range []string{"new@x.org", "tagged@x.org"} {
 		if tr := r.trustOf(r.acct.ID, addr); tr != store.TrustTrusted {
 			t.Errorf("%s is %q after recovery, want trusted", addr, tr)
 		}
@@ -289,20 +338,52 @@ func TestRecoveryAppliesTrustTheCrashedCallNeverApplied(t *testing.T) {
 			t.Errorf("result for %s = %q, want trusted", addr, got[store.AddressSHA256(addr)])
 		}
 	}
-	if c, _ := r.st.GetContact(ctx, r.acct.ID, "known@x.org"); len(c.Tags) != 1 || c.Tags[0] != "vendor" {
+	if c, _ := r.st.GetContact(ctx, r.acct.ID, "tagged@x.org"); len(c.Tags) != 1 || c.Tags[0] != "vendor" {
 		t.Errorf("recovery dropped the owner's tag: %+v", c)
+	}
+	if tr := r.trustOf(r.acct.ID, "old@x.org"); tr != store.TrustKnown {
+		t.Errorf("the other recipient is %q after recovery, want known", tr)
+	}
+	if len(r.approval(id).Snapshot) != 0 {
+		t.Error("recovery kept the snapshot")
+	}
+	if n := r.sentAudits(id); n != 1 {
+		t.Errorf("sent audit entries = %d, want 1", n)
 	}
 	// A second read past the grace changes nothing and pushes nothing new.
 	r.status(id)
 	if again, _ := r.st.GetSend(ctx, id); again.Seq != row.Seq {
 		t.Errorf("a repeat recovery moved the row: seq %d, want %d", again.Seq, row.Seq)
 	}
+	if n := r.sentAudits(id); n != 1 {
+		t.Errorf("sent audit entries after a repeat = %d, want 1", n)
+	}
 	if s := p.summary(); s != "executing/1 sent/2 sent/3" {
 		t.Fatalf("pushed %q", s)
 	}
 }
 
-func TestRecoveryAfterACrashKeepsABlockAndReportsTrusted(t *testing.T) {
+func TestRecoveryFinishesACrashedSendWithoutTrustChanges(t *testing.T) {
+	r := newRig(t, true)
+	r.writtenBefore("old@x.org")
+	id := r.crashedSend("old@x.org")
+	r.clk.Advance(sendflow.TrustRecoveryGrace)
+	r.status(id)
+	if tr := r.trustOf(r.acct.ID, "old@x.org"); tr != store.TrustKnown {
+		t.Errorf("recipient is %q after recovery, want known", tr)
+	}
+	if len(r.approval(id).Snapshot) != 0 {
+		t.Error("recovery kept the snapshot")
+	}
+	if n := r.sentAudits(id); n != 1 {
+		t.Errorf("sent audit entries = %d, want 1", n)
+	}
+	if row, _ := r.st.GetSend(ctx, id); len(row.TrustResults) != 0 {
+		t.Errorf("results = %+v, want none", row.TrustResults)
+	}
+}
+
+func TestRecoveryAfterACrashKeepsABlock(t *testing.T) {
 	r := newRig(t, true)
 	id := r.crashedSend("blocked@x.org", "done@x.org")
 	if err := r.st.PutContact(ctx, store.Contact{AccountID: r.acct.ID, Address: "blocked@x.org", Trust: store.TrustBlocked}); err != nil {
@@ -323,60 +404,68 @@ func TestRecoveryAfterACrashKeepsABlockAndReportsTrusted(t *testing.T) {
 	}
 }
 
-func TestRecoveryAfterACrashWritesNothingWhenAContactIsUnreadable(t *testing.T) {
+// A failing batch during recovery applies and records nothing and keeps the
+// snapshot, so the next read retries.
+func TestRecoveryAfterACrashRetriesAFailedBatch(t *testing.T) {
 	r := newRig(t, true)
-	id := r.crashedSend("ok@x.org", "gone@x.org")
+	id := r.crashedSend("a@x.org", "b@x.org")
 	r.clk.Advance(sendflow.TrustRecoveryGrace)
-	r.svc.Store = getFails{Store: r.st, addr: "gone@x.org"}
+	r.svc.Store = batchFails{r.st}
 	r.status(id)
 	if row, _ := r.st.GetSend(ctx, id); len(row.TrustResults) != 0 {
-		t.Fatalf("a read error recorded %+v, want nothing", row.TrustResults)
+		t.Fatalf("a failed batch recorded %+v", row.TrustResults)
 	}
-	if got := r.trustOf(r.acct.ID, "ok@x.org"); got == store.TrustTrusted {
-		t.Fatal("recovery wrote a contact although another could not be read")
+	if r.trustOf(r.acct.ID, "a@x.org") == store.TrustTrusted || len(r.approval(id).Snapshot) == 0 {
+		t.Fatal("a failed recovery applied part of the batch or dropped the snapshot")
 	}
 	r.svc.Store = r.st
 	r.status(id)
-	row, _ := r.st.GetSend(ctx, id)
-	if len(row.TrustResults) != 2 || r.trustOf(r.acct.ID, "gone@x.org") != store.TrustTrusted {
+	if row, _ := r.st.GetSend(ctx, id); len(row.TrustResults) != 2 {
 		t.Fatalf("after the error cleared results = %+v", row.TrustResults)
 	}
 }
 
-func TestRecoveryAfterACrashRecordsNothingWhenAWriteFails(t *testing.T) {
-	r := newRig(t, true)
-	id := r.crashedSend("broken@x.org")
-	r.clk.Advance(sendflow.TrustRecoveryGrace)
-	r.svc.Store = putFails{Store: r.st, addr: "broken@x.org"}
-	r.status(id)
-	if row, _ := r.st.GetSend(ctx, id); len(row.TrustResults) != 0 {
-		t.Fatalf("a failed write recorded %+v, want a later retry", row.TrustResults)
-	}
-	r.svc.Store = r.st
-	r.status(id)
-	row, _ := r.st.GetSend(ctx, id)
-	if len(row.TrustResults) != 1 || row.TrustResults[0].Result != store.TrustResultTrusted {
-		t.Fatalf("after the write recovered results = %+v", row.TrustResults)
-	}
+// stall runs hook inside the first contact batch, before it reaches the
+// store, as a call that sent and then stalled past the grace would.
+type stall struct {
+	store.Store
+	hook func()
 }
 
-// A status read right after sent can overtake the call that sent and is still
-// enrolling. It must leave the results alone until the grace period passes.
-func TestRecoveryWaitsOutTheGraceAfterSent(t *testing.T) {
-	r := newRig(t, true)
-	id := r.approved(r.draftTo("new@x.org"))
-	r.svc.Store = trustWriteFails{r.st}
-	r.status(id)
-	r.svc.Store = r.st
-	r.clk.Advance(sendflow.TrustRecoveryGrace - time.Second)
-	r.status(id)
-	if row, _ := r.st.GetSend(ctx, id); len(row.TrustResults) != 0 {
-		t.Fatalf("recovered inside the grace period: %+v", row.TrustResults)
+func (s *stall) ApplyContactBatch(ctx context.Context, row store.ContactBatchRow, addrs []string) (store.ContactBatchRow, error) {
+	if h := s.hook; h != nil {
+		s.hook = nil
+		h()
 	}
-	r.clk.Advance(time.Second)
+	return s.Store.ApplyContactBatch(ctx, row, addrs)
+}
+
+// A recovery that runs while the original call is stalled in enroll, and the
+// original call when it resumes, report the same results once and leave one
+// sent audit entry.
+func TestAStalledEnrollAndARecoveryAgree(t *testing.T) {
+	r := newRig(t, true)
+	p, _ := withOutbox(r)
+	id := r.approved(r.draftTo("a@x.org", "b@x.org"))
+	if err := r.st.PutContact(ctx, store.Contact{AccountID: r.acct.ID, Address: "b@x.org", Trust: store.TrustBlocked}); err != nil {
+		t.Fatal(err)
+	}
+	st := &stall{Store: r.st}
+	st.hook = func() {
+		r.clk.Advance(sendflow.TrustRecoveryGrace)
+		r.status(id) // the recovery, through the same service
+	}
+	r.svc.Store = st
 	r.status(id)
 	row, _ := r.st.GetSend(ctx, id)
-	if len(row.TrustResults) != 1 || row.TrustResults[0].Result != store.TrustResultTrusted {
-		t.Fatalf("after the grace period results = %+v, want new@x.org trusted", row.TrustResults)
+	got := resultsByAddress(row.TrustResults)
+	if len(got) != 2 || got[store.AddressSHA256("a@x.org")] != store.TrustResultTrusted || got[store.AddressSHA256("b@x.org")] != store.TrustResultKeptBlocked {
+		t.Fatalf("results = %+v", row.TrustResults)
+	}
+	if n := r.sentAudits(id); n != 1 {
+		t.Errorf("sent audit entries = %d, want 1", n)
+	}
+	if s := p.summary(); strings.Count(s, "sent/") != 2 {
+		t.Fatalf("pushed %q, want one sent report and one trust report", s)
 	}
 }

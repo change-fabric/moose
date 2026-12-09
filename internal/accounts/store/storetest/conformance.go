@@ -1490,6 +1490,40 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		}
 	})
 
+	t.Run("ContactBatchMarksKnownKeepsTagsAndFitsOneTransaction", func(t *testing.T) {
+		s := newStore(t)
+		must(t, s.PutContact(ctx, store.Contact{AccountID: "acc_1", Address: "tagged@x.com", Trust: store.TrustKnown, Tags: []string{"vendor"}}))
+		must(t, s.PutContact(ctx, store.Contact{AccountID: "acc_1", Address: "old@x.com", Trust: store.TrustBlocked}))
+		row, err := s.ApplyContactBatch(ctx, store.ContactBatchRow{RequestID: "send1", Owner: "pat", AccountID: "acc_1",
+			Known: []string{"New@x.com", "old@x.com", "tagged@x.com"}}, []string{"tagged@x.com"})
+		must(t, err)
+		if len(row.Applied) != 1 || len(row.Known) != 1 || row.Known[0] != "new@x.com" {
+			t.Fatalf("row = %+v, want tagged applied and only new@x.com made known", row)
+		}
+		if c, _ := s.GetContact(ctx, "acc_1", "tagged@x.com"); c.Trust != store.TrustTrusted || len(c.Tags) != 1 {
+			t.Fatalf("tagged = %+v, want trusted with its tag", c)
+		}
+		if c, _ := s.GetContact(ctx, "acc_1", "new@x.com"); c.Trust != store.TrustKnown {
+			t.Fatalf("new = %+v, want known", c)
+		}
+		if c, _ := s.GetContact(ctx, "acc_1", "old@x.com"); c.Trust != store.TrustBlocked {
+			t.Fatalf("a known mark changed an existing block: %+v", c)
+		}
+		if _, err := s.ApplyContactBatch(ctx, store.ContactBatchRow{RequestID: "send2", Owner: "pat", AccountID: "acc_1", Known: []string{"k@x.com"}}, nil); err != nil {
+			t.Fatalf("a batch of known marks only err = %v", err)
+		}
+		var many []string
+		for i := range 100 {
+			many = append(many, fmt.Sprintf("k%d@x.com", i))
+		}
+		if _, err := s.ApplyContactBatch(ctx, store.ContactBatchRow{RequestID: "send3", Owner: "pat", AccountID: "acc_1", Known: many}, nil); !errors.Is(err, store.ErrBatchTooLarge) {
+			t.Fatalf("101 writes err = %v, want ErrBatchTooLarge", err)
+		}
+		if _, err := s.GetContact(ctx, "acc_1", "k0@x.com"); !errors.Is(err, store.ErrNotFound) {
+			t.Fatal("a refused batch wrote a contact")
+		}
+	})
+
 	t.Run("AuditNewestFirstSinceAndTTL", func(t *testing.T) {
 		s := newStore(t)
 		base := time.Now().UTC().Add(-48 * time.Hour)
