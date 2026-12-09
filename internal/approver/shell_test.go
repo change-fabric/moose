@@ -67,3 +67,26 @@ func TestQueueSignedOutIsSignInNotShell(t *testing.T) {
 		}
 	}
 }
+
+func TestSignInNamesMooseAndCentersOnePasskeyButton(t *testing.T) {
+	h := newHarness(t)
+	r := h.get("/approve/queue")
+	if r.Code != http.StatusUnauthorized {
+		t.Fatalf("signed out: %d", r.Code)
+	}
+	for _, want := range []string{
+		`<title>Sign in to moose`, `<h1>Sign in to moose</h1>`, `<main id="main" class="signin"`,
+		`main.signin{max-width:24rem;min-height:100dvh;display:flex;flex-direction:column;justify-content:center;text-align:center}`,
+		`main.signin h1{font-size:var(--text-3xl);line-height:34px}`,
+	} {
+		if !strings.Contains(r.Body, want) {
+			t.Errorf("sign-in page lacks %s", want)
+		}
+	}
+	if n := strings.Count(r.Body, `<button`); n != 1 {
+		t.Errorf("%d buttons on the sign-in page, want the passkey button alone", n)
+	}
+	if strings.Contains(r.Body, "Approval queue") {
+		t.Error("the sign-in page still calls itself the approval queue")
+	}
+}
