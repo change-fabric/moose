@@ -197,7 +197,7 @@ describe("account health in the collapsed row", () => {
     // The header count uses the same flag as the rows: only faults count.
     const faults = fix.accounts.filter((a) => a.attention).length;
     expect(document.querySelectorAll(".status.bad").length).toBe(faults);
-    expect(screen.getByText(new RegExp(`${faults} needs? attention`))).toBeTruthy();
+    expect(screen.getByText(new RegExp(`${faults} (has|have) lost access`))).toBeTruthy();
   });
 
   it("says why a working account offers Reconnect", async () => {

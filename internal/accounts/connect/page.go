@@ -239,9 +239,9 @@ func summary(rs []rowView) string {
 	out := fmt.Sprintf("%d %s, %d can send", len(rs), noun, sending)
 	switch {
 	case attention == 1:
-		out += ", 1 needs attention"
+		out += ", 1 has lost access"
 	case attention > 1:
-		out += fmt.Sprintf(", %d need attention", attention)
+		out += fmt.Sprintf(", %d have lost access", attention)
 	}
 	return out + "."
 }
