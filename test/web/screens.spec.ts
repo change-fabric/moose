@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { SCHEMES, setScheme, test, WIDTHS } from "./lib";
 import { STATES } from "./states";
 
-// The screenshot matrix: every screen at 320, 390, 768, 1280 and 1440 in light
+// The screenshot matrix: every screen at 320, 390, 768, 1280, 1440 and 2000 in light
 // and dark, in each browser and provider set. Files are
 //   screenshots/<commit>/<project>-<width>-<scheme>-<state>.png
 // with manifest.json beside them naming the environment (browser and provider

@@ -316,6 +316,8 @@ export function Approvals() {
   const nFilters = activeCount(filters, isHistory);
   const loading = isHistory ? history.status === "loading" && histEntries.length === 0 : !q.loaded;
   const total = isHistory ? histRows.length : pendingRows.length;
+  const noneTitle = isHistory ? "Nothing in history yet" : "No pending approvals";
+  const noneNote = isHistory ? "Decided requests are kept here for the retention period." : "New requests appear here on their own.";
   const showDetail = wide || detailOpen;
   const pills = wide && (facets.types.length > 0 || facets.accounts.length > 0);
   const flip = (list: string[], v: string) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
@@ -404,10 +406,12 @@ export function Approvals() {
         {loading ? (
           <p role="status" className="muted">Loading {isHistory ? "history" : "approvals"}</p>
         ) : q.error && !isHistory && !q.loaded ? null : visible.length === 0 ? (
-          <div className="empty">
-            <h2>{total === 0 ? (isHistory ? "Nothing in history yet" : "No pending approvals") : "Nothing matches"}</h2>
+          // On a wide screen an empty queue says so in the detail pane, where
+          // the eye lands, instead of in the narrow list beside a blank pane.
+          wide && total === 0 ? null : <div className="empty">
+            <h2>{total === 0 ? noneTitle : "Nothing matches"}</h2>
             <p className="muted">
-              {total === 0 ? (isHistory ? "Decided requests are kept here for the retention period." : "New requests appear here on their own.") : "Change the search or the filters."}
+              {total === 0 ? noneNote : "Change the search or the filters."}
             </p>
             {total > 0 && (text || nFilters > 0) && (
               <button type="button" className="btn" onClick={() => { changeText(""); changeFilters(NO_FILTERS); }}>
@@ -454,6 +458,12 @@ export function Approvals() {
               <div className="empty">
                 <h2>Choose a request</h2>
                 <p className="muted">Open one from the list to review it.</p>
+              </div>
+            ) : !loading && !(q.error && !isHistory && !q.loaded) ? (
+              // The list leaves this message to the pane on a wide screen.
+              <div className="empty pane-empty">
+                <h2>{noneTitle}</h2>
+                <p className="muted">{noneNote}</p>
               </div>
             ) : null}
           </div>

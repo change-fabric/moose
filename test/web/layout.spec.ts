@@ -2,7 +2,7 @@ import { type Page } from "@playwright/test";
 import { expect, openApprovals, row, SCHEMES, setScheme, test, WIDTHS } from "./lib";
 import { STATES } from "./states";
 
-// For every screen, at 320, 390, 768, 1280 and 1440, light and dark: nothing
+// For every screen, at 320, 390, 768, 1280, 1440 and 2000, light and dark: nothing
 // scrolls sideways, every control is at least 44 by 44 CSS px, and the
 // approval bar stays on screen at every scroll position (including with the
 // on-screen keyboard emulated).
@@ -120,3 +120,46 @@ test("the 44px and overflow audit reports a control that is too small and a page
   expect((await small(page)).join(" ")).toContain("button[tiny] 20x20");
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeGreaterThan(0);
 });
+
+// On a wide monitor each screen's content sits in the middle of the space it
+// has (beside the rail, or inside the detail pane), not against its left edge:
+// the gap on the left and the gap on the right differ by at most 24px.
+const BALANCED: { state: string; content: string; within?: string }[] = [
+  { state: "accounts", content: ".accounts" },
+  { state: "accounts-attention", content: ".accounts" },
+  { state: "approvals-detail", content: ".detail-scroll > *", within: ".appr-detail" },
+  { state: "approvals-empty", content: ".pane-empty", within: ".appr-detail" },
+  { state: "approval-standalone", content: "main" },
+  { state: "signin-queue", content: "main" },
+  { state: "signin-dashboard", content: "main" },
+  { state: "register-invalid", content: "main" },
+];
+
+for (const { state: name, content, within } of BALANCED) {
+  test(`layout: ${name} is horizontally centered at 1440 and 2000`, async ({ page, stack }) => {
+    const state = STATES.find((s) => s.name === name)!;
+    await stack.reset({ corpus: state.corpus ?? "small" });
+    if (state.signedIn !== false) await stack.signIn();
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await state.open(page, stack);
+    for (const width of [1440, 2000]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.waitForTimeout(60);
+      const gaps = await page.evaluate(([sel, box]) => {
+        const el = document.querySelector(sel)!.getBoundingClientRect();
+        let left = 0;
+        let right = document.documentElement.clientWidth;
+        if (box) {
+          const b = document.querySelector(box)!.getBoundingClientRect();
+          left = b.left;
+          right = b.right;
+        } else {
+          const nav = document.querySelector(".nav");
+          if (nav && getComputedStyle(nav).display !== "none") left = nav.getBoundingClientRect().right;
+        }
+        return { left: Math.round(el.left - left), right: Math.round(right - el.right) };
+      }, [content, within ?? ""] as const);
+      expect(Math.abs(gaps.left - gaps.right), `${width}: left gap ${gaps.left}px, right gap ${gaps.right}px`).toBeLessThanOrEqual(24);
+    }
+  });
+}
