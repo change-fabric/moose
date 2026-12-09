@@ -1,6 +1,7 @@
 package oauthas_test
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"strings"
@@ -202,5 +203,37 @@ func TestRegisterIsRateLimitedPerIP(t *testing.T) {
 	res.Body.Close()
 	if res.StatusCode != http.StatusTooManyRequests {
 		t.Fatalf("registration past the limit = %d, want 429", res.StatusCode)
+	}
+}
+
+// A repeat /authorize can replace the transaction between a poll's load and
+// its take. The poll completes the transaction it took, so the code carries
+// the replacement's state and PKCE challenge.
+func TestPollCompletesTheTransactionItTakes(t *testing.T) {
+	e := newEnv(t)
+	clientID := e.register()
+	b := e.browser()
+	_, first := pkce()
+	e.get(b, e.authorizeURL(authParams{clientID: clientID, redirect: claudeRedir, challenge: first, state: "one"}))
+	e.ap.approve(t, e.ap.last().id)
+	verifier, second := pkce()
+	e.beforeTake = func(hash string) {
+		ctx := context.Background()
+		old, err := e.st.TakeAuthTxn(ctx, hash, e.clock.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		old.State, old.CodeChallenge = "two", second
+		if err := e.st.PutAuthTxn(ctx, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, p := e.poll(b)
+	u, err := url.Parse(p.Redirect)
+	if err != nil || u.Query().Get("state") != "two" {
+		t.Fatalf("poll = %+v, want the replacement's state", p)
+	}
+	if status, tok := e.token(codeForm(clientID, claudeRedir, u.Query().Get("code"), verifier)); status != 200 || tok.Access == "" {
+		t.Fatalf("token with the replacement's verifier = %d %+v", status, tok)
 	}
 }

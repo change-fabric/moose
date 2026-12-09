@@ -189,6 +189,23 @@ type env struct {
 	logMu sync.Mutex
 	// guard is the workspace session guard dashboard login mints through.
 	guard *session.Guard
+	// beforeTake, when set, runs once just before the server takes an
+	// authorize transaction, to stage a race.
+	beforeTake func(hash string)
+}
+
+// hookStore lets a test act between a poll's load and its take.
+type hookStore struct {
+	store.Store
+	e *env
+}
+
+func (h hookStore) TakeAuthTxn(ctx context.Context, hash string, now time.Time) (store.AuthTxn, error) {
+	if f := h.e.beforeTake; f != nil {
+		h.e.beforeTake = nil
+		f(hash)
+	}
+	return h.Store.TakeAuthTxn(ctx, hash, now)
 }
 
 type lockedWriter struct {
@@ -235,7 +252,7 @@ func newEnvWith(t *testing.T, resources []oauthas.Resource) *env {
 	mgr.Now = e.clock.Now
 	e.guard = &session.Guard{Manager: mgr, Revocations: session.StoreRevocations{Store: st}, Insecure: true}
 	e.as, err = oauthas.New(oauthas.Deps{
-		Store: st, Seal: seal, Approver: e.ap, ReceiptKey: pub, RPID: testRPID, Owner: "pat",
+		Store: hookStore{st, e}, Seal: seal, Approver: e.ap, ReceiptKey: pub, RPID: testRPID, Owner: "pat",
 		BaseURL: e.base, InsecureCookies: true, Now: e.clock.Now, Resources: resources, Guard: e.guard,
 		Log: slog.New(slog.NewTextHandler(lockedWriter{e}, nil)),
 	})

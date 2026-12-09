@@ -305,11 +305,20 @@ func (s *Server) completeTxn(w http.ResponseWriter, r *http.Request, cookie, coo
 		writeJSON(w, http.StatusForbidden, pollResponse{Status: "rejected"})
 		return store.AuthTxn{}, false
 	}
-	if _, err := s.d.Store.TakeAuthTxn(ctx, hash, now); err != nil {
+	taken, err := s.d.Store.TakeAuthTxn(ctx, hash, now)
+	if err != nil {
 		// Another poll took it, or it expired.
 		writeJSON(w, http.StatusNotFound, pollResponse{Status: "unknown"})
 		return store.AuthTxn{}, false
 	}
+	// A repeat /authorize may have replaced the transaction since it was
+	// loaded above. Complete the one actually claimed, whose PKCE challenge
+	// and state are current, as long as it is still bound to this approval.
+	if taken.RequestID != txn.RequestID || taken.PayloadSHA256 != txn.PayloadSHA256 || taken.ClientID != txn.ClientID {
+		writeJSON(w, http.StatusForbidden, pollResponse{Status: "rejected"})
+		return store.AuthTxn{}, false
+	}
+	txn = taken
 	if _, err := s.d.Approver.Consume(ctx, txn.RequestID, "oauth:"+hash); err != nil {
 		s.d.Log.Warn("oauthas: consume approval", "err", err)
 		s.clearCookie(w, cookie, cookiePath)
