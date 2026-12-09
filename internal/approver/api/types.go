@@ -399,13 +399,19 @@ type CreateResponse struct {
 // executing, sent, failed, uncertain or expired. Seq is the ledger sequence
 // number of the transition (0 before a ledger row exists); a report older than
 // the stored one is ignored. Reason is a code, never message content. Reconcile
-// marks an operator reconcile of an uncertain send to failed.
+// marks an operator reconcile of an uncertain send to failed. Trust is what
+// enrollment did with each trust change of a sent email, the address as its
+// hash; it comes with a later sequence than the sent report it follows.
 type OutcomeBody struct {
-	State     string `json:"state"`
-	Seq       int64  `json:"seq"`
-	Reason    string `json:"reason,omitempty"`
-	Reconcile bool   `json:"reconcile,omitempty"`
+	State     string        `json:"state"`
+	Seq       int64         `json:"seq"`
+	Reason    string        `json:"reason,omitempty"`
+	Reconcile bool          `json:"reconcile,omitempty"`
+	Trust     []TrustResult `json:"trust,omitempty"`
 }
+
+// TrustResult is one trust change's enrollment result.
+type TrustResult = estore.TrustResult
 
 // OutcomeResponse answers an outcome report. Outcome is the state now stored.
 // Applied says the report changed it; Ignored says it lost to the stored state

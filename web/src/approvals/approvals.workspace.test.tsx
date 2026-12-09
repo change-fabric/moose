@@ -256,10 +256,47 @@ describe("history states", () => {
     expect(within(d).queryByText(/^Approve this/)).toBeNull();
     expect(within(d).queryByText(/Approving also/)).toBeNull();
     const g = within(d).getByRole("group", { name: "Trust change in this request" });
-    // A send does not prove the change applied (a blocked address is skipped), so it reads as requested.
+    // An older record has no reported results, so a send alone still reads as requested.
     expect(within(g).getByText("Trust change requested with this email")).toBeTruthy();
     expect(within(g).getByText("requested: trusted")).toBeTruthy();
     expect(within(g).queryByText(/now trusts/)).toBeNull();
+  });
+
+  it("shows the result moose reported for each address once the email was sent", async () => {
+    wide(true);
+    const e = entry("mail-single", {
+      n: 1,
+      outcome: "sent",
+      trust_applied: [
+        { address: "ok@elsewhere.example", result: "trusted" },
+        { address: "spam@elsewhere.example", result: "kept_blocked" },
+        { address: "broken@elsewhere.example", result: "failed" },
+      ],
+    });
+    if (e.view?.mail)
+      e.view.mail.trust_changes = ["ok", "spam", "broken"].map((n) => ({ address: `${n}@elsewhere.example`, to: "trusted" }));
+    await renderApprovals(makeServer([], [e]), "/approve/queue/history");
+    await screen.findByText(/Search covers/);
+    const g = within(detail()).getByRole("group", { name: "Trust change in this request" });
+    expect(within(g).getByText("Trust applied")).toBeTruthy();
+    expect(within(g).queryByText(/requested/)).toBeNull();
+    const items = within(g).getAllByRole("listitem").map((li) => li.textContent);
+    expect(items).toEqual([
+      "ok@elsewhere.example trusted",
+      "spam@elsewhere.example kept blocked",
+      "broken@elsewhere.example failed",
+    ]);
+  });
+
+  it("keeps the requested wording when a sent record has an empty result list", async () => {
+    wide(true);
+    const e = entry("mail-single", { n: 1, outcome: "sent", trust_applied: [] });
+    if (e.view?.mail) e.view.mail.trust_changes = [{ address: "bob@elsewhere.example", to: "trusted" }];
+    await renderApprovals(makeServer([], [e]), "/approve/queue/history");
+    await screen.findByText(/Search covers/);
+    const g = within(detail()).getByRole("group", { name: "Trust change in this request" });
+    expect(within(g).getByText("Trust change requested with this email")).toBeTruthy();
+    expect(within(g).queryByText("Trust applied")).toBeNull();
   });
 
   for (const [outcome, status, title, tag] of [

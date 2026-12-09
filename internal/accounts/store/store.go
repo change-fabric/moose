@@ -348,6 +348,9 @@ type SendRow struct {
 	// SweepDone is set once the sweeper has nothing more to do for the row, which
 	// takes it out of the sweep index.
 	SweepDone bool `json:"sweep_done,omitempty"`
+	// TrustResults says what enrollment did with each approved trust change
+	// once the send went out. Empty means none were recorded yet.
+	TrustResults []TrustResult `json:"trust_results,omitempty"`
 	// Hour is the cap bucket the claim was counted in (HourKey).
 	Hour    string    `json:"hour"`
 	Created time.Time `json:"created"`
@@ -616,6 +619,12 @@ type SendLedger interface {
 	// set in patch are written. A row that has a StagingID enters the sweep index
 	// until a patch sets SweepDone.
 	PatchSend(ctx context.Context, requestID, from, to string, patch SendPatch, now time.Time) (SendRow, error)
+	// RecordSendTrust stores the enrollment results on a sent row, once, and
+	// queues them for the approver in the same transaction under a new
+	// sequence: the sent outcome was queued before enrollment ran, and the
+	// approver ignores a repeat at the sequence it holds. ErrConflict when the
+	// row is not sent or already holds results.
+	RecordSendTrust(ctx context.Context, requestID string, results []TrustResult, now time.Time) (SendRow, error)
 	// ListSendSweep returns the rows with a staging draft the sweeper has not
 	// finished with: those to reconcile (submitted, unknown) and those whose
 	// staging draft may need cleaning (failed, sent). It reads the secondary

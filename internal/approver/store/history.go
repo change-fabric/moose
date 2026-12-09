@@ -128,6 +128,8 @@ type HistoryEntry struct {
 	DeniedAt      *time.Time `json:"denied_at,omitempty"`
 	ConsumedAt    *time.Time `json:"consumed_at,omitempty"`
 	OutcomeAt     *time.Time `json:"outcome_at,omitempty"`
+	// TrustResults are hashed per address, like the request row's.
+	TrustResults []estore.TrustResult `json:"trust_results,omitempty"`
 }
 
 func entryOf(r Request) HistoryEntry {
@@ -136,7 +138,7 @@ func entryOf(r Request) HistoryEntry {
 		ColorIndex: r.AccountColorIndex, Status: r.Status, Outcome: r.Outcome, OutcomeSeq: r.OutcomeSeq,
 		OutcomeReason: r.OutcomeReason, PayloadSHA256: r.PayloadSHA256, BatchID: r.BatchID,
 		Created: r.Created, Expires: r.Expires, FromConfirmed: r.FromConfirmedAt, ApprovedAt: r.ApprovedAt,
-		DeniedAt: r.DeniedAt, ConsumedAt: r.ConsumedAt, OutcomeAt: r.OutcomeAt,
+		DeniedAt: r.DeniedAt, ConsumedAt: r.ConsumedAt, OutcomeAt: r.OutcomeAt, TrustResults: r.TrustResults,
 	}
 }
 
@@ -308,6 +310,8 @@ type OutcomeReport struct {
 	Seq       int64
 	Reason    string
 	Reconcile bool
+	// Trust is only taken with a sent report.
+	Trust []estore.TrustResult
 }
 
 // OutcomeResult says what a report did. Applied is true when the stored
@@ -349,7 +353,14 @@ func (s *Store) ApplyOutcome(ctx context.Context, id string, rep OutcomeReport, 
 			res.Ignored = true
 			return r, nil, errNoWrite
 		case cur == rep.State:
-			return r, nil, errNoWrite // a repeat
+			// moose-email records trust results after the sent report, under a
+			// later sequence, so a sent report that adds them is not a repeat.
+			if !addsTrust(r, rep) {
+				return r, nil, errNoWrite
+			}
+			r.OutcomeSeq, r.TrustResults = rep.Seq, append([]estore.TrustResult(nil), rep.Trust...)
+			res.Applied = true
+			return r, nil, nil
 		case outcomeRank(cur) > 0: // a terminal state is stored
 			if rep.State == OutcomeExecuting {
 				res.Ignored = true
@@ -367,6 +378,9 @@ func (s *Store) ApplyOutcome(ctx context.Context, id string, rep OutcomeReport, 
 		}
 		t := now.UTC()
 		r.Outcome, r.OutcomeSeq, r.OutcomeReason, r.OutcomeAt = rep.State, rep.Seq, rep.Reason, &t
+		if rep.State == OutcomeSent && len(rep.Trust) > 0 {
+			r.TrustResults = append([]estore.TrustResult(nil), rep.Trust...)
+		}
 		res.Applied = true
 		return r, nil, nil
 	})
@@ -375,6 +389,10 @@ func (s *Store) ApplyOutcome(ctx context.Context, id string, rep OutcomeReport, 
 		err = nil
 	}
 	return res, err
+}
+
+func addsTrust(r Request, rep OutcomeReport) bool {
+	return rep.State == OutcomeSent && len(rep.Trust) > 0 && len(r.TrustResults) == 0 && rep.Seq > r.OutcomeSeq
 }
 
 // ---- migration of legacy request rows ----

@@ -495,7 +495,7 @@ func (s *Service) finish(ctx context.Context, ap store.Approval, a store.Account
 	var pl api.EmailSendPayload
 	_ = json.Unmarshal(ap.Payload, &pl)
 	if row.State == store.SendSent {
-		s.enroll(ctx, a, pl)
+		s.recordTrust(ctx, ap.ID, s.enroll(ctx, a, pl))
 	}
 	s.audit(ctx, a, toolSendStatus, ap.ID, pl.Recipients, ap.RFC822SHA256, row.State)
 	if _, err := s.Store.TransitionApproval(ctx, ap.ID, []string{store.ApprovalPending, store.ApprovalConsumed}, store.ApprovalConsumed, true); err != nil {
@@ -504,18 +504,25 @@ func (s *Service) finish(ctx context.Context, ap store.Approval, a store.Account
 }
 
 // enroll applies the trust changes the approval carried and records every other
-// recipient as known (the account has now written to them).
-func (s *Service) enroll(ctx context.Context, a store.Account, pl api.EmailSendPayload) {
+// recipient as known (the account has now written to them). It returns what
+// happened to each trust change, so the approver can show the real result.
+func (s *Service) enroll(ctx context.Context, a store.Account, pl api.EmailSendPayload) []store.TrustResult {
 	changed := map[string]bool{}
+	var results []store.TrustResult
 	for _, c := range pl.TrustChanges {
 		addr := strings.ToLower(c.Address)
+		if changed[addr] {
+			continue
+		}
 		changed[addr] = true
+		res := store.TrustResult{AddressSHA256: store.AddressSHA256(addr), Result: store.TrustResultTrusted}
 		if cur, err := s.Store.GetContact(ctx, a.ID, addr); err == nil && cur.Trust == store.TrustBlocked {
-			continue // a block set since the request still wins
-		}
-		if err := s.Store.PutContact(ctx, store.Contact{AccountID: a.ID, Address: addr, Trust: store.TrustTrusted, Updated: s.now()}); err != nil {
+			res.Result = store.TrustResultKeptBlocked // a block set since the request still wins
+		} else if err := s.Store.PutContact(ctx, store.Contact{AccountID: a.ID, Address: addr, Trust: store.TrustTrusted, Updated: s.now()}); err != nil {
 			s.logf("enroll contact", "err", err.Error())
+			res.Result = store.TrustResultFailed
 		}
+		results = append(results, res)
 	}
 	for _, r := range pl.Recipients {
 		addr := strings.ToLower(r)
@@ -525,6 +532,19 @@ func (s *Service) enroll(ctx context.Context, a store.Account, pl api.EmailSendP
 		if _, err := s.Store.GetContact(ctx, a.ID, addr); errors.Is(err, store.ErrNotFound) {
 			_ = s.Store.PutContact(ctx, store.Contact{AccountID: a.ID, Address: addr, Trust: store.TrustKnown, Updated: s.now()})
 		}
+	}
+	return results
+}
+
+// recordTrust writes the enrollment results to the ledger, which queues them
+// for the approver. A second finish of the same send finds them recorded and
+// changes nothing.
+func (s *Service) recordTrust(ctx context.Context, requestID string, results []store.TrustResult) {
+	if len(results) == 0 {
+		return
+	}
+	if _, err := s.Store.RecordSendTrust(ctx, requestID, results, s.now()); err != nil && !errors.Is(err, store.ErrConflict) {
+		s.logf("record trust results", "request", requestID, "err", err.Error())
 	}
 }
 

@@ -93,7 +93,7 @@ func permanent(err error) bool {
 // push sends one row. It returns whether the row is finished (pushed, or
 // dropped as permanent) and the error to log.
 func (r *Runner) push(ctx context.Context, row store.OutboxRow) (done bool, err error) {
-	_, err = r.Push.PushOutcome(ctx, row.RequestID, api.OutcomeBody{State: row.State, Seq: row.Seq, Reason: row.Reason, Reconcile: row.Reconcile})
+	_, err = r.Push.PushOutcome(ctx, row.RequestID, api.OutcomeBody{State: row.State, Seq: row.Seq, Reason: row.Reason, Reconcile: row.Reconcile, Trust: row.Trust})
 	switch {
 	case err == nil:
 		return true, nil

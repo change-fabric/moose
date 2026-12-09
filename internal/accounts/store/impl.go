@@ -866,6 +866,25 @@ func (s *impl) FailSend(ctx context.Context, requestID, from string, now time.Ti
 	return fmt.Errorf("%w: too much contention on send %s", ErrConflict, requestID)
 }
 
+func (s *impl) RecordSendTrust(ctx context.Context, requestID string, results []TrustResult, now time.Time) (SendRow, error) {
+	if len(results) == 0 {
+		return SendRow{}, errors.New("emailstore: no trust results to record")
+	}
+	return modifyWith(ctx, s.b, sendPK(requestID), "META", func(r *SendRow) error {
+		if r.State != SendSent {
+			return fmt.Errorf("%w: ledger row is %s, not %s", ErrConflict, r.State, SendSent)
+		}
+		if len(r.TrustResults) > 0 {
+			return fmt.Errorf("%w: trust results already recorded", ErrConflict)
+		}
+		r.TrustResults, r.Updated = append([]TrustResult(nil), results...), now.UTC()
+		r.Seq++
+		return nil
+	}, func(r SendRow) []Op {
+		return []Op{outboxPut(OutboxRow{RequestID: r.RequestID, Seq: r.Seq, State: PushSent, Reason: r.State, Trust: r.TrustResults, Next: r.Updated, Created: r.Updated}, Cond{})}
+	})
+}
+
 const sendSweepIndex = "SENDSWEEP"
 
 func (s *impl) PatchSend(ctx context.Context, requestID, from, to string, patch SendPatch, now time.Time) (SendRow, error) {

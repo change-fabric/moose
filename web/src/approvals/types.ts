@@ -172,9 +172,16 @@ export interface HistoryEntry {
   denied_at?: string;
   consumed_at?: string;
   outcome_at?: string;
+  /** What moose did with each trust change once the email was sent. Absent on older records. */
+  trust_applied?: TrustApplied[];
   content_until: string;
   content_available: boolean;
   view?: ApprovalView;
+}
+
+export interface TrustApplied {
+  address: string;
+  result: "trusted" | "kept_blocked" | "failed";
 }
 
 export interface HistoryPage {

@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef } from "react";
 import { Swatch } from "../accounts/Swatch";
 import { WarningIcon } from "./icons";
 import { paintOf } from "./model";
-import type { ApprovalView, Calendar, Mail, Recipient, Segment, Warning } from "./types";
+import type { ApprovalView, Calendar, Mail, Recipient, Segment, TrustApplied, Warning } from "./types";
 
 // Account tint: the derived colors go through the CSSOM, never a style
 // attribute (the page's CSP forbids inline styles), and the server derived them
@@ -92,24 +92,32 @@ function Who({ label, list }: { label: string; list?: Recipient[] }) {
 }
 
 // TrustOutcome is what a History record can say about its trust change:
-// requested (the email was sent; moose applies it then, skipping blocked
-// addresses), not_applied (confirmed not sent: failed, denied or expired) or
-// unconfirmed (the send's outcome is not known yet).
-export type TrustOutcome = "requested" | "not_applied" | "unconfirmed";
+// applied (moose reported each address's result), requested (sent, but the
+// record predates those reports), not_applied (confirmed not sent: failed,
+// denied or expired) or unconfirmed (the send's outcome is not known yet).
+export type TrustOutcome = "applied" | "requested" | "not_applied" | "unconfirmed";
 
 const trustTitle: Record<TrustOutcome, string> = {
+  applied: "Trust applied",
   requested: "Trust change requested with this email",
   not_applied: "Trust change not applied",
   unconfirmed: "Trust change waiting on the send's outcome",
 };
 const trustHint: Record<TrustOutcome, string> = {
+  applied: "What moose did after the email was sent. An address you blocked stays blocked.",
   requested: "moose applies it after the send. An address you blocked stays blocked.",
   not_applied: "moose applies a trust change only when the email is sent, and this one was not.",
   unconfirmed: "moose applies it only if the email was sent, and that is not confirmed yet.",
 };
 
-export function MailBody({ mail, label, record, trust }: { mail: Mail; label?: string; record?: boolean; trust?: TrustOutcome }) {
-  const t: TrustOutcome = trust ?? "unconfirmed";
+const resultLabel: Record<TrustApplied["result"], string> = {
+  trusted: "trusted",
+  kept_blocked: "kept blocked",
+  failed: "failed",
+};
+
+export function MailBody({ mail, label, record, trust, applied }: { mail: Mail; label?: string; record?: boolean; trust?: TrustOutcome; applied?: TrustApplied[] }) {
+  const t: TrustOutcome = trust === "applied" && !applied?.length ? "requested" : (trust ?? "unconfirmed");
   return (
     <section className="mail" aria-label={label ?? "Email"}>
       <dl className="meta">
@@ -136,6 +144,15 @@ export function MailBody({ mail, label, record, trust }: { mail: Mail; label?: s
           </p>
           {!record && <p className="hint">Approving also marks these as trusted contacts, so they are no longer flagged as new. Every send still needs your approval.</p>}
           {record && <p className="hint">{trustHint[t]}</p>}
+          {record && t === "applied" ? (
+            <ul className="plain">
+              {(applied ?? []).map((a) => (
+                <li key={a.address}>
+                  <span className="addr-text">{a.address}</span> <span className="tag">{resultLabel[a.result] ?? a.result}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
           <ul className="plain">
             {mail.trust_changes.map((c) => (
               <li key={c.address}>
@@ -143,6 +160,7 @@ export function MailBody({ mail, label, record, trust }: { mail: Mail; label?: s
               </li>
             ))}
           </ul>
+          )}
         </div>
       )}
       <div className="body-text" aria-label="Message body">
@@ -204,6 +222,8 @@ interface Props {
   record?: boolean;
   /** For a record: what it can say about its trust change. */
   trust?: TrustOutcome;
+  /** For a record: each trust change's result, when moose reported them. */
+  applied?: TrustApplied[];
 }
 
 // ViewBody renders one ApprovalView in full: the sending account (the loudest
@@ -216,7 +236,7 @@ export function recordHeading(title: string): string {
   return m ? `${(m[1] ?? "").toUpperCase()}${m[2] ?? ""} request` : `${title} request`;
 }
 
-export function ViewBody({ view, onRendered, ack, headingLevel = 2, record, trust }: Props) {
+export function ViewBody({ view, onRendered, ack, headingLevel = 2, record, trust, applied }: Props) {
   const H = `h${headingLevel}` as "h2" | "h3";
   const ackId = useId();
   const from = view.from;
@@ -256,7 +276,7 @@ export function ViewBody({ view, onRendered, ack, headingLevel = 2, record, trus
           <span>I compared these addresses and this is the account I mean to use.</span>
         </label>
       )}
-      {view.mail && !view.items && <MailBody mail={view.mail} record={record} trust={trust} label={view.mail.subject ? `Email: ${view.mail.subject}` : undefined} />}
+      {view.mail && !view.items && <MailBody mail={view.mail} record={record} trust={trust} applied={applied} label={view.mail.subject ? `Email: ${view.mail.subject}` : undefined} />}
       {view.calendar && <CalendarBody cal={view.calendar} />}
       {view.trust && (
         <section aria-label="Contacts to trust">

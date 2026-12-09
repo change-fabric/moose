@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	estore "github.com/change-fabric/moose/internal/accounts/store"
 	"github.com/change-fabric/moose/internal/approver/receipt"
 	"github.com/change-fabric/moose/internal/approver/store"
 )
@@ -373,6 +374,25 @@ func (s *Server) consume(w http.ResponseWriter, r *http.Request) {
 // maxReason bounds the reason code of an outcome report.
 const maxReason = 64
 
+// maxTrust bounds the trust results of one report, so a bad caller cannot
+// grow the request row without limit.
+const maxTrust = 100
+
+func validTrust(in OutcomeBody) bool {
+	if len(in.Trust) == 0 {
+		return true
+	}
+	if in.State != store.OutcomeSent || len(in.Trust) > maxTrust {
+		return false
+	}
+	for _, t := range in.Trust {
+		if !sha256Hex.MatchString(t.AddressSHA256) || !estore.ValidTrustResult(t.Result) {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Server) outcome(w http.ResponseWriter, r *http.Request) {
 	var in OutcomeBody
 	dec := json.NewDecoder(r.Body)
@@ -385,8 +405,12 @@ func (s *Server) outcome(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusUnprocessableEntity, "invalid_outcome", "state must be executing, sent, failed, uncertain or expired, seq at least 0, reason at most 64 characters")
 		return
 	}
+	if !validTrust(in) {
+		fail(w, http.StatusUnprocessableEntity, "invalid_outcome", "trust results come only with sent, at most 100, each a sha256 address hash and trusted, kept_blocked or failed")
+		return
+	}
 	id := r.PathValue("id")
-	res, err := s.Store.ApplyOutcome(r.Context(), id, store.OutcomeReport{State: in.State, Seq: in.Seq, Reason: in.Reason, Reconcile: in.Reconcile}, s.now())
+	res, err := s.Store.ApplyOutcome(r.Context(), id, store.OutcomeReport{State: in.State, Seq: in.Seq, Reason: in.Reason, Reconcile: in.Reconcile, Trust: in.Trust}, s.now())
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		fail(w, http.StatusNotFound, "not_found", "")
