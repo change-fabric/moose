@@ -1327,3 +1327,83 @@ func TestOutcomeOlderSeqIgnored(t *testing.T) {
 		}
 	})
 }
+
+func trustReport(t *testing.T, e env, id string, seq int64, trust []estore.TrustResult) store.OutcomeResult {
+	t.Helper()
+	res, err := e.st.ApplyOutcome(context.Background(), id, store.OutcomeReport{State: store.OutcomeSent, Seq: seq, Reason: "sent", Trust: trust}, e.clk.now())
+	if err != nil {
+		t.Fatalf("sent with trust seq %d: %v", seq, err)
+	}
+	return res
+}
+
+var someTrust = []estore.TrustResult{
+	{AddressSHA256: estore.AddressSHA256("a@x.org"), Result: estore.TrustResultTrusted},
+	{AddressSHA256: estore.AddressSHA256("b@x.org"), Result: estore.TrustResultKeptBlocked},
+	{AddressSHA256: estore.AddressSHA256("c@x.org"), Result: estore.TrustResultFailed},
+}
+
+func historyTrust(t *testing.T, e env, id string) []estore.TrustResult {
+	t.Helper()
+	hist, err := e.st.History(context.Background(), "pat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range hist {
+		if h.ID == id {
+			return h.TrustResults
+		}
+	}
+	t.Fatalf("no history entry for %s", id)
+	return nil
+}
+
+func TestOutcomeTrustResultsAfterSentAreStoredNotDroppedAsARepeat(t *testing.T) {
+	backends(t, func(t *testing.T, e env) {
+		approved(t, e, "apr_1")
+		report(t, e, "apr_1", store.OutcomeExecuting, 1, false)
+		report(t, e, "apr_1", store.OutcomeSent, 2, false)
+		r := trustReport(t, e, "apr_1", 3, someTrust)
+		if !r.Applied || r.Request.Outcome != store.OutcomeSent || r.Request.OutcomeSeq != 3 {
+			t.Fatalf("sent with results after sent = %+v, want applied", r)
+		}
+		got, err := e.st.GetRequest(context.Background(), "apr_1")
+		if err != nil || len(got.TrustResults) != 3 || got.TrustResults[1] != someTrust[1] {
+			t.Fatalf("request = %+v, %v", got.TrustResults, err)
+		}
+		if h := historyTrust(t, e, "apr_1"); len(h) != 3 || h[2] != someTrust[2] {
+			t.Fatalf("history results = %+v", h)
+		}
+		if again := trustReport(t, e, "apr_1", 3, someTrust); again.Applied || again.Ignored {
+			t.Errorf("a retried results report = %+v, want a quiet repeat", again)
+		}
+	})
+}
+
+// The sweeper can push the results row before the plain sent row. The later
+// sequence wins and the stale sent report must not clear the results.
+func TestOutcomeTrustResultsSurviveAStaleSentReport(t *testing.T) {
+	backends(t, func(t *testing.T, e env) {
+		approved(t, e, "apr_1")
+		report(t, e, "apr_1", store.OutcomeExecuting, 1, false)
+		if r := trustReport(t, e, "apr_1", 3, someTrust); !r.Applied || r.Request.Outcome != store.OutcomeSent {
+			t.Fatalf("results first = %+v", r)
+		}
+		if r := report(t, e, "apr_1", store.OutcomeSent, 2, false); r.Applied || !r.Ignored {
+			t.Fatalf("stale sent = %+v, want ignored", r)
+		}
+		if h := historyTrust(t, e, "apr_1"); len(h) != 3 {
+			t.Fatalf("history results after a stale report = %+v", h)
+		}
+	})
+}
+
+func TestOutcomeWithoutTrustLeavesResultsEmpty(t *testing.T) {
+	backends(t, func(t *testing.T, e env) {
+		approved(t, e, "apr_1")
+		report(t, e, "apr_1", store.OutcomeSent, 2, false)
+		if h := historyTrust(t, e, "apr_1"); len(h) != 0 {
+			t.Fatalf("results = %+v, want none", h)
+		}
+	})
+}

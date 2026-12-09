@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -1224,6 +1225,44 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		}
 		if _, err := s.AdvanceSend(ctx, "nope", store.SendClaimed, store.SendDispatching, "", now); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("missing row err = %v", err)
+		}
+	})
+
+	t.Run("RecordSendTrustRoundTripsOnceOnASentRow", func(t *testing.T) {
+		s := newStore(t)
+		must(t, s.ClaimSend(ctx, claim("r1", "acc_1", now), 5))
+		results := []store.TrustResult{
+			{AddressSHA256: store.AddressSHA256("a@x.org"), Result: store.TrustResultTrusted},
+			{AddressSHA256: store.AddressSHA256("b@x.org"), Result: store.TrustResultKeptBlocked},
+			{AddressSHA256: store.AddressSHA256("c@x.org"), Result: store.TrustResultFailed},
+		}
+		if _, err := s.RecordSendTrust(ctx, "r1", results, now); !errors.Is(err, store.ErrConflict) {
+			t.Fatalf("results on a claimed row err = %v, want ErrConflict", err)
+		}
+		_, err := s.AdvanceSend(ctx, "r1", store.SendClaimed, store.SendDispatching, "", now)
+		must(t, err)
+		sent, err := s.AdvanceSend(ctx, "r1", store.SendDispatching, store.SendSent, "m1", now)
+		must(t, err)
+		row, err := s.RecordSendTrust(ctx, "r1", results, now)
+		must(t, err)
+		if row.Seq != sent.Seq+1 {
+			t.Errorf("seq = %d, want %d: the results need a sequence the approver has not seen", row.Seq, sent.Seq+1)
+		}
+		got, err := s.GetSend(ctx, "r1")
+		must(t, err)
+		if got.State != store.SendSent || !reflect.DeepEqual(got.TrustResults, results) {
+			t.Fatalf("row = %+v", got)
+		}
+		ob, err := s.GetOutbox(ctx, "r1", row.Seq)
+		must(t, err)
+		if ob.State != store.PushSent || !reflect.DeepEqual(ob.Trust, results) {
+			t.Fatalf("outbox row = %+v", ob)
+		}
+		if _, err := s.RecordSendTrust(ctx, "r1", results[:1], now); !errors.Is(err, store.ErrConflict) {
+			t.Fatalf("a second record err = %v, want ErrConflict", err)
+		}
+		if again, _ := s.GetSend(ctx, "r1"); again.Seq != row.Seq || len(again.TrustResults) != 3 {
+			t.Fatalf("a second record changed the row: %+v", again)
 		}
 	})
 

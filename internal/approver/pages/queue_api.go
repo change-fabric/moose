@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	estore "github.com/change-fabric/moose/internal/accounts/store"
 	"github.com/change-fabric/moose/internal/approver/api"
 	"github.com/change-fabric/moose/internal/approver/receipt"
 	"github.com/change-fabric/moose/internal/approver/store"
@@ -168,6 +169,35 @@ type historyItem struct {
 	ContentUntil     time.Time          `json:"content_until"`
 	ContentAvailable bool               `json:"content_available"`
 	View             *view.ApprovalView `json:"view,omitempty"`
+	// TrustApplied names each trust change's result. The stored results are
+	// hashed, so the addresses come from the sealed content and the list is
+	// only there while that content is.
+	TrustApplied []trustApplied `json:"trust_applied,omitempty"`
+	// TrustResults shadows the embedded entry's hashed results so the browser
+	// never receives them; it is always nil.
+	TrustResults *struct{} `json:"trust_results,omitempty"`
+}
+
+type trustApplied struct {
+	Address string `json:"address"`
+	Result  string `json:"result,omitempty"`
+}
+
+// trustAppliedOf lists every trust change of the view with its stored result.
+// A change no result matched keeps an empty result rather than a guessed one.
+func trustAppliedOf(v *view.ApprovalView, results []estore.TrustResult) []trustApplied {
+	if v == nil || v.Mail == nil || len(results) == 0 {
+		return nil
+	}
+	by := make(map[string]string, len(results))
+	for _, r := range results {
+		by[r.AddressSHA256] = r.Result
+	}
+	var out []trustApplied
+	for _, c := range v.Mail.TrustChanges {
+		out = append(out, trustApplied{Address: c.Address, Result: by[estore.AddressSHA256(c.Address)]})
+	}
+	return out
 }
 
 func (s *Server) historyItem(r *http.Request, e store.HistoryEntry, now time.Time) (historyItem, error) {
@@ -195,6 +225,7 @@ func (s *Server) historyItem(r *http.Request, e store.HistoryEntry, now time.Tim
 		return it, err
 	}
 	it.View, it.ContentAvailable = v, true
+	it.TrustApplied = trustAppliedOf(v, e.TrustResults)
 	return it, nil
 }
 

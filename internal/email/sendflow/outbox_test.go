@@ -56,15 +56,15 @@ func TestSendPushesOutcomesInline(t *testing.T) {
 	if out := r.status(id); out.Status != store.SendSent {
 		t.Fatalf("status = %+v", out)
 	}
-	if got := p.summary(); got != "executing/1 sent/2" {
-		t.Fatalf("pushed %q, want executing at sequence 1 then sent at 2", got)
+	if got := p.summary(); got != "executing/1 sent/2 sent/3" {
+		t.Fatalf("pushed %q, want executing at 1, sent at 2, then sent with the trust results at 3", got)
 	}
 	if rows, _ := r.st.ListOutbox(ctx); len(rows) != 0 {
 		t.Fatalf("pushed rows were not deleted: %+v", rows)
 	}
 	// A replay of the terminal status pushes nothing again.
 	r.status(id)
-	if got := p.summary(); got != "executing/1 sent/2" {
+	if got := p.summary(); got != "executing/1 sent/2 sent/3" {
 		t.Fatalf("a replay pushed %q", got)
 	}
 }
@@ -79,16 +79,16 @@ func TestSendNeverWaitsOnAFailingApproverAndTheSweeperCatchesUp(t *testing.T) {
 		t.Fatalf("a failing approver changed the send: %+v, sent %d", out, len(r.prov.SentMessages()))
 	}
 	rows, _ := r.st.ListOutbox(ctx)
-	if len(rows) != 2 {
-		t.Fatalf("outbox = %+v, want the two outcomes waiting", rows)
+	if len(rows) != 3 {
+		t.Fatalf("outbox = %+v, want the three outcomes waiting", rows)
 	}
 	p.err = nil
 	r.clk.Advance(time.Hour)
 	rep, err := run.Sweep(ctx)
-	if err != nil || rep.Pushed != 2 {
+	if err != nil || rep.Pushed != 3 {
 		t.Fatalf("sweep = %+v, %v", rep, err)
 	}
-	if got := p.summary(); got != "executing/1 sent/2" {
+	if got := p.summary(); got != "executing/1 sent/2 sent/3" {
 		t.Fatalf("pushed %q", got)
 	}
 }
@@ -113,7 +113,7 @@ func TestEarlyRefusalsAreReportedAsFailed(t *testing.T) {
 	if out := r.status(id); out.Status != store.SendSent {
 		t.Fatalf("after re-enable: %+v", out)
 	}
-	if got := p.summary(); got != "failed/0 executing/1 sent/2" {
+	if got := p.summary(); got != "failed/0 executing/1 sent/2 sent/3" {
 		t.Fatalf("pushed %q", got)
 	}
 }

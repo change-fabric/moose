@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -199,10 +200,14 @@ func TestOutboxHoldsNoPayload(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Trust results name the recipient only by hash.
+	if _, err := st.RecordSendTrust(ctx, "apr_1", []store.TrustResult{{AddressSHA256: store.AddressSHA256(marker), Result: store.TrustResultTrusted}}, t0); err != nil {
+		t.Fatal(err)
+	}
 	if err := st.EnqueueOutcome(ctx, store.OutboxRow{RequestID: "apr_9", Seq: 0, State: store.PushFailed, Reason: "rate_limited"}, t0); err != nil {
 		t.Fatal(err)
 	}
-	allowed := map[string]bool{"request_id": true, "seq": true, "state": true, "reason": true, "reconcile": true, "attempts": true, "next": true, "created": true, "alarmed": true}
+	allowed := map[string]bool{"request_id": true, "seq": true, "state": true, "reason": true, "reconcile": true, "attempts": true, "next": true, "created": true, "alarmed": true, "trust": true}
 	seen := 0
 	if err := b.Scan(ctx, "OUTBOX#", func(it store.Item) error {
 		seen++
@@ -215,15 +220,15 @@ func TestOutboxHoldsNoPayload(t *testing.T) {
 		}
 		for k := range row {
 			if !allowed[k] {
-				t.Errorf("%s has the field %q, which is not ids, state, seq, retry state or a reason code", it.PK, k)
+				t.Errorf("%s has the field %q, which is not ids, state, seq, retry state, a reason code or hashed trust results", it.PK, k)
 			}
 		}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if seen != 3 {
-		t.Fatalf("saw %d outbox rows, want 3", seen)
+	if seen != 4 {
+		t.Fatalf("saw %d outbox rows, want 4", seen)
 	}
 }
 
@@ -285,6 +290,32 @@ func TestDrainPushesInOrderAndDeletesRows(t *testing.T) {
 	r.Drain(ctx, "apr_1", 2) // nothing left: a no-op
 	if len(p.got) != 2 {
 		t.Fatalf("a second drain pushed again: %v", p.states())
+	}
+}
+
+func TestDrainCarriesTrustResultsInTheOutcomeBody(t *testing.T) {
+	st, _ := newStore(t)
+	ledger(t, st, "apr_1")
+	results := []store.TrustResult{
+		{AddressSHA256: store.AddressSHA256("a@x.org"), Result: store.TrustResultTrusted},
+		{AddressSHA256: store.AddressSHA256("b@x.org"), Result: store.TrustResultKeptBlocked},
+	}
+	row, err := st.RecordSendTrust(ctx, "apr_1", results, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &fakePush{}
+	r := &outbox.Runner{Store: st, Push: p, Now: func() time.Time { return t0 }}
+	r.Drain(ctx, "apr_1", row.Seq)
+	if len(p.got) != 3 {
+		t.Fatalf("pushed %+v, want executing, sent, then sent with results", p.got)
+	}
+	if len(p.got[1].Trust) != 0 {
+		t.Errorf("the plain sent report carried results: %+v", p.got[1])
+	}
+	last := p.got[2]
+	if last.State != store.PushSent || last.Seq != row.Seq || !reflect.DeepEqual(last.Trust, results) {
+		t.Fatalf("last push = %+v, want sent at %d with %+v", last, row.Seq, results)
 	}
 }
 

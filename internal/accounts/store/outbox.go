@@ -2,8 +2,11 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -44,13 +47,42 @@ type OutboxRow struct {
 	Reason    string `json:"reason,omitempty"`
 	// Reconcile marks an operator's decision on an unknown send or event, the
 	// only way uncertain moves to failed at the approver.
-	Reconcile bool      `json:"reconcile,omitempty"`
-	Attempts  int       `json:"attempts,omitempty"`
-	Next      time.Time `json:"next"`
-	Created   time.Time `json:"created"`
+	Reconcile bool `json:"reconcile,omitempty"`
+	// Trust carries the enrollment results of a sent email.
+	Trust    []TrustResult `json:"trust,omitempty"`
+	Attempts int           `json:"attempts,omitempty"`
+	Next     time.Time     `json:"next"`
+	Created  time.Time     `json:"created"`
 	// Alarmed is set once the operator alarm was raised for the row, so it is
 	// raised once.
 	Alarmed bool `json:"alarmed,omitempty"`
+}
+
+// Results enrollment records for one approved trust change.
+const (
+	TrustResultTrusted     = "trusted"
+	TrustResultKeptBlocked = "kept_blocked"
+	TrustResultFailed      = "failed"
+)
+
+// TrustResult is what enrollment did with one trust change. The address is
+// kept only as its hash so the ledger, the outbox and the approver's metadata
+// hold no recipient address; the approver matches it against the sealed
+// content it already holds.
+type TrustResult struct {
+	AddressSHA256 string `json:"address_sha256"`
+	Result        string `json:"result"`
+}
+
+// AddressSHA256 is the hex sha256 of an address, lowercased and trimmed.
+func AddressSHA256(addr string) string {
+	sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(addr))))
+	return hex.EncodeToString(sum[:])
+}
+
+// ValidTrustResult reports whether r is a result enrollment records.
+func ValidTrustResult(r string) bool {
+	return r == TrustResultTrusted || r == TrustResultKeptBlocked || r == TrustResultFailed
 }
 
 // Outbox is the durable queue of outcomes to push.

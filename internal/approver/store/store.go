@@ -121,6 +121,9 @@ type Request struct {
 	OutcomeSeq    int64      `json:"outcome_seq,omitempty"`
 	OutcomeReason string     `json:"outcome_reason,omitempty"`
 	OutcomeAt     *time.Time `json:"outcome_at,omitempty"`
+	// TrustResults is what enrollment did with each trust change of a sent
+	// email. Addresses are hashed, so the row still holds no recipient.
+	TrustResults []estore.TrustResult `json:"trust_results,omitempty"`
 }
 
 // Open reports whether the request still counts as outstanding.
