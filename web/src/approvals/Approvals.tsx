@@ -457,7 +457,7 @@ export function Approvals() {
             )}
           </div>
           {view && picked.length > 0 && (
-            <p className="bar-note" role="status">
+            <p className="bar-note">
               {picked.length} selected. Review them from the list, or clear the selection to decide this one.
             </p>
           )}
