@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 840" width="880" height="840" role="img" aria-labelledby="t d" data-diagram-type="sequence">
+  <title id="t">Approved email send sequence</title>
+  <desc id="d">Claude calls email_request_send; moose-email reads the draft's RFC822 bytes from Gmail, creates an approval request in moose-approver, and returns the request id and approval URL. The owner approves in the browser with a passkey whose challenge is bound to the payload sha256, and moose-approver signs a receipt with KMS. Claude then polls email_send_status, and that call does the dispatch: moose-email fetches the status and receipt, verifies it and claims the send ledger, consumes the approval, sends the stored bytes through Gmail, pushes the outcome to the approver history, and answers Claude with the sent state.</desc>
+  <style>
+    svg { --bg: #F8F8FA; --surface: #FFFFFF; --ink: #282732; --muted: #62616D; --soft: #62616D; --line: #62616D; --rule: #DDDDE5; --accent: #714C8C; --link: #714C8C; --accent-tint: #EBE7EF; }
+    @media (prefers-color-scheme: dark) {
+      svg { --bg: #18191D; --surface: #22242A; --ink: #ECECF1; --muted: #B2B1BC; --soft: #B2B1BC; --line: #B2B1BC; --rule: #41434D; --accent: #B690CE; --link: #B690CE; --accent-tint: #2E2A36; }
+    }
+    .bg { fill: var(--bg); }
+    .node > rect { fill: var(--surface); stroke: var(--ink); stroke-width: 1; }
+    .node.ext > rect { fill: var(--bg); stroke: var(--rule); stroke-width: 1; stroke-dasharray: 4 3; }
+    .label { fill: var(--ink); font-weight: 600; font-family: Geist, Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", "Noto Sans CJK SC", "Noto Sans CJK JP", sans-serif; }
+    .sub { fill: var(--muted); font-family: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "Noto Sans Mono CJK SC", monospace; }
+    .edge { fill: none; stroke: var(--line); stroke-width: 1.2; }
+    .edge.focus { stroke: var(--accent); stroke-width: 1.5; }
+    .edge.reply { stroke: var(--muted); stroke-dasharray: 5 4; }
+    .lifeline { stroke: var(--line); stroke-width: 1; stroke-dasharray: 4 4; }
+    .note { fill: var(--muted); font-family: Geist, Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", "Noto Sans CJK SC", "Noto Sans CJK JP", sans-serif; }
+    .note.focus { fill: var(--accent); }
+    .legend line { stroke: var(--rule); stroke-width: 1; }
+    .legend text { fill: var(--soft); font-family: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "Noto Sans Mono CJK SC", monospace; }
+    .legend path { fill: none; stroke: var(--line); stroke-width: 1.2; }
+    .legend path.focus { stroke: var(--accent); stroke-width: 1.5; }
+    .legend path.reply { stroke: var(--muted); stroke-dasharray: 5 4; }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#62616D"/></marker>
+    <marker id="arrow-accent" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#714C8C"/></marker>
+    <marker id="arrow-link" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#714C8C"/></marker>
+    <marker id="arrow-soft" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#62616D"/></marker>
+  </defs>
+  <rect class="bg" x="0" y="0" width="880" height="840" fill="#F8F8FA"/>
+
+  <g class="node" data-id="claude">
+    <rect x="24" y="40" width="128" height="64" rx="6"/>
+    <text class="label" x="88" y="66.9" font-size="14" text-anchor="middle">Claude</text>
+    <text class="sub" x="88" y="86.9" font-size="12" text-anchor="middle">MCP client</text>
+  </g>
+  <g class="node" data-id="email">
+    <rect x="200" y="40" width="128" height="64" rx="6"/>
+    <text class="label" x="264" y="66.9" font-size="14" text-anchor="middle">moose-email</text>
+    <text class="sub" x="264" y="86.9" font-size="12" text-anchor="middle">sendflow</text>
+  </g>
+  <g class="node" data-id="approver">
+    <rect x="376" y="40" width="128" height="64" rx="6"/>
+    <text class="label" x="440" y="66.9" font-size="14" text-anchor="middle">Approver</text>
+    <text class="sub" x="440" y="86.9" font-size="12" text-anchor="middle">moose-approver</text>
+  </g>
+  <g class="node" data-id="owner">
+    <rect x="552" y="40" width="128" height="64" rx="6"/>
+    <text class="label" x="616" y="66.9" font-size="14" text-anchor="middle">Owner</text>
+    <text class="sub" x="616" y="86.9" font-size="12" text-anchor="middle">browser</text>
+  </g>
+  <g class="node ext" data-id="google">
+    <rect x="728" y="40" width="128" height="64" rx="6"/>
+    <text class="label" x="792" y="66.9" font-size="14" text-anchor="middle">Google</text>
+    <text class="sub" x="792" y="86.9" font-size="12" text-anchor="middle">Gmail API</text>
+  </g>
+
+  <line class="lifeline" x1="88" y1="104" x2="88" y2="752"/>
+  <line class="lifeline" x1="264" y1="104" x2="264" y2="752"/>
+  <line class="lifeline" x1="440" y1="104" x2="440" y2="752"/>
+  <line class="lifeline" x1="616" y1="104" x2="616" y2="752"/>
+  <line class="lifeline" x1="792" y1="104" x2="792" y2="752"/>
+
+  <text class="note" x="176" y="142" font-size="12" text-anchor="middle">email_request_send</text>
+  <path class="edge" data-from="claude" data-to="email" d="M88 152 H264" marker-end="url(#arrow)"/>
+  <text class="note" x="528" y="190" font-size="12" text-anchor="middle">read draft RFC822</text>
+  <path class="edge" data-from="email" data-to="google" d="M264 200 H792" marker-end="url(#arrow)"/>
+  <text class="note" x="352" y="238" font-size="12" text-anchor="middle">POST /requests</text>
+  <path class="edge" data-from="email" data-to="approver" d="M264 248 H440" marker-end="url(#arrow)"/>
+  <text class="note" x="176" y="286" font-size="12" text-anchor="middle">request_id, approval_url</text>
+  <path class="edge reply" data-from="email" data-to="claude" d="M264 296 H88" marker-end="url(#arrow-soft)"/>
+  <text class="note focus" x="528" y="334" font-size="12" text-anchor="middle">passkey on payload sha256</text>
+  <path class="edge focus" data-from="owner" data-to="approver" d="M616 344 H440" marker-end="url(#arrow-accent)"/>
+  <text class="note" x="448" y="396" font-size="12">signs receipt (KMS)</text>
+  <text class="note" x="176" y="430" font-size="12" text-anchor="middle">email_send_status</text>
+  <path class="edge" data-from="claude" data-to="email" d="M88 440 H264" marker-end="url(#arrow)"/>
+  <text class="note" x="352" y="478" font-size="12" text-anchor="middle">GET status, receipt</text>
+  <path class="edge" data-from="email" data-to="approver" d="M264 488 H440" marker-end="url(#arrow)"/>
+  <text class="note" x="256" y="540" font-size="12" text-anchor="end">verify, claim ledger</text>
+  <text class="note" x="352" y="574" font-size="12" text-anchor="middle">POST consume</text>
+  <path class="edge" data-from="email" data-to="approver" d="M264 584 H440" marker-end="url(#arrow)"/>
+  <text class="note" x="528" y="622" font-size="12" text-anchor="middle">messages.send</text>
+  <path class="edge" data-from="email" data-to="google" d="M264 632 H792" marker-end="url(#arrow)"/>
+  <text class="note" x="352" y="670" font-size="12" text-anchor="middle">POST outcome</text>
+  <path class="edge" data-from="email" data-to="approver" d="M264 680 H440" marker-end="url(#arrow)"/>
+  <text class="note" x="176" y="718" font-size="12" text-anchor="middle">state: sent</text>
+  <path class="edge reply" data-from="email" data-to="claude" d="M264 728 H88" marker-end="url(#arrow-soft)"/>
+
+  <g class="legend">
+    <line x1="24" y1="784" x2="856" y2="784"/>
+    <text x="24" y="812" font-size="11" letter-spacing="0.08em">LEGEND</text>
+    <path class="focus" d="M112 808 H144"/>
+    <text x="152" y="812" font-size="11" letter-spacing="0.06em">PASSKEY APPROVAL</text>
+    <path d="M336 808 H368"/>
+    <text x="376" y="812" font-size="11" letter-spacing="0.06em">CALL</text>
+    <path class="reply" d="M464 808 H496"/>
+    <text x="504" y="812" font-size="11" letter-spacing="0.06em">REPLY</text>
+  </g>
+</svg>
