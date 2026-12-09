@@ -183,3 +183,21 @@ func TestCatalogMarksExistOnDisk(t *testing.T) {
 		}
 	}
 }
+
+// TestGoogleConsentHelpOnceAndHostNeutral: the unverified-app instructions
+// appear once (in the state, not again in the help) and name no deployment's
+// host, since every customer runs moose on their own domain.
+func TestGoogleConsentHelpOnceAndHostNeutral(t *testing.T) {
+	g := entry(t, connecttest.GoogleOnly(), "google")
+	st, _ := g.State(connect.StateUnverifiedApp)
+	all := g.Help + " " + st.Help
+	if n := strings.Count(strings.ToLower(all), "unverified"); n != 1 {
+		t.Errorf("the unverified-app warning is explained %d times: %q", n, all)
+	}
+	if strings.Contains(all, "changefabric") || strings.Contains(all, ".org") {
+		t.Errorf("consent help names a host: %q", all)
+	}
+	if !strings.Contains(st.Help, "if it is not, stop") {
+		t.Errorf("the warning step does not say when to stop: %q", st.Help)
+	}
+}

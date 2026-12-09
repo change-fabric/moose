@@ -199,5 +199,5 @@ func (g *GoogleAdapter) CallbackError(code, _ string) ErrorCopy {
 
 // Help implements Adapter.
 func (g *GoogleAdapter) Help() string {
-	return "Google asks for permission to read mail and manage drafts. Because this is your own private app, it first shows an unverified-app warning: click Advanced, then Go to moose.changefabric.org (unsafe), then allow both permissions."
+	return "Google asks for permission to read mail and manage drafts."
 }
