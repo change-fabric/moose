@@ -47,6 +47,7 @@
 .status { display: inline-flex; align-items: center; gap: var(--space-1); }
 .status.ok { color: var(--success); }
 .status.bad { color: var(--error); font-weight: 600; }
+.status.off { color: var(--muted); }
 .mark { width: 20px; height: 20px; flex: none; }
 .mark-none { display: inline-block; }
 .inline-form { margin: 0; }
