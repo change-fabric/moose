@@ -103,7 +103,7 @@ const trustTitle: Record<TrustOutcome, string> = {
   applied: "Trust applied",
   partly_applied: "Trust change partly applied",
   none_applied: "Trust change not applied",
-  partly_reported: "Trust change waiting on the send's outcome",
+  partly_reported: "Trust change partly reported",
   requested: "Trust change requested with this email",
   not_applied: "Trust change not applied",
   unconfirmed: "Trust change waiting on the send's outcome",
