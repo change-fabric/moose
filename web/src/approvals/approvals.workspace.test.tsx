@@ -3,7 +3,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { entry, item, view } from "./__fixtures__";
 import { makeServer, posts, renderApprovals, tabStops, wide } from "./harness";
 
-const requestedHint = "moose applied this when the email was sent, unless you had blocked the address. This record predates per-address results.";
+const requestedHint = "moose applies a trust change when the email is sent, unless you had blocked the address. No per-address result was recorded for this one.";
 
 const row = (id: string) => document.querySelector(`li[data-id="${id}"]`) as HTMLElement;
 const detail = () => screen.getByRole("region", { name: "Request detail" });
