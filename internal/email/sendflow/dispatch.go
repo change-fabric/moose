@@ -149,6 +149,23 @@ func (s *Service) statusItem(ctx context.Context, ap store.Approval) (StatusOut,
 	return out, err
 }
 
+// fromLedger answers from an existing send-ledger row.
+func (s *Service) fromLedger(ctx context.Context, ap store.Approval, a store.Account, row store.SendRow) (StatusOut, error) {
+	switch {
+	case reconcilable(row):
+		return s.reconcile(ctx, ap, a, row)
+	case terminal(row.State):
+		return s.fromRow(ap, a, row), nil
+	case row.State == store.SendStaging:
+		return s.stagingRow(ctx, ap, a, row)
+	case row.State == store.SendDispatching:
+		return s.dispatching(ctx, ap, a, row)
+	case row.State == store.SendClaimed:
+		return s.resume(ctx, ap, a, row)
+	}
+	return StatusOut{}, errf(CodeInternal, "the send ledger holds an unknown state %q", row.State)
+}
+
 func (s *Service) statusLedger(ctx context.Context, ap store.Approval) (StatusOut, error) {
 	a, err := s.account(ctx, ap)
 	if err != nil {
@@ -159,19 +176,7 @@ func (s *Service) statusLedger(ctx context.Context, ap store.Approval) (StatusOu
 	row, err := s.Store.GetSend(ctx, ap.ID)
 	switch {
 	case err == nil:
-		switch {
-		case reconcilable(row):
-			return s.reconcile(ctx, ap, a, row)
-		case terminal(row.State):
-			return s.fromRow(ap, a, row), nil
-		case row.State == store.SendStaging:
-			return s.stagingRow(ctx, ap, a, row)
-		case row.State == store.SendDispatching:
-			return s.dispatching(ctx, ap, a, row)
-		case row.State == store.SendClaimed:
-			return s.resume(ctx, ap, a, row)
-		}
-		return StatusOut{}, errf(CodeInternal, "the send ledger holds an unknown state %q", row.State)
+		return s.fromLedger(ctx, ap, a, row)
 	case !errors.Is(err, store.ErrNotFound):
 		return StatusOut{}, errf(CodeInternal, "could not read the send ledger")
 	}
@@ -202,7 +207,12 @@ func (s *Service) statusLedger(ctx context.Context, ap store.Approval) (StatusOu
 		}
 		return s.out(ap, StatusExpired, "The approval expired before it was decided. Request the send again."), nil
 	case "approved":
-	default: // consumed by someone else, or anything unknown
+	default: // consumed, or anything unknown
+		// A concurrent call may have claimed and consumed it after step 1
+		// read the ledger; its row is then the answer.
+		if row, err := s.Store.GetSend(ctx, ap.ID); err == nil {
+			return s.fromLedger(ctx, ap, a, row)
+		}
 		return s.out(ap, StatusAlreadyClaimed, "This approval was already used."), nil
 	}
 

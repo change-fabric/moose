@@ -236,7 +236,12 @@ func (s *Service) ContactsStatus(ctx context.Context, owner, requestID string) (
 		return out, nil
 	case "approved":
 	default:
-		// consumed, and moose holds no ledger row: another claimant used it.
+		// Consumed. A concurrent call may have applied and consumed it after
+		// step 1 read the ledger, so read it again before concluding that
+		// another claimant used it.
+		if row, err := s.Store.GetContactBatch(ctx, ap.ID); err == nil {
+			return s.finishContacts(ctx, ap, a, out, row), nil
+		}
 		return ContactsStatusOut{}, errf(CodeReceipt, "the approval is %s but moose never applied it; it will not be applied now", st.Status)
 	}
 
