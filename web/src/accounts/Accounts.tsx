@@ -8,8 +8,10 @@ import "./accounts.css";
 
 type Load = { status: "loading" } | { status: "error"; error: ApiError } | { status: "ready"; data: AccountsResponse };
 
-// The accounts workspace: one bordered list, a single primary action (Connect)
-// that opens the provider picker, and Sign out. Data comes from
+// The accounts workspace: one bordered list, a single primary action, and Sign
+// out. The primary is Connect (it opens the provider picker) unless an account
+// has lost access: then repairing it comes first, so that account's Reconnect
+// is the primary and Connect turns outline. Data comes from
 // /connect/api/accounts; OAuth start, reconnect and sign-out are real form
 // posts because the browser must follow the redirect.
 export function Accounts() {
@@ -67,6 +69,7 @@ export function Accounts() {
   }
 
   const { data } = load;
+  const repair = data.accounts.find((a) => a.attention && a.actions.some((x) => x.id === "reconnect"))?.id;
   return (
     <div className="accounts">
       <header className="acc-head">
@@ -74,7 +77,7 @@ export function Accounts() {
           <h1>Accounts</h1>
           <p className="muted">{data.summary || "The mail accounts Claude can reach through moose."}</p>
         </div>
-        <button ref={connect} type="button" className="btn primary" aria-haspopup="dialog" onClick={() => setPicking(true)}>
+        <button ref={connect} type="button" className={repair ? "btn" : "btn primary"} aria-haspopup="dialog" onClick={() => setPicking(true)}>
           Connect
         </button>
       </header>
@@ -94,7 +97,7 @@ export function Accounts() {
       ) : (
         <ul className="acct-list" aria-label="Connected accounts">
           {data.accounts.map((a) => (
-            <AccountRow key={a.id} account={a} entry={entries.get(a.provider)} presets={data.presets} csrf={data.csrf} onChange={replace} />
+            <AccountRow key={a.id} account={a} entry={entries.get(a.provider)} presets={data.presets} csrf={data.csrf} primary={a.id === repair} onChange={replace} />
           ))}
         </ul>
       )}
