@@ -145,14 +145,16 @@ func TestBannerLeadsWithAddress(t *testing.T) {
 	v.From.Nickname = "WorkNick"
 	v.From.ShowNick = true
 	body := page(t, v)
-	local := html.EscapeString(v.From.Address[:strings.Index(v.From.Address, "@")])
-	addr := strings.Index(body, `class="addr lead"><span class="local">`+local+`</span>`)
+	at := strings.Index(v.From.Address, "@")
+	full := `class="addr lead"><span class="local">` + html.EscapeString(v.From.Address[:at]) +
+		`</span><wbr><span class="at">@</span><span class="domain">` + html.EscapeString(v.From.Address[at+1:]) + `</span>`
+	addr := strings.Index(body, full)
 	nick := strings.Index(body, `class="nick">WorkNick`)
 	if addr < 0 || nick < 0 || addr > nick {
 		t.Fatalf("the address must render and precede the nickname: addr at %d, nick at %d", addr, nick)
 	}
 
-	// A nickname that is only the address is not repeated under it.
+	// With ShowNick false the template drops the nickname line and the address still leads.
 	v.From.ShowNick = false
 	if body := page(t, v); strings.Contains(body, `class="nick"`) || !strings.Contains(body, `class="addr lead"`) {
 		t.Error("a nickname equal to the address must stay hidden while the address still leads")
