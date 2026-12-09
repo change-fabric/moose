@@ -59,9 +59,7 @@ func main() {
 		}
 		ob, oerr := openOutboxSweeper(ctx, log)
 		ss, serr := openSendSweeper(ctx, log)
-		// Sends run before the outbox, so trust results recovery records are
-		// pushed in the same run.
-		return errors.Join(run(ctx, log, st, time.Now), serr, runSends(ctx, log, ss), oerr, runOutbox(ctx, log, ob))
+		return invoke(ctx, log, st, steps{send: ss, sendErr: serr, outbox: ob, outboxErr: oerr})
 	}
 	if os.Getenv("AWS_LAMBDA_RUNTIME_API") != "" {
 		lambda.Start(handler)
@@ -71,6 +69,22 @@ func main() {
 		log.Error(name+" exiting", "err", err)
 		os.Exit(1)
 	}
+}
+
+// steps are the optional sweeps of one invocation, with the errors met
+// building them.
+type steps struct {
+	send      sendSweeper
+	sendErr   error
+	outbox    outboxSweeper
+	outboxErr error
+}
+
+// invoke is one Lambda invocation once its dependencies are built. Sends run
+// before the outbox, so trust results that recovery records are pushed in the
+// same run. Every step runs even when an earlier one failed.
+func invoke(ctx context.Context, log *slog.Logger, st attach.Store, s steps) error {
+	return errors.Join(run(ctx, log, st, time.Now), s.sendErr, runSends(ctx, log, s.send), s.outboxErr, runOutbox(ctx, log, s.outbox))
 }
 
 func openStore(ctx context.Context, bucket string) (attach.Store, error) {
