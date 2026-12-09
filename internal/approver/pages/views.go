@@ -42,14 +42,15 @@ var baseCSS = webui.Tokens + webui.Base + `
 .lookalike .why::first-letter{text-transform:uppercase}
 .lookalike dt{color:inherit;font-size:.833rem}
 mark{background:var(--error);color:var(--surface);padding:0 .1rem;border-radius:.25rem}
-pre.body{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--canvas);border:1px solid var(--border);border-radius:var(--radius);padding:1rem;margin:1rem 0 0;font:1rem/1.5 var(--mono);max-height:28rem;overflow:auto}
+pre.body{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--canvas);border:1px solid var(--border);border-radius:var(--radius);padding:1rem;margin:1rem 0 0;font:1rem/1.5 var(--font);max-height:28rem;overflow:auto}
 .chip{color:var(--error);background:var(--error-soft);margin:0 .25rem .25rem 0}
 .way-back a{display:inline-flex;align-items:center;min-height:var(--target,44px)}
 main.signin{max-width:24rem;min-height:100dvh;display:flex;flex-direction:column;justify-content:center;text-align:center}
 main.signin h1{font-size:var(--text-3xl);line-height:34px}
 .sha{font-family:var(--mono);font-size:.833rem;overflow-wrap:anywhere}
 .actions.confirm button,#decide #approve,#register,#login{width:100%;min-height:3.5rem;font-size:1.2rem}
-#decide{flex-direction:column;align-items:stretch}
+#decide{flex-direction:column;align-items:stretch;position:sticky;bottom:0;z-index:1;margin:1rem calc(-1*var(--gutter)) 0;padding:var(--space-3) var(--gutter) calc(var(--space-3) + env(safe-area-inset-bottom));background:var(--canvas);border-top:1px solid var(--border)}
+html{scroll-padding-bottom:9rem}
 #decide #deny{align-self:center;min-width:8rem}
 .error{color:var(--error);font-weight:600}
 details.tech{margin:1rem 0 0}
