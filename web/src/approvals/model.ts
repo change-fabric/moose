@@ -249,6 +249,6 @@ export function dateText(iso: string | undefined): string {
 
 export function canDecide(v: ApprovalView, nowMs: number): { ok: boolean; why: string } {
   if (v.state !== "pending") return { ok: false, why: v.message || "This request cannot be approved." };
-  if (v.expires_at && Date.parse(v.expires_at) <= nowMs) return { ok: false, why: "This request expired. Ask for a new one." };
+  if (v.expires_at && Date.parse(v.expires_at) <= nowMs) return { ok: false, why: "This request expired. To try again, ask Claude for a new one." };
   return { ok: true, why: "" };
 }

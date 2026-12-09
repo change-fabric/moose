@@ -99,3 +99,15 @@ func TestStateRejectsBadWait(t *testing.T) {
 		t.Fatalf("bad wait = %d %s", r.Code, r.Body)
 	}
 }
+
+func TestTerminalPagesLeadBackToTheQueue(t *testing.T) {
+	h := newHarness(t)
+	const back = `<a href="/approve/queue">Back to approvals</a>`
+	if r := h.get("/approve/r/apr_missing"); r.Code != http.StatusNotFound || !strings.Contains(r.Body, back) {
+		t.Errorf("not found page: %d, way back missing", r.Code)
+	}
+	created := h.create(sendBody(work, sendOpts{}))
+	if r := h.get("/approve/r/" + created.RequestID); strings.Contains(r.Body, back) {
+		t.Error("a pending request shows the way back instead of its decision")
+	}
+}
