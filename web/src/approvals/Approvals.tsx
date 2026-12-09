@@ -353,7 +353,9 @@ export function Approvals() {
                 {TYPE_LABEL[t]}
               </button>
             ))}
-            {facets.accounts.map((a) => (
+            {/* Mailboxes are chosen in the Filters sheet; a chosen one shows here
+                so it can be removed in one press without taking a row each. */}
+            {facets.accounts.filter((a) => filters.accounts.includes(a)).map((a) => (
               <button key={a} type="button" className="pill pill-addr" title={a} aria-pressed={filters.accounts.includes(a)} onClick={() => changeFilters({ ...filters, accounts: flip(filters.accounts, a) })}>
                 {filters.accounts.includes(a) && <CheckIcon />}
                 {a}

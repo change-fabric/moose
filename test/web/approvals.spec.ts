@@ -214,12 +214,20 @@ test.describe("approvals, phone", () => {
   });
 });
 
-test("a long mailbox address in the quick filters stays on one line, with the full address kept", async ({ page, stack }) => {
+test("the quick filters show only chosen mailboxes, and a long one stays on one line with the full address kept", async ({ page, stack }) => {
   await stack.signIn();
   await page.setViewportSize({ width: 1440, height: 900 });
   await openApprovals(page);
   const long = "a.very.long.mailbox.name.that.keeps.going@subdomain.department.long-company-name-holdings.example.org";
-  const pill = page.getByRole("group", { name: "Quick filters" }).getByRole("button", { name: long });
+  const quick = page.getByRole("group", { name: "Quick filters" });
+  // Unchosen mailboxes live in the Filters sheet, not in the quick filters.
+  await expect(quick.getByRole("button", { name: long })).toHaveCount(0);
+  await expect(quick.getByRole("button", { name: "dana@gmail.example" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Filters" }).click();
+  await page.getByRole("dialog", { name: "Filters" }).getByRole("checkbox", { name: long }).check();
+  await page.keyboard.press("Escape");
+  const pill = quick.getByRole("button", { name: long });
+  await expect(pill).toHaveAttribute("aria-pressed", "true");
   await expect(pill).toHaveAttribute("title", long);
   const box = (await pill.boundingBox())!;
   expect(box.height).toBeLessThanOrEqual(46);
