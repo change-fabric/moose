@@ -3,6 +3,8 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { entry, item, view } from "./__fixtures__";
 import { makeServer, posts, renderApprovals, tabStops, wide } from "./harness";
 
+const requestedHint = "moose applied this when the email was sent, unless you had blocked the address. This record predates per-address results.";
+
 const row = (id: string) => document.querySelector(`li[data-id="${id}"]`) as HTMLElement;
 const detail = () => screen.getByRole("region", { name: "Request detail" });
 
@@ -258,6 +260,8 @@ describe("history states", () => {
     const g = within(d).getByRole("group", { name: "Trust change in this request" });
     // An older record has no reported results, so a send alone still reads as requested.
     expect(within(g).getByText("Trust change requested with this email")).toBeTruthy();
+    expect(within(g).getByText(requestedHint)).toBeTruthy();
+    expect(within(g).queryByText(/applies it after the send/)).toBeNull();
     expect(within(g).getByText("requested: trusted")).toBeTruthy();
     expect(within(g).queryByText(/now trusts/)).toBeNull();
   });
@@ -346,6 +350,8 @@ describe("history states", () => {
     await screen.findByText(/Search covers/);
     const g = within(detail()).getByRole("group", { name: "Trust change in this request" });
     expect(within(g).getByText("Trust change requested with this email")).toBeTruthy();
+    expect(within(g).getByText(requestedHint)).toBeTruthy();
+    expect(within(g).queryByText(/applies it after the send/)).toBeNull();
     expect(within(g).queryByText("Trust applied")).toBeNull();
   });
 
