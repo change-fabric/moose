@@ -223,5 +223,11 @@ describe("capability descriptions", () => {
     expect(within(working).getByText("Claude can read this mailbox.")).toBeTruthy();
     expect(within(working).getByText("Every send needs your passkey approval.")).toBeTruthy();
     expect(within(working).getByText("Claude can read and manage this calendar.")).toBeTruthy();
+    // One account, mixed states: each capability follows its own state.
+    fireEvent.click(toggle("studio@whitfield.example"));
+    const mixed = screen.getByRole("region", { name: "studio@whitfield.example details" });
+    expect(within(mixed).getByText("Claude can read this mailbox.")).toBeTruthy();
+    expect(within(mixed).getByText("When sending is on, every send needs your passkey approval.")).toBeTruthy();
+    expect(within(mixed).getByText("Once granted, Claude can read and manage this calendar.")).toBeTruthy();
   });
 });
