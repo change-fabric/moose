@@ -163,3 +163,13 @@ for (const { state: name, content, within } of BALANCED) {
     }
   });
 }
+
+test("on a phone the standalone approval shows the start of the message above the decision bar", async ({ page, stack }) => {
+  const state = STATES.find((s) => s.name === "approval-standalone")!;
+  await page.setViewportSize({ width: 390, height: 800 });
+  await state.open(page, stack);
+  const body = (await page.locator("pre.body").first().boundingBox())!;
+  const bar = (await page.locator("#decide").boundingBox())!;
+  // At least four lines (4 x 24px) of the message sit above the bar's top edge.
+  expect(bar.y - body.y, `message top ${Math.round(body.y)}px, bar top ${Math.round(bar.y)}px`).toBeGreaterThanOrEqual(96);
+});

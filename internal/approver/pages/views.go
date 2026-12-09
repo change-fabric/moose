@@ -72,7 +72,7 @@ ul.plain li .note{display:block}
 .was{margin:.25rem 0 0;color:var(--muted,var(--ink));text-decoration:line-through;overflow-wrap:anywhere;white-space:pre-wrap}
 .recipient{padding:.5rem 0;border-top:1px solid var(--border);overflow-wrap:anywhere}
 .recipient .note{display:block}
-@media (max-width:30rem){.banner-body{flex-direction:column;align-items:flex-start}}
+@media (max-width:30rem){.banner-body{gap:.75rem;padding:.75rem}.monogram{width:2.5rem;height:2.5rem;font-size:1.2rem;border-width:2px}dl.send{grid-template-columns:max-content minmax(0,1fr);gap:.25rem .75rem}dl.send dt{margin-top:0}}
 `
 
 // accountRule is the CSS for one account's class. Every value is a derived,
@@ -177,7 +177,7 @@ var pageTmpl = template.Must(template.New("page").Funcs(funcs).Parse(`{{define "
 {{end}}
 {{end}}
 {{define "send"}}
-<dl>
+<dl class="send">
   <dt>From</dt><dd>{{.Header}}</dd>
   <dt>To</dt><dd>{{addrs .To}}</dd>
   {{if .Cc}}<dt>Cc</dt><dd>{{addrs .Cc}}</dd>{{end}}
