@@ -25,8 +25,8 @@ export interface Stack {
   signIn(): Promise<void>;
   advance(seconds: number): Promise<void>;
   decide(id: string, action: "approve" | "deny"): Promise<void>;
-  outcome(id: string, state: string): Promise<void>;
-  request(key: string, subject: string, account?: string): Promise<string>;
+  outcome(id: string, state: string, o?: { seq?: number; trust?: Record<string, string> }): Promise<void>;
+  request(key: string, subject: string, account?: string, to?: string[]): Promise<string>;
   id(name: string): string;
 }
 
@@ -92,11 +92,13 @@ export const test = base.extend<{ providers: string; stub: boolean; stack: Stack
       async decide(id, action) {
         await post(request, `/__fixture/decide?id=${encodeURIComponent(id)}&action=${action}`);
       },
-      async outcome(id, state) {
-        await post(request, `/__fixture/outcome?id=${encodeURIComponent(id)}&state=${state}`);
+      async outcome(id, state, o = {}) {
+        const q = new URLSearchParams({ id, state, seq: String(o.seq ?? 1) });
+        if (o.trust) q.set("trust", Object.entries(o.trust).map(([a, r]) => `${a}:${r}`).join(","));
+        await post(request, `/__fixture/outcome?${q}`);
       },
-      async request(key, subject, account = "dana") {
-        const r = (await (await post(request, "/__fixture/request", { key, subject, account, body: `Body of ${subject}.` })).json()) as { request_id: string };
+      async request(key, subject, account = "dana", to) {
+        const r = (await (await post(request, "/__fixture/request", { key, subject, account, to, body: `Body of ${subject}.` })).json()) as { request_id: string };
         return r.request_id;
       },
       id(name) {

@@ -127,7 +127,7 @@ func (s *stack) createMail(m mailSpec) (api.CreateResponse, error) {
 	payload, _ := json.Marshal(api.EmailSendPayload{
 		Owner: owner, AccountID: m.From.ID, FromAddress: m.From.Addr, DraftID: "draft-" + m.Key, RFC822SHA256: sum(m.Key + m.Body),
 		Recipients: recips, SoftFlags: []api.SoftFlag{{Flag: "new_recipient", Address: m.To[0]}},
-		TrustChanges: []api.TrustChange{{Address: m.To[0], To: "trusted"}},
+		TrustChanges: trustAll(m.To),
 	})
 	preview, _ := json.Marshal(api.Preview{
 		AccountID: m.From.ID, Nickname: m.From.Nick, FromAddress: m.From.Addr, DisplayName: m.From.Display, Color: m.From.Color, Pattern: m.From.Pattern,
@@ -322,4 +322,12 @@ func (s *stack) seedHistory() error {
 		s.mu.Unlock()
 	}
 	return nil
+}
+
+func trustAll(to []string) []api.TrustChange {
+	var out []api.TrustChange
+	for _, a := range to {
+		out = append(out, api.TrustChange{Address: a, To: "trusted"})
+	}
+	return out
 }
