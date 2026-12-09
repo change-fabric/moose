@@ -55,3 +55,41 @@ func TestApproverReadsOnlyRevocationRowsFromTheEmailTable(t *testing.T) {
 		t.Error("the approver Lambda must get MOOSE_APPROVER_REVOCATION_TABLE = aws_dynamodb_table.email.name")
 	}
 }
+
+// scripts/approver-enroll.sh runs the approver outside Lambda with the
+// approver_env output, and the enroll command validates the config first. The
+// output must carry every variable the Lambda gets (MOOSE_CONFIG aside), which
+// TestApproverLambdaConfigAcceptsTheEnvironmentTerraformSets validates.
+func TestApproverEnvOutputCoversTheLambdaEnvironment(t *testing.T) {
+	block := func(path, opener string) map[string]bool {
+		t.Helper()
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tf := string(raw)
+		start := strings.Index(tf, opener)
+		if start < 0 {
+			t.Fatalf("%s: %q not found", path, opener)
+		}
+		end := strings.Index(tf[start:], "\n  }")
+		if end < 0 {
+			t.Fatalf("%s: end of %q not found", path, opener)
+		}
+		keys := map[string]bool{}
+		for _, m := range regexp.MustCompile(`(?m)^\s+(MOOSE_[A-Z0-9_]+)\s*=`).FindAllStringSubmatch(tf[start:start+end], -1) {
+			keys[m[1]] = true
+		}
+		return keys
+	}
+	lambda := block("../../deploy/terraform/email/lambdas.tf", "module \"approver\" {\n  source = \"../modules/lambda-service\"\n\n  name              = local.approver_name")
+	out := block("../../deploy/terraform/email/outputs.tf", `output "approver_env" {`)
+	if len(lambda) < 5 {
+		t.Fatalf("parsed only %d Lambda env keys: %v", len(lambda), lambda)
+	}
+	for k := range lambda {
+		if k != "MOOSE_CONFIG" && !out[k] {
+			t.Errorf("approver_env lacks %s, which the approver Lambda gets", k)
+		}
+	}
+}
