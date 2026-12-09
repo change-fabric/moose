@@ -43,7 +43,8 @@ var baseCSS = webui.Tokens + webui.Base + `
 .lookalike dt{color:inherit;font-size:.833rem}
 mark{background:var(--error);color:var(--surface);padding:0 .1rem;border-radius:.25rem}
 pre.body{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--canvas);border:1px solid var(--border);border-radius:var(--radius);padding:1rem;margin:1rem 0 0;font:1rem/1.5 var(--font);max-height:28rem;overflow:auto}
-.chip{color:var(--error);background:var(--error-soft);margin:0 .25rem .25rem 0}
+.chip{color:var(--warning);background:var(--warning-soft);margin:0 .25rem .25rem 0}
+.chip.neutral{color:var(--ink);background:var(--surface-subtle);border-color:var(--border)}
 .way-back a{display:inline-flex;align-items:center;min-height:var(--target,44px)}
 main.signin{max-width:24rem;min-height:100dvh;display:flex;flex-direction:column;justify-content:center;text-align:center}
 main.signin h1{font-size:var(--text-3xl);line-height:34px}
@@ -184,7 +185,7 @@ var pageTmpl = template.Must(template.New("page").Funcs(funcs).Parse(`{{define "
   {{if .Bcc}}<dt>Bcc</dt><dd>{{addrs .Bcc}}</dd>{{end}}
   <dt>Subject</dt><dd>{{.Subject}}</dd>
   {{if .Flags}}<dt>Check</dt><dd>{{range .Flags}}<span class="chip">{{.Text}}</span>{{end}}</dd>{{end}}
-  {{if .TrustChanges}}<dt>Trusted after this</dt><dd>{{range .TrustChanges}}<span class="chip">{{.Address}}</span>{{end}}<span class="note"> Approving also marks these as trusted contacts, so they are no longer flagged as new. Every send still needs your approval.</span></dd>{{end}}
+  {{if .TrustChanges}}<dt>Trusted after this</dt><dd>{{range .TrustChanges}}<span class="chip neutral">{{.Address}}</span>{{end}}<span class="note"> Approving also marks these as trusted contacts, so they are no longer flagged as new. Every send still needs your approval.</span></dd>{{end}}
 </dl>
 <pre class="body" tabindex="0" aria-label="Message body, plain text">{{.Body}}</pre>
 <details class="tech"><summary>Technical details</summary><dl>

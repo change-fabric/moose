@@ -255,3 +255,15 @@ func TestQueueSwatchShowsStoredPattern(t *testing.T) {
 		}
 	}
 }
+
+func TestStandaloneChipsWarnRatherThanAlarm(t *testing.T) {
+	h := newHarness(t)
+	h.enroll()
+	body := h.get("/approve/r/" + h.create(sendBody(work, sendOpts{})).RequestID).Body
+	if !strings.Contains(body, `.chip{color:var(--warning);background:var(--warning-soft)`) || strings.Contains(body, `.chip{color:var(--error)`) {
+		t.Error("soft flags are styled as errors; the handoff reserves error for danger or failure")
+	}
+	if !strings.Contains(body, `<span class="chip neutral">`) {
+		t.Error("the proposed trust change is not shown as neutral")
+	}
+}
