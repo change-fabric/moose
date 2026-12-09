@@ -193,11 +193,17 @@ describe("account health in the collapsed row", () => {
     expect(s.querySelector("svg")).toBeNull();
     const bad = row("bookings@whitfield.example").querySelector(".status") as HTMLElement;
     expect(bad.className).toBe("status bad");
+    expect(bad.querySelector("svg")).not.toBeNull();
+    // The header count uses the same flag as the rows: only faults count.
+    const faults = fix.accounts.filter((a) => a.attention).length;
+    expect(document.querySelectorAll(".status.bad").length).toBe(faults);
+    expect(screen.getByText(new RegExp(`${faults} needs? attention`))).toBeTruthy();
   });
 
   it("says why a working account offers Reconnect", async () => {
     await renderAccounts(fix);
     const r = row("old@whitfield.example");
+    expect(within(r).getAllByRole("button")[0]?.getAttribute("aria-expanded")).toBe("false");
     expect(within(r).getByText("Send email: Needs permission")).toBeTruthy();
     expect(within(r).getByRole("button", { name: "Reconnect" })).toBeTruthy();
   });
