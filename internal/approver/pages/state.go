@@ -5,8 +5,10 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/change-fabric/moose/internal/approver/store"
+	"github.com/change-fabric/moose/internal/mcpkit"
 )
 
 // StateRetryAfter is how long a watcher should wait before asking again
@@ -14,7 +16,12 @@ import (
 // long poll: the account shares 10 Lambda concurrency slots, so a held request
 // per open approval can starve everything else, and an owner's passkey tap
 // takes far longer than this anyway.
-const StateRetryAfter = 5
+const StateRetryAfter = mcpkit.WatchIntervalSeconds
+
+// legacyWait bounds a ?wait hold from older watchers that loop without
+// sleeping: holding them keeps such a loop to about one call per 5 s, and
+// reading only at both ends keeps it to two reads.
+const legacyWait = StateRetryAfter * time.Second
 
 func stateJSON(w http.ResponseWriter, code int, v map[string]string) {
 	w.WriteHeader(code)
@@ -22,24 +29,42 @@ func stateJSON(w http.ResponseWriter, code int, v map[string]string) {
 }
 
 // state answers GET /approve/r/{id}/state with the request state only, never
-// its content, so an agent can watch an approval without the API secret. It
-// reads the store once and never holds the request; ?wait from older
-// watchers is ignored.
+// its content, so an agent can watch an approval without the API secret.
 func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
-	req, err := s.Store.Fresh(r.Context(), r.PathValue("id"), s.now())
-	if errors.Is(err, store.ErrNotFound) {
-		stateJSON(w, http.StatusNotFound, map[string]string{"error": "not_found"})
+	req, ok := s.readState(w, r)
+	if !ok {
 		return
 	}
-	if err != nil {
-		s.logf("state", err)
-		stateJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
-		return
+	if n, err := strconv.Atoi(r.URL.Query().Get("wait")); err == nil && n > 0 && req.Status == store.StatusPending {
+		t := time.NewTimer(min(time.Duration(n)*time.Second, legacyWait))
+		select {
+		case <-r.Context().Done():
+			t.Stop()
+			return
+		case <-t.C:
+		}
+		if req, ok = s.readState(w, r); !ok {
+			return
+		}
 	}
 	if req.Status == store.StatusPending {
 		w.Header().Set("Retry-After", strconv.Itoa(StateRetryAfter))
 	}
 	stateJSON(w, http.StatusOK, map[string]string{"state": req.Status})
+}
+
+func (s *Server) readState(w http.ResponseWriter, r *http.Request) (store.Request, bool) {
+	req, err := s.Store.Fresh(r.Context(), r.PathValue("id"), s.now())
+	if errors.Is(err, store.ErrNotFound) {
+		stateJSON(w, http.StatusNotFound, map[string]string{"error": "not_found"})
+		return req, false
+	}
+	if err != nil {
+		s.logf("state", err)
+		stateJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
+		return req, false
+	}
+	return req, true
 }

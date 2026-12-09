@@ -2,6 +2,7 @@ package mcpkit_test
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -18,7 +19,7 @@ func TestWatchURL(t *testing.T) {
 		t.Fatalf("WatchURL empty = %q", got)
 	}
 	if n := mcpkit.WatchNote("email_send_status"); !strings.Contains(n, "watch_url") || !strings.Contains(n, "email_send_status") ||
-		!strings.Contains(n, "every 5 seconds") || strings.Contains(n, "wait=") {
+		!strings.Contains(n, "every "+strconv.Itoa(mcpkit.WatchIntervalSeconds)+" seconds") || strings.Contains(n, "wait=") {
 		t.Fatalf("WatchNote = %q", n)
 	}
 }

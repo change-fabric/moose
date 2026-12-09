@@ -5,16 +5,101 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/change-fabric/moose/internal/approver/pages"
 )
 
+// runWatch runs scripts/approval-watch against a stub that always answers
+// with status, body and, when set, Retry-After. It returns the stub's poll
+// count, the script's output and how long it ran.
+func runWatch(t *testing.T, env []string, limit string, status int, body, retryAfter string) (int64, string, time.Duration) {
+	t.Helper()
+	for _, bin := range []string{"sh", "curl"} {
+		if _, err := exec.LookPath(bin); err != nil {
+			t.Skipf("%s not installed", bin)
+		}
+	}
+	var polls atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		polls.Add(1)
+		if retryAfter != "" {
+			w.Header().Set("Retry-After", retryAfter)
+		}
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+	cmd := exec.Command("sh", "../../scripts/approval-watch", srv.URL+"/approve/r/apr_x", limit)
+	cmd.Env = append(os.Environ(), env...)
+	start := time.Now()
+	out, _ := cmd.Output()
+	return polls.Load(), strings.TrimSpace(string(out)), time.Since(start)
+}
+
+const pendingBody = `{"state":"pending"}`
+
+// TestApprovalWatchDefaultIntervalMatchesRetryAfter runs the script with the
+// interval unset (and set to junk) against a stub that sends no Retry-After:
+// in a 7 s budget it polls at 0 s, 5 s and the deadline, where a 1 s
+// interval would poll about 7 times.
+func TestApprovalWatchDefaultIntervalMatchesRetryAfter(t *testing.T) {
+	if pages.StateRetryAfter != 5 {
+		t.Fatalf("update this test's budget for StateRetryAfter %d", pages.StateRetryAfter)
+	}
+	for _, env := range [][]string{{"MOOSE_WATCH_INTERVAL="}, {"MOOSE_WATCH_INTERVAL=abc"}, {"MOOSE_WATCH_INTERVAL=0"}} {
+		t.Run(env[0], func(t *testing.T) {
+			t.Parallel()
+			n, out, _ := runWatch(t, env, "7", http.StatusOK, pendingBody, "")
+			if n < 2 || n > 3 || out != "timeout" {
+				t.Fatalf("polls = %d, output %q, want 2 or 3 polls then timeout", n, out)
+			}
+		})
+	}
+}
+
+// TestApprovalWatchHonorsRetryAfter checks a pending answer's Retry-After
+// beats the configured interval.
+func TestApprovalWatchHonorsRetryAfter(t *testing.T) {
+	t.Parallel()
+	n, out, _ := runWatch(t, []string{"MOOSE_WATCH_INTERVAL=1"}, "3", http.StatusOK, pendingBody, "3")
+	if n > 2 || out != "timeout" {
+		t.Fatalf("polls = %d, output %q, want at most 2 polls then timeout", n, out)
+	}
+}
+
+// TestApprovalWatchBacksOffOnErrors checks a 500 or 429 never polls faster
+// than the interval, even when it carries a shorter Retry-After.
+func TestApprovalWatchBacksOffOnErrors(t *testing.T) {
+	for _, status := range []int{http.StatusInternalServerError, http.StatusTooManyRequests} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			t.Parallel()
+			n, out, _ := runWatch(t, []string{"MOOSE_WATCH_INTERVAL=3"}, "5", status, `{"error":"internal"}`, "1")
+			if n < 2 || n > 3 || out != "timeout" {
+				t.Fatalf("polls = %d, output %q, want 2 or 3 polls then timeout", n, out)
+			}
+		})
+	}
+}
+
+// TestApprovalWatchStopsAtMaxSeconds checks a long Retry-After is cut to the
+// time left, so the script times out on schedule.
+func TestApprovalWatchStopsAtMaxSeconds(t *testing.T) {
+	t.Parallel()
+	_, out, el := runWatch(t, nil, "2", http.StatusOK, pendingBody, "60")
+	if out != "timeout" || el > 4*time.Second {
+		t.Fatalf("output %q after %s, want timeout within about 2s", out, el)
+	}
+}
+
 // TestApprovalWatchScript runs scripts/approval-watch against a real HTTP
-// server and checks its output and exit code for an approval and a denial,
-// and that it sleeps between polls instead of hammering the endpoint.
+// server and checks its output and exit code for an approval and a denial.
 func TestApprovalWatchScript(t *testing.T) {
 	for _, bin := range []string{"sh", "curl"} {
 		if _, err := exec.LookPath(bin); err != nil {
@@ -23,18 +108,11 @@ func TestApprovalWatchScript(t *testing.T) {
 	}
 	h := newHarness(t)
 	h.enroll()
-	var polls atomic.Int64
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/state") {
-			polls.Add(1)
-		}
-		h.handler.ServeHTTP(w, r)
-	}))
+	srv := httptest.NewServer(h.handler)
 	t.Cleanup(srv.Close)
 
 	run := func(id string) (*exec.Cmd, *bytes.Buffer) {
 		cmd := exec.Command("sh", "../../scripts/approval-watch", srv.URL+"/approve/r/"+id, "30")
-		cmd.Env = append(cmd.Environ(), "MOOSE_WATCH_INTERVAL=1")
 		var out bytes.Buffer
 		cmd.Stdout = &out
 		if err := cmd.Start(); err != nil {
@@ -56,11 +134,6 @@ func TestApprovalWatchScript(t *testing.T) {
 
 	sent := h.create(sendBody(work, sendOpts{}))
 	cmd, out := run(sent.RequestID)
-	polls.Store(0)
-	time.Sleep(2500 * time.Millisecond)
-	if n := polls.Load(); n < 1 || n > 4 {
-		t.Fatalf("watcher polled %d times in 2.5s at a 1s interval", n)
-	}
 	h.approveSend(sent.RequestID)
 	if code := exitCode(cmd.Wait()); code != 0 || strings.TrimSpace(out.String()) != "approved" {
 		t.Fatalf("approve: exit %d, output %q", code, out.String())
