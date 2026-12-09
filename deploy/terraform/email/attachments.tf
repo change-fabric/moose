@@ -154,8 +154,12 @@ data "aws_iam_policy_document" "sweeper" {
   # The outcome outbox step (cmd/moose-attach-sweeper, internal/email/outbox)
   # reads the OUTBOX rows of the email table through the g1 index, deletes the
   # ones it pushes and rewrites the retry state of the ones it does not, and
-  # signs its calls to the approver with the service secret. Nothing else of the
-  # table is read by name, and it has no key on the data or the preview.
+  # signs its calls to the approver with the service secret. The send step
+  # (sendflow.SweepSends, post-send recovery only) uses the same actions: it
+  # lists sent rows through the g1 index and reads and writes the ledger,
+  # approval, account, contact, contact batch, audit and outbox rows. It
+  # decrypts nothing, so it has no key on the data or the preview, and no
+  # provider secret.
   statement {
     sid = "OutcomeOutbox"
     actions = [

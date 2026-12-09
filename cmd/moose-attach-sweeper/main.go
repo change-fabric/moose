@@ -26,6 +26,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
 
+	"github.com/change-fabric/moose/internal/accounts/store"
 	emaildynamo "github.com/change-fabric/moose/internal/accounts/store/dynamo"
 	"github.com/change-fabric/moose/internal/approver/api"
 	"github.com/change-fabric/moose/internal/email/attach"
@@ -57,7 +58,8 @@ func main() {
 			return err
 		}
 		ob, oerr := openOutboxSweeper(ctx, log)
-		return errors.Join(run(ctx, log, st, time.Now), runSends(ctx, log, openSendSweeper()), oerr, runOutbox(ctx, log, ob))
+		ss, serr := openSendSweeper(ctx, log, loadDefaultAWS)
+		return invoke(ctx, log, st, steps{send: ss, sendErr: serr, outbox: ob, outboxErr: oerr})
 	}
 	if os.Getenv("AWS_LAMBDA_RUNTIME_API") != "" {
 		lambda.Start(handler)
@@ -67,6 +69,22 @@ func main() {
 		log.Error(name+" exiting", "err", err)
 		os.Exit(1)
 	}
+}
+
+// steps are the optional sweeps of one invocation, with the errors met
+// building them.
+type steps struct {
+	send      sendSweeper
+	sendErr   error
+	outbox    outboxSweeper
+	outboxErr error
+}
+
+// invoke is one Lambda invocation once its dependencies are built. Sends run
+// before the outbox, so trust results that recovery records are pushed in the
+// same run. Every step runs even when an earlier one failed.
+func invoke(ctx context.Context, log *slog.Logger, st attach.Store, s steps) error {
+	return errors.Join(run(ctx, log, st, time.Now), s.sendErr, runSends(ctx, log, s.send), s.outboxErr, runOutbox(ctx, log, s.outbox))
 }
 
 func openStore(ctx context.Context, bucket string) (attach.Store, error) {
@@ -101,12 +119,33 @@ type sendSweeper interface {
 	SweepSends(ctx context.Context) (sendflow.SweepReport, error)
 }
 
-// openSendSweeper returns the send sweeper, or nil when this deployment has not
-// been given one. Building it needs the email table, the KMS key and the
-// Microsoft client secret, which this Lambda does not have until the Terraform
-// of Phase 8 grants them; until then `moose-email sweep-sends` runs the same
-// step. email.microsoft.enabled is false, so no staging draft exists to sweep.
-func openSendSweeper() sendSweeper { return nil }
+// openSendSweeper returns the send sweeper, or nil when MOOSE_DYNAMO_TABLE is
+// not set (a local run). It is built over the email table alone: post-send
+// recovery reads and writes only table rows (ledger, approval, contacts,
+// contact batches, audit, outbox) and decrypts nothing, so it needs no KMS key
+// and no provider. The native draft-send steps need a provider, so this
+// sweeper skips staged rows; with email.microsoft.enabled off none exist, and
+// `moose-email sweep-sends` covers them once Microsoft is on.
+//
+// loadAWS loads the AWS config; tests pass one that points at a fake.
+func openSendSweeper(ctx context.Context, log *slog.Logger, loadAWS func(context.Context) (aws.Config, error)) (sendSweeper, error) {
+	table := os.Getenv("MOOSE_DYNAMO_TABLE")
+	if table == "" {
+		return nil, nil
+	}
+	cfg, err := loadAWS(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("aws config: %w", err)
+	}
+	return newSendSweeper(emaildynamo.NewStore(dynamodb.NewFromConfig(cfg), table), log), nil
+}
+
+func loadDefaultAWS(ctx context.Context) (aws.Config, error) { return awsconfig.LoadDefaultConfig(ctx) }
+
+// newSendSweeper builds the post-send sweeper over st, with no providers.
+func newSendSweeper(st store.Store, log *slog.Logger) sendSweeper {
+	return &sendflow.Service{Store: st, Log: log}
+}
 
 // runSends runs the send step once. A nil sweeper is not an error.
 func runSends(ctx context.Context, log *slog.Logger, sw sendSweeper) error {
@@ -115,7 +154,7 @@ func runSends(ctx context.Context, log *slog.Logger, sw sendSweeper) error {
 	}
 	rep, err := sw.SweepSends(ctx)
 	log.Info(name+" swept sends", "examined", rep.Examined, "reconciled", rep.Reconciled, "cleaned", rep.Cleaned,
-		"escalated", rep.Escalated, "recovered", rep.Recovered, "abandoned", rep.Abandoned, "skipped", rep.Skipped, "errors", rep.Errors)
+		"escalated", rep.Escalated, "recovered", rep.Recovered, "abandoned", rep.Abandoned, "deferred", rep.Deferred, "skipped", rep.Skipped, "errors", rep.Errors)
 	if err != nil {
 		return errors.Join(errors.New("send sweep incomplete"), err)
 	}
