@@ -550,7 +550,7 @@ func (s *Service) enroll(ctx context.Context, a store.Account, pl api.EmailSendP
 
 // recordTrust writes the enrollment results to the ledger, which queues them
 // for the approver. The ledger takes them once; if this write is lost, a later
-// status read of the sent row records them from the contacts (recoverTrust).
+// status read of the sent row finishes the enrollment (recoverTrust).
 func (s *Service) recordTrust(ctx context.Context, requestID string, results []store.TrustResult) {
 	if len(results) == 0 {
 		return
@@ -566,17 +566,29 @@ func (s *Service) recordTrust(ctx context.Context, requestID string, results []s
 // yet, and lock in "failed" for them.
 const TrustRecoveryGrace = 2 * time.Minute
 
-// recoverTrust records the results of a sent row whose enrollment results
-// were never written (the write failed, or the call died after the move to
-// sent). It reads the contacts and writes none, so it cannot undo a change
-// the owner made since: trusted reads as trusted, blocked as kept_blocked,
-// and anything else as failed, since enrollment did not make it trusted.
+// recoverTrust finishes the enrollment of a sent row whose results were never
+// written: the results write failed, or the call died after the move to sent
+// and before enroll ran. In the second case the approved changes were never
+// applied, so recovery applies them now, as enroll would: a new or known
+// contact becomes trusted, a blocked one stays blocked, a trusted one is
+// reported trusted.
+//
+// Applying cannot undo an owner's change made since the send. The owner can
+// block (kept here) or tag (kept: only the trust field moves), and no path
+// lowers a contact to new or known, so a contact still below trusted means
+// the approved change never landed. Writing trusted again is idempotent and
+// the ledger takes results once, so concurrent recoveries agree.
+//
+// Every contact is read before any is written: if one read fails its block
+// state is unknown, so nothing is written or recorded and a later read
+// retries. A failed write also records nothing, for the same retry.
 func (s *Service) recoverTrust(ctx context.Context, ap store.Approval, a store.Account) {
 	var pl api.EmailSendPayload
 	if err := json.Unmarshal(ap.Payload, &pl); err != nil || len(pl.TrustChanges) == 0 {
 		return
 	}
 	seen := map[string]bool{}
+	var apply []store.Contact
 	var results []store.TrustResult
 	for _, c := range pl.TrustChanges {
 		addr := strings.ToLower(c.Address)
@@ -584,20 +596,26 @@ func (s *Service) recoverTrust(ctx context.Context, ap store.Approval, a store.A
 			continue
 		}
 		seen[addr] = true
-		res := store.TrustResult{AddressSHA256: store.AddressSHA256(addr), Result: store.TrustResultFailed}
+		res := store.TrustResult{AddressSHA256: store.AddressSHA256(addr), Result: store.TrustResultTrusted}
 		cur, err := s.Store.GetContact(ctx, a.ID, addr)
-		if err != nil && !errors.Is(err, store.ErrNotFound) {
+		switch {
+		case err != nil && !errors.Is(err, store.ErrNotFound):
 			return // unknown is not failed: leave it for a later read to retry
-		}
-		if err == nil {
-			switch cur.Trust {
-			case store.TrustTrusted:
-				res.Result = store.TrustResultTrusted
-			case store.TrustBlocked:
-				res.Result = store.TrustResultKeptBlocked
-			}
+		case err != nil:
+			apply = append(apply, store.Contact{AccountID: a.ID, Address: addr})
+		case cur.Trust == store.TrustBlocked:
+			res.Result = store.TrustResultKeptBlocked
+		case cur.Trust != store.TrustTrusted:
+			apply = append(apply, cur)
 		}
 		results = append(results, res)
+	}
+	for _, c := range apply {
+		c.Trust, c.Updated = store.TrustTrusted, s.now()
+		if err := s.Store.PutContact(ctx, c); err != nil {
+			s.logf("recover contact", "request", ap.ID, "err", err.Error())
+			return
+		}
 	}
 	s.recordTrust(ctx, ap.ID, results)
 }
