@@ -39,7 +39,11 @@ while :; do
   raw=$(curl -s -i --max-time 10 -H 'Accept: application/json' "$url" | tr -d '\r')
   body=$(printf '%s\n' "$raw" | tail -n 1)
   pause=$(printf '%s\n' "$raw" | sed -n 's/^[Rr]etry-[Aa]fter: *\([0-9][0-9]*\)$/\1/p' | head -n 1)
-  state=$(printf '%s' "$body" | grep -o '"state":"[a-z]*"' | cut -d'"' -f4)
+  code=$(printf '%s\n' "$raw" | sed -n '1s/^HTTP\/[0-9.]* \([0-9][0-9]*\).*/\1/p')
+  state=
+  case $code in
+    2??) state=$(printf '%s' "$body" | grep -o '"state":"[a-z]*"' | cut -d'"' -f4) ;;
+  esac
   case $state in
     approved|consumed) echo "$state"; exit 0 ;;
     denied) echo denied; exit 3 ;;
@@ -52,8 +56,8 @@ while :; do
       fi
       ;;
   esac
-  # A Retry-After shorter than the interval is still honored only for a
-  # pending answer; errors never poll faster than the interval.
+  # Only a 2xx pending answer may set a Retry-After shorter than the interval;
+  # any other status is an error, whatever its body says.
   if [ -z "${pause:-}" ] || { [ "$state" != pending ] && [ "$pause" -lt "$every" ]; }; then
     pause=$every
   fi
