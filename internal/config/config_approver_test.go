@@ -62,10 +62,15 @@ func TestApproverServeRequirements(t *testing.T) {
 
 func TestApproverServeProdRefusesDevSettings(t *testing.T) {
 	prodSection := "env: prod\n" + strings.Replace(approverBase, "%s", ", kms_key_id: k, signing_key_id: s", 1)
-	ok := load(t, prodSection, map[string]string{"MOOSE_APPROVER_HMAC_SECRET_ARN": "arn:x"})
+	ok := load(t, prodSection, map[string]string{"MOOSE_APPROVER_HMAC_SECRET_ARN": "arn:x", "MOOSE_APPROVER_REVOCATION_TABLE": "moose-email-prod"})
 	if err := ok.ValidateApproverServe(); err != nil {
 		t.Fatalf("a complete prod config: %v", err)
 	}
+	if ok.Approver.RevocationTable != "moose-email-prod" {
+		t.Fatalf("MOOSE_APPROVER_REVOCATION_TABLE not applied: %q", ok.Approver.RevocationTable)
+	}
+	// Prod must read revocation rows directly, never only over the HTTPS hop.
+	wantErr(t, load(t, prodSection, map[string]string{"MOOSE_APPROVER_HMAC_SECRET_ARN": "arn:x"}).ValidateApproverServe(), "MOOSE_APPROVER_REVOCATION_TABLE is required")
 	wantErr(t, load(t, "env: prod\n"+strings.Replace(approverBase, "%s", ", kms_key_id: k", 1), map[string]string{"MOOSE_APPROVER_HMAC_SECRET_ARN": "arn:x"}).ValidateApproverServe(), "signing_key_id is required")
 	wantErr(t, load(t, "env: prod\n"+strings.Replace(approverBase, "%s", ", signing_key_id: s", 1), map[string]string{"MOOSE_APPROVER_DEV_KEY": devKey, "MOOSE_APPROVER_HMAC_SECRET_ARN": "arn:x"}).ValidateApproverServe(), "refuses")
 	wantErr(t, load(t, prodSection, map[string]string{"MOOSE_APPROVER_HMAC_SECRET": hmacSecret}).ValidateApproverServe(), "refuses")

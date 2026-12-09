@@ -214,7 +214,7 @@ CI checks out full history and tags so these versions resolve. Override a versio
 
 - `moose-approver enroll` prints a link that enrolls the first passkey. The token is stored only as a sha256, works once and expires in 15 minutes.
 - `moose-approver pubkey` prints the receipt public key to pin in moose-email. `moose-approver sweep` expires overdue requests and deletes their previews; on Lambda an EventBridge schedule runs it.
-- Config: the `approver:` section (`rp_id`, `origin`, `owner`, `signing_key_id`, `kms_key_id`) plus `MOOSE_APPROVER_HMAC_SECRET_ARN`. For local runs set `MOOSE_APPROVER_DEV_KEY` (base64, 32 bytes) and `MOOSE_APPROVER_HMAC_SECRET` (32+ characters); without a signing key the dev server makes an ephemeral one and logs its public key.
+- Config: the `approver:` section (`rp_id`, `origin`, `owner`, `signing_key_id`, `kms_key_id`) plus `MOOSE_APPROVER_HMAC_SECRET_ARN` and, in prod, `MOOSE_APPROVER_REVOCATION_TABLE` (moose-email's table, read directly for workspace-session revocation rows). For local runs set `MOOSE_APPROVER_DEV_KEY` (base64, 32 bytes) and `MOOSE_APPROVER_HMAC_SECRET` (32+ characters); without a signing key the dev server makes an ephemeral one and logs its public key.
 - `make lambda-approver` builds the Lambda zip. `make a11y-approver` runs axe-core over every page in a browserless Chromium container.
 
 ## License
