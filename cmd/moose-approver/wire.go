@@ -28,6 +28,7 @@ import (
 	"github.com/change-fabric/moose/internal/approver/store"
 	"github.com/change-fabric/moose/internal/approver/webauthn"
 	"github.com/change-fabric/moose/internal/config"
+	"github.com/change-fabric/moose/internal/secheaders"
 	"github.com/change-fabric/moose/internal/webui"
 	"github.com/change-fabric/moose/internal/workspace/session"
 )
@@ -209,7 +210,7 @@ func (w *wiring) handler() http.Handler {
 		return mux
 	}
 	// Every request first retries an unfinished sign-out.
-	return guard.Middleware(mux)
+	return secheaders.HSTS(guard.Middleware(mux))
 }
 
 func defaultAWS(ctx context.Context) (aws.Config, error) { return awsconfig.LoadDefaultConfig(ctx) }

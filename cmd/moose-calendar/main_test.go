@@ -18,6 +18,7 @@ import (
 	"github.com/change-fabric/moose/internal/accounts/store"
 	"github.com/change-fabric/moose/internal/calendar/tools"
 	"github.com/change-fabric/moose/internal/config"
+	"github.com/change-fabric/moose/internal/secheaders"
 )
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -245,5 +246,20 @@ func TestProviderGatingMatchesMooseEmail(t *testing.T) {
 	e.Microsoft.Enabled = true
 	if !enabledProviders(e)(store.ProviderMicrosoft) || enabledProviders(e)("yahoo") {
 		t.Error("gating wrong after enabling microsoft")
+	}
+}
+
+func TestEveryRouteSendsHSTS(t *testing.T) {
+	srv := httptest.NewServer(newHandler("t", nil, nil))
+	defer srv.Close()
+	for _, p := range []string{"/healthz", "/no-such-route"} {
+		res, err := http.Get(srv.URL + p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if got := res.Header.Get("Strict-Transport-Security"); got != secheaders.HSTSValue {
+			t.Errorf("%s: Strict-Transport-Security %q", p, got)
+		}
 	}
 }
