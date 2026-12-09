@@ -84,6 +84,7 @@ export function ColorPicker({ account, presets, csrf, onChange }: Props) {
                 role="radio"
                 aria-checked={on}
                 aria-label={name}
+                title={name}
                 tabIndex={i === tabStop ? 0 : -1}
                 className={`swatch-btn${on ? " is-selected" : ""}`}
                 onClick={() => c.kind === "preset" && choose(c.preset)}
@@ -101,6 +102,7 @@ export function ColorPicker({ account, presets, csrf, onChange }: Props) {
           type="button"
           className="swatch-btn swatch-plus"
           aria-label="Custom color"
+          title="Custom color"
           aria-haspopup="dialog"
           aria-expanded={customOpen}
           onClick={() => setCustomOpen(true)}

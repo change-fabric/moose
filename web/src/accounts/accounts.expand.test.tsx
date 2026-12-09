@@ -82,6 +82,16 @@ describe("accounts list", () => {
     expect(all.indexOf("Connect")).toBeLessThan(all.indexOf("Sign out"));
   });
 
+  it("names every preset for screen readers and in its tooltip", async () => {
+    await renderAccounts(fix);
+    fireEvent.click(toggle("dana@gmail.example"));
+    const group = screen.getByRole("radiogroup", { name: "Account color" });
+    const names = ["Blue", "Violet", "Crimson", "Amber", "Teal", "Green", "Slate", "Rose"];
+    expect(fix.presets.map((p) => p.name)).toEqual(names);
+    for (const n of names) expect(within(group).getByRole("radio", { name: n }).getAttribute("title")).toBe(n);
+    expect(screen.getByRole("button", { name: "Custom color" }).getAttribute("title")).toBe("Custom color");
+  });
+
   it("moves and selects colors with the arrow keys, one preset per press", async () => {
     const dana = fix.accounts.find((a) => a.id === "acct-sending")!;
     const api = await renderAccounts(fix, {
