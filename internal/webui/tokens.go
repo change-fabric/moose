@@ -56,5 +56,7 @@ const SignIn = `main.signin{max-width:30rem;min-height:100dvh;display:flex;flex-
 main.signin h1{font-size:var(--text-3xl);line-height:34px}
 main.signin .lead{color:var(--muted);margin:0 0 var(--space-4)}
 main.signin .card .primary{width:100%;min-height:3.5rem;font-size:1.2rem}
+main.signin .card .actions{margin:0}
+main.signin .status{margin:var(--space-3) 0 0}
 main.signin .status:empty{display:none}
 `
