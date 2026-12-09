@@ -91,6 +91,12 @@ func modify[T any](ctx context.Context, b Backend, pk, sk string, fn func(*T) er
 // modifyWith is modify with extra writes derived from the updated record, made
 // in the same transaction as the row (the outbox row of a ledger transition).
 func modifyWith[T any](ctx context.Context, b Backend, pk, sk string, fn func(*T) error, extra func(T) []Op) (T, error) {
+	return modifyIndexed(ctx, b, pk, sk, fn, extra, nil)
+}
+
+// modifyIndexed is modifyWith that also recomputes the row's index key from
+// the updated record, when g1 is set.
+func modifyIndexed[T any](ctx context.Context, b Backend, pk, sk string, fn func(*T) error, extra func(T) []Op, g1 func(T) string) (T, error) {
 	var zero T
 	for range 10 {
 		it, ok, err := b.Get(ctx, pk, sk)
@@ -113,6 +119,9 @@ func modifyWith[T any](ctx context.Context, b Backend, pk, sk string, fn func(*T
 		next := it
 		next.Data = encode(v)
 		next.Ver = it.Ver + 1
+		if g1 != nil {
+			next.G1 = g1(v)
+		}
 		ops := []Op{{Kind: OpPut, Item: next, Cond: Cond{Kind: CondVer, Ver: it.Ver}}}
 		if extra != nil {
 			ops = append(ops, extra(v)...)
@@ -821,17 +830,46 @@ func (s *impl) GetSend(ctx context.Context, requestID string) (SendRow, error) {
 }
 
 func (s *impl) AdvanceSend(ctx context.Context, requestID, from, to, providerMessageID string, now time.Time) (SendRow, error) {
-	return modifyWith(ctx, s.b, sendPK(requestID), "META", func(r *SendRow) error {
+	return modifyIndexed(ctx, s.b, sendPK(requestID), "META", func(r *SendRow) error {
 		if r.State != from {
 			return fmt.Errorf("%w: ledger row is %s, not %s", ErrConflict, r.State, from)
 		}
 		r.State, r.Updated = to, now.UTC()
 		r.Seq++
+		markSent(r, from, now)
 		if providerMessageID != "" {
 			r.ProviderMessageID = providerMessageID
 		}
 		return nil
-	}, func(r SendRow) []Op { return sendOutbox(r, from) })
+	}, func(r SendRow) []Op { return sendOutbox(r, from) }, sendG1)
+}
+
+// markSent records owed post-send work in the same write that moves a row
+// to sent, so the work survives a crash right after the move.
+func markSent(r *SendRow, from string, now time.Time) {
+	if r.State == SendSent && from != SendSent {
+		r.PostSendPending, r.SentAt = true, now.UTC()
+	}
+}
+
+// sendG1 puts a row in the sweep index while the sweeper has work for it:
+// a staging draft not yet finished with, or post-send work pending.
+func sendG1(r SendRow) string {
+	if (r.StagingID != "" && !r.SweepDone) || r.PostSendPending {
+		return sendSweepIndex
+	}
+	return ""
+}
+
+func (s *impl) MarkPostSendDone(ctx context.Context, requestID string) error {
+	_, err := modifyIndexed(ctx, s.b, sendPK(requestID), "META", func(r *SendRow) error {
+		if !r.PostSendPending {
+			return errSkip
+		}
+		r.PostSendPending = false
+		return nil
+	}, nil, sendG1)
+	return err
 }
 
 func (s *impl) FailSend(ctx context.Context, requestID, from string, now time.Time) error {
@@ -907,6 +945,7 @@ func (s *impl) PatchSend(ctx context.Context, requestID, from, to string, patch 
 		if to != from {
 			r.Seq++
 		}
+		markSent(&r, from, now)
 		if patch.StagingID != "" {
 			r.StagingID = patch.StagingID
 		}
@@ -930,10 +969,7 @@ func (s *impl) PatchSend(ctx context.Context, requestID, from, to string, patch 
 		}
 		next := it
 		next.Data, next.Ver = encode(r), it.Ver+1
-		next.G1 = ""
-		if r.StagingID != "" && !r.SweepDone {
-			next.G1 = sendSweepIndex
-		}
+		next.G1 = sendG1(r)
 		ops := []Op{{Kind: OpPut, Item: next, Cond: Cond{Kind: CondVer, Ver: it.Ver}}}
 		if to != from {
 			ops = append(ops, sendOutbox(r, from)...)
@@ -961,7 +997,7 @@ func (s *impl) ListSendSweep(ctx context.Context) ([]SendRow, error) {
 		if err != nil {
 			return nil, err
 		}
-		if r.SweepDone || r.StagingID == "" {
+		if sendG1(r) == "" {
 			continue // the index may lag a patch
 		}
 		out = append(out, r)
@@ -1078,41 +1114,74 @@ func (s *impl) GetContactBatch(ctx context.Context, requestID string) (ContactBa
 	return r, err
 }
 
+// MaxTransactWrites is the most writes DynamoDB takes in one transaction.
+const MaxTransactWrites = 100
+
 func (s *impl) ApplyContactBatch(ctx context.Context, row ContactBatchRow, addresses []string) (ContactBatchRow, error) {
 	if row.RequestID == "" || row.AccountID == "" {
 		return ContactBatchRow{}, errors.New("emailstore: contact batch needs request id and account id")
 	}
 	seen := map[string]bool{}
-	var addrs []string
-	for _, a := range addresses {
-		a = strings.ToLower(strings.TrimSpace(a))
-		if a != "" && !seen[a] {
-			seen[a] = true
-			addrs = append(addrs, a)
+	clean := func(in []string) []string {
+		var out []string
+		for _, a := range in {
+			a = strings.ToLower(strings.TrimSpace(a))
+			if a != "" && !seen[a] {
+				seen[a] = true
+				out = append(out, a)
+			}
 		}
+		sort.Strings(out)
+		return out
 	}
-	sort.Strings(addrs)
-	if len(addrs) == 0 || len(addrs) > MaxContactBatch {
-		return ContactBatchRow{}, fmt.Errorf("emailstore: a contact batch holds 1 to %d addresses", MaxContactBatch)
+	addrs := clean(addresses)
+	known := clean(row.Known) // an address in both is a trust change only
+	if len(addrs)+len(known) == 0 {
+		return ContactBatchRow{}, errors.New("emailstore: a contact batch needs an address")
+	}
+	if len(addrs) > MaxContactBatch {
+		return ContactBatchRow{}, fmt.Errorf("%w: at most %d trust changes", ErrBatchTooLarge, MaxContactBatch)
 	}
 	now := s.now().UTC()
 	if row.Created.IsZero() {
 		row.Created = now
 	}
 	// A contact changed between the read and the write fails that op's
-	// condition, and the whole transaction with it. Read again and retry.
+	// condition, and the whole transaction with it. Read that contact again
+	// (the others are cached) and retry.
+	type read struct {
+		it Item
+		ok bool
+	}
+	cache := map[string]read{}
+	get := func(addr string) (read, error) {
+		if r, hit := cache[addr]; hit {
+			return r, nil
+		}
+		it, ok, err := s.b.Get(ctx, capPK(row.AccountID), contactSK(addr))
+		if err != nil {
+			return read{}, err
+		}
+		cache[addr] = read{it, ok}
+		return cache[addr], nil
+	}
 	for range 10 {
 		row.Applied, row.Skipped = nil, nil
-		ops := []Op{{}} // slot 0 is the claim, filled in once the lists are known
+		ops := []Op{{}}       // slot 0 is the claim, filled in once the lists are known
+		opAddr := []string{""} // the contact each op writes, to re-read on a lost race
 		for _, addr := range addrs {
-			c, it, err := load[Contact](ctx, s.b, capPK(row.AccountID), contactSK(addr))
-			cond := Cond{Kind: CondVer, Ver: it.Ver}
-			switch {
-			case errors.Is(err, ErrNotFound):
-				c, it, cond = Contact{AccountID: row.AccountID, Address: addr}, Item{}, Cond{Kind: CondAbsent}
-			case err != nil:
+			r, err := get(addr)
+			if err != nil {
 				return ContactBatchRow{}, err
 			}
+			c, it, cond := Contact{AccountID: row.AccountID, Address: addr}, Item{}, Cond{Kind: CondAbsent}
+			if r.ok {
+				if c, err = decode[Contact](r.it); err != nil {
+					return ContactBatchRow{}, err
+				}
+				it, cond = r.it, Cond{Kind: CondVer, Ver: r.it.Ver}
+			}
+			opAddr = append(opAddr, addr)
 			if c.Trust == TrustBlocked {
 				// The blocked row is left as it is, but guarded: a concurrent
 				// change must not slip past the read.
@@ -1126,13 +1195,32 @@ func (s *impl) ApplyContactBatch(ctx context.Context, row ContactBatchRow, addre
 			ops = append(ops, Op{Kind: OpPut, Cond: cond, Item: next})
 			row.Applied = append(row.Applied, addr)
 		}
+		row.Known = nil
+		for _, addr := range known {
+			r, err := get(addr)
+			if err != nil {
+				return ContactBatchRow{}, err
+			}
+			if r.ok {
+				continue // existing trust, whatever it is, stays
+			}
+			opAddr = append(opAddr, addr)
+			c := Contact{AccountID: row.AccountID, Address: addr, Trust: TrustKnown, Updated: now}
+			ops = append(ops, Op{Kind: OpPut, Cond: Cond{Kind: CondAbsent}, Item: Item{
+				PK: capPK(row.AccountID), SK: contactSK(addr), Data: encode(c), Ver: 1}})
+			row.Known = append(row.Known, addr)
+		}
+		if len(ops) > MaxTransactWrites {
+			return ContactBatchRow{}, fmt.Errorf("%w: %d writes", ErrBatchTooLarge, len(ops))
+		}
 		ops[0] = Op{Kind: OpPut, Cond: Cond{Kind: CondAbsent}, Item: Item{
 			PK: cbatchPK(row.RequestID), SK: "META", Data: encode(row), TTL: secs(row.Created.Add(LedgerTTL))}}
 		err := s.b.Transact(ctx, ops)
 		if i, failed := condIndex(err); failed {
 			if i == 0 {
-				return ContactBatchRow{}, ErrConflict
+				return ContactBatchRow{}, ErrBatchApplied
 			}
+			delete(cache, opAddr[i]) // only the contact that moved is read again
 			continue
 		}
 		if err != nil {
@@ -1166,13 +1254,34 @@ func auditPK(owner string, t time.Time) string {
 }
 
 func (s *impl) AppendAudit(ctx context.Context, e AuditEvent) error {
+	return s.b.Transact(ctx, []Op{s.auditOp(&e)})
+}
+
+func (s *impl) auditOp(e *AuditEvent) Op {
 	if e.At.IsZero() {
 		e.At = s.now().UTC()
 	}
 	e.At = e.At.UTC()
 	sk := e.At.Format(auditSKTime) + "#" + e.RequestID
-	return s.b.Transact(ctx, []Op{{Kind: OpPut, Item: Item{
-		PK: auditPK(e.Owner, e.At), SK: sk, Data: encode(e), TTL: secs(e.At.Add(AuditTTL))}}})
+	return Op{Kind: OpPut, Item: Item{
+		PK: auditPK(e.Owner, e.At), SK: sk, Data: encode(*e), TTL: secs(e.At.Add(AuditTTL))}}
+}
+
+// AppendAuditOnce writes the event with a marker row keyed by key in one
+// transaction; the marker's absence condition makes a repeat write nothing.
+// The marker lives as long as the event it guards.
+func (s *impl) AppendAuditOnce(ctx context.Context, e AuditEvent, key string) error {
+	if key == "" {
+		return errors.New("emailstore: audit once needs a key")
+	}
+	op := s.auditOp(&e)
+	marker := Op{Kind: OpPut, Cond: Cond{Kind: CondAbsent}, Item: Item{
+		PK: "AUDITONCE#" + e.Owner + "#" + key, SK: "META", Data: encode(map[string]string{"key": key}), TTL: op.Item.TTL}}
+	err := s.b.Transact(ctx, []Op{marker, op})
+	if _, failed := condIndex(err); failed {
+		return ErrConflict
+	}
+	return err
 }
 
 func (s *impl) ListAudit(ctx context.Context, owner string, since time.Time, limit int) ([]AuditEvent, error) {

@@ -32,6 +32,8 @@ import (
 var (
 	ErrNotFound          = errors.New("emailstore: not found")
 	ErrConflict          = errors.New("emailstore: conflict")
+	ErrBatchTooLarge     = errors.New("emailstore: contact batch too large")
+	ErrBatchApplied      = errors.New("emailstore: contact batch already applied")
 	ErrInvalidColor      = errors.New("emailstore: color must be #rrggbb")
 	ErrInvalidPattern    = errors.New("emailstore: pattern is not one of the palette patterns")
 	ErrNicknameTaken     = errors.New("emailstore: nickname already used by another account")
@@ -351,6 +353,14 @@ type SendRow struct {
 	// TrustResults says what enrollment did with each approved trust change
 	// once the send went out. Empty means none were recorded yet.
 	TrustResults []TrustResult `json:"trust_results,omitempty"`
+	// PostSendPending is set in the same write that moves the row to sent and
+	// cleared by MarkPostSendDone once enrollment and its audit succeeded. It
+	// is the durable record of owed post-send work, so a crash or a failed
+	// step is retried by a status read or the sweeper. Rows sent before the
+	// field existed never carry it and are never recovered.
+	PostSendPending bool `json:"post_send_pending,omitempty"`
+	// SentAt is when the row moved to sent; Updated moves on later writes.
+	SentAt time.Time `json:"sent_at,omitempty"`
 	// Hour is the cap bucket the claim was counted in (HourKey).
 	Hour    string    `json:"hour"`
 	Created time.Time `json:"created"`
@@ -391,7 +401,12 @@ type ContactBatchRow struct {
 	Applied []string `json:"applied"`
 	// Skipped lists approved addresses that were left alone because they are
 	// blocked: a block set after the request was made still wins.
-	Skipped []string  `json:"skipped,omitempty"`
+	Skipped []string `json:"skipped,omitempty"`
+	// Known, on input, lists addresses to record as known if they have no
+	// contact yet (the recipients of a send that carried no trust change for
+	// them). On output it lists the ones created. A contact that exists is
+	// left alone, whatever its trust.
+	Known   []string  `json:"known,omitempty"`
 	Created time.Time `json:"created"`
 	TTL     time.Time `json:"-"`
 }
@@ -625,10 +640,14 @@ type SendLedger interface {
 	// approver ignores a repeat at the sequence it holds. ErrConflict when the
 	// row is not sent or already holds results.
 	RecordSendTrust(ctx context.Context, requestID string, results []TrustResult, now time.Time) (SendRow, error)
-	// ListSendSweep returns the rows with a staging draft the sweeper has not
-	// finished with: those to reconcile (submitted, unknown) and those whose
-	// staging draft may need cleaning (failed, sent). It reads the secondary
-	// index, which may lag a moment on DynamoDB.
+	// MarkPostSendDone clears PostSendPending once the post-send work of a
+	// sent row (enrollment and its audit) has all succeeded. A row already
+	// done is left alone.
+	MarkPostSendDone(ctx context.Context, requestID string) error
+	// ListSendSweep returns the rows the sweeper has work for: those with a
+	// staging draft it has not finished with (to reconcile, or whose staging
+	// draft may need cleaning) and sent rows whose post-send work is pending.
+	// It reads the secondary index, which may lag a moment on DynamoDB.
 	ListSendSweep(ctx context.Context) ([]SendRow, error)
 }
 
@@ -661,8 +680,13 @@ type Contacts interface {
 	ListContacts(ctx context.Context, accountID string, f ContactFilter) ([]Contact, error)
 	// ApplyContactBatch promotes addresses to trusted and records row, in one
 	// atomic write: either the claim and every change land, or nothing does.
-	// Addresses that are blocked are skipped and listed in the row. It returns
-	// ErrConflict, changing nothing, when row.RequestID was already applied.
+	// Addresses that are blocked are skipped and listed in the row. Tags are
+	// kept. row.Known addresses with no contact become known in the same
+	// write. Changing nothing, it returns ErrBatchApplied when row.RequestID
+	// was already applied (GetContactBatch then holds the answer),
+	// ErrBatchTooLarge when the writes do not fit one transaction, and
+	// ErrConflict when the contacts kept changing under it (retry later).
+	// addresses may be empty when row.Known is not.
 	ApplyContactBatch(ctx context.Context, row ContactBatchRow, addresses []string) (ContactBatchRow, error)
 	// GetContactBatch returns the ledger row of an applied batch, or ErrNotFound.
 	GetContactBatch(ctx context.Context, requestID string) (ContactBatchRow, error)
@@ -715,6 +739,10 @@ type Settings interface {
 // Audit holds metadata-only audit rows with a 90-day ttl.
 type Audit interface {
 	AppendAudit(ctx context.Context, e AuditEvent) error
+	// AppendAuditOnce appends e only if no event was appended under key
+	// before, and returns ErrConflict, writing nothing, if one was. It makes a
+	// cleanup step that may run twice (a call and its recovery) audit once.
+	AppendAuditOnce(ctx context.Context, e AuditEvent, key string) error
 	// ListAudit returns the owner's events at or after since, newest first.
 	ListAudit(ctx context.Context, owner string, since time.Time, limit int) ([]AuditEvent, error)
 }

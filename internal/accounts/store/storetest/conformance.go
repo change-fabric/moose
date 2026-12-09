@@ -105,6 +105,24 @@ func RunBackend(t *testing.T, newBackend func(t *testing.T) store.Backend) {
 		}
 	})
 
+	t.Run("ManyWriteTransactionRollsBackOnALateFault", func(t *testing.T) {
+		b := newBackend(t)
+		must(t, b.Transact(ctx, []store.Op{put(store.Item{PK: "m", SK: "taken", Data: []byte("x")}, store.Cond{})}))
+		var ops []store.Op
+		for i := range 60 {
+			ops = append(ops, put(store.Item{PK: "m", SK: fmt.Sprintf("w%02d", i), Data: []byte("x")}, store.Cond{Kind: store.CondAbsent}))
+		}
+		ops = append(ops, put(store.Item{PK: "m", SK: "taken", Data: []byte("y")}, store.Cond{Kind: store.CondAbsent}))
+		if err := b.Transact(ctx, ops); condIndex(err) != 60 {
+			t.Fatalf("err = %v, want CondError{60}", err)
+		}
+		items, err := b.Query(ctx, "m", "w")
+		must(t, err)
+		if len(items) != 0 {
+			t.Fatalf("%d writes of an aborted transaction were applied", len(items))
+		}
+	})
+
 	t.Run("Delete", func(t *testing.T) {
 		b := newBackend(t)
 		must(t, b.Transact(ctx, []store.Op{put(store.Item{PK: "p", SK: "s", Data: []byte("x"), Ver: 4}, store.Cond{})}))
@@ -1337,6 +1355,43 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		}
 	})
 
+	t.Run("SentRowsCarryPostSendWorkInTheSweepIndexUntilDone", func(t *testing.T) {
+		s := newStore(t)
+		must(t, s.ClaimSend(ctx, claim("g1", "acc_1", now), 9))
+		_, err := s.AdvanceSend(ctx, "g1", store.SendClaimed, store.SendDispatching, "", now)
+		must(t, err)
+		sentAt := now.Add(time.Minute)
+		row, err := s.AdvanceSend(ctx, "g1", store.SendDispatching, store.SendSent, "m1", sentAt)
+		must(t, err)
+		if !row.PostSendPending || !row.SentAt.Equal(sentAt.UTC()) {
+			t.Fatalf("sent row = %+v, want post-send pending at %v", row, sentAt)
+		}
+		// Recording results keeps the work pending and the row indexed.
+		_, err = s.RecordSendTrust(ctx, "g1", []store.TrustResult{{AddressSHA256: store.AddressSHA256("a@x.org"), Result: store.TrustResultTrusted}}, now.Add(time.Hour))
+		must(t, err)
+		rows, err := s.ListSendSweep(ctx)
+		must(t, err)
+		if len(rows) != 1 || rows[0].RequestID != "g1" || !rows[0].SentAt.Equal(sentAt.UTC()) {
+			t.Fatalf("rows = %+v, want the sent row with pending work", rows)
+		}
+		must(t, s.MarkPostSendDone(ctx, "g1"))
+		must(t, s.MarkPostSendDone(ctx, "g1"))
+		if rows, err := s.ListSendSweep(ctx); err != nil || len(rows) != 0 {
+			t.Fatalf("a done row stayed listed: %+v %v", rows, err)
+		}
+		if got, _ := s.GetSend(ctx, "g1"); got.PostSendPending {
+			t.Fatalf("row = %+v, want done", got)
+		}
+		// A row that moves to sent through PatchSend (a reconciled native send)
+		// owes the same work.
+		must(t, s.ClaimSend(ctx, claim("g2", "acc_1", now), 9))
+		got, err := s.PatchSend(ctx, "g2", store.SendClaimed, store.SendSent, store.SendPatch{}, now)
+		must(t, err)
+		if !got.PostSendPending {
+			t.Fatalf("patched sent row = %+v, want pending", got)
+		}
+	})
+
 	t.Run("ProviderKillSwitchIsScopedToOneProvider", func(t *testing.T) {
 		s := newStore(t)
 		if ks, err := s.ProviderKillSwitch(ctx, store.ProviderMicrosoft); err != nil || ks.On {
@@ -1466,8 +1521,8 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		}
 		// A second apply of the same request changes nothing.
 		must(t, s.PutContact(ctx, store.Contact{AccountID: "acc_1", Address: "a@x.com", Trust: store.TrustBlocked}))
-		if _, err := s.ApplyContactBatch(ctx, store.ContactBatchRow{RequestID: "req1", Owner: "pat", AccountID: "acc_1"}, []string{"a@x.com", "c@x.com"}); !errors.Is(err, store.ErrConflict) {
-			t.Fatalf("second apply err = %v, want ErrConflict", err)
+		if _, err := s.ApplyContactBatch(ctx, store.ContactBatchRow{RequestID: "req1", Owner: "pat", AccountID: "acc_1"}, []string{"a@x.com", "c@x.com"}); !errors.Is(err, store.ErrBatchApplied) {
+			t.Fatalf("second apply err = %v, want ErrBatchApplied", err)
 		}
 		if a, _ := s.GetContact(ctx, "acc_1", "a@x.com"); a.Trust != store.TrustBlocked {
 			t.Fatalf("a replay changed a contact: %+v", a)
@@ -1487,6 +1542,57 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		}
 		if _, err := s.ApplyContactBatch(ctx, store.ContactBatchRow{RequestID: "req3", Owner: "pat", AccountID: "acc_1"}, nil); err == nil {
 			t.Fatal("an empty batch was accepted")
+		}
+	})
+
+	t.Run("ContactBatchMarksKnownKeepsTagsAndFitsOneTransaction", func(t *testing.T) {
+		s := newStore(t)
+		must(t, s.PutContact(ctx, store.Contact{AccountID: "acc_1", Address: "tagged@x.com", Trust: store.TrustKnown, Tags: []string{"vendor"}}))
+		must(t, s.PutContact(ctx, store.Contact{AccountID: "acc_1", Address: "old@x.com", Trust: store.TrustBlocked}))
+		row, err := s.ApplyContactBatch(ctx, store.ContactBatchRow{RequestID: "send1", Owner: "pat", AccountID: "acc_1",
+			Known: []string{"New@x.com", "old@x.com", "tagged@x.com"}}, []string{"tagged@x.com"})
+		must(t, err)
+		if len(row.Applied) != 1 || len(row.Known) != 1 || row.Known[0] != "new@x.com" {
+			t.Fatalf("row = %+v, want tagged applied and only new@x.com made known", row)
+		}
+		if c, _ := s.GetContact(ctx, "acc_1", "tagged@x.com"); c.Trust != store.TrustTrusted || len(c.Tags) != 1 {
+			t.Fatalf("tagged = %+v, want trusted with its tag", c)
+		}
+		if c, _ := s.GetContact(ctx, "acc_1", "new@x.com"); c.Trust != store.TrustKnown {
+			t.Fatalf("new = %+v, want known", c)
+		}
+		if c, _ := s.GetContact(ctx, "acc_1", "old@x.com"); c.Trust != store.TrustBlocked {
+			t.Fatalf("a known mark changed an existing block: %+v", c)
+		}
+		if _, err := s.ApplyContactBatch(ctx, store.ContactBatchRow{RequestID: "send2", Owner: "pat", AccountID: "acc_1", Known: []string{"k@x.com"}}, nil); err != nil {
+			t.Fatalf("a batch of known marks only err = %v", err)
+		}
+		var many []string
+		for i := range 100 {
+			many = append(many, fmt.Sprintf("k%d@x.com", i))
+		}
+		if _, err := s.ApplyContactBatch(ctx, store.ContactBatchRow{RequestID: "send3", Owner: "pat", AccountID: "acc_1", Known: many}, nil); !errors.Is(err, store.ErrBatchTooLarge) {
+			t.Fatalf("101 writes err = %v, want ErrBatchTooLarge", err)
+		}
+		if _, err := s.GetContact(ctx, "acc_1", "k0@x.com"); !errors.Is(err, store.ErrNotFound) {
+			t.Fatal("a refused batch wrote a contact")
+		}
+	})
+
+	t.Run("AppendAuditOnceWritesOncePerKey", func(t *testing.T) {
+		s := newStore(t)
+		at := time.Now().UTC()
+		e := store.AuditEvent{At: at, Owner: "pat", RequestID: "r1", Tool: "email_send_status", Detail: "sent"}
+		must(t, s.AppendAuditOnce(ctx, e, "r1#sent"))
+		e.At = at.Add(time.Second)
+		if err := s.AppendAuditOnce(ctx, e, "r1#sent"); !errors.Is(err, store.ErrConflict) {
+			t.Fatalf("second append err = %v, want ErrConflict", err)
+		}
+		must(t, s.AppendAuditOnce(ctx, store.AuditEvent{At: at, Owner: "pat", RequestID: "r2", Tool: "email_send_status"}, "r2#sent"))
+		got, err := s.ListAudit(ctx, "pat", at.Add(-time.Minute), 10)
+		must(t, err)
+		if len(got) != 2 {
+			t.Fatalf("events = %+v, want one per key", got)
 		}
 	})
 

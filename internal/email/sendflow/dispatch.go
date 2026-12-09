@@ -6,7 +6,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -156,8 +158,12 @@ func (s *Service) fromLedger(ctx context.Context, ap store.Approval, a store.Acc
 	case reconcilable(row):
 		return s.reconcile(ctx, ap, a, row)
 	case terminal(row.State):
-		if row.State == store.SendSent && len(row.TrustResults) == 0 && s.now().Sub(row.Updated) >= TrustRecoveryGrace {
-			s.recoverTrust(ctx, ap, a)
+		if s.postSendDue(row) {
+			if _, err := s.settlePostSend(ctx, row, ap, nil, a, nil); err != nil {
+				// The answer stands; the pending mark keeps the work for a later
+				// read or the sweeper.
+				s.logf("recover post-send", "request", ap.ID, "err", err.Error())
+			}
 		}
 		return s.fromRow(ap, a, row), nil
 	case row.State == store.SendStaging:
@@ -492,114 +498,310 @@ func (s *Service) failFrom(ctx context.Context, ap store.Approval, a store.Accou
 	return o, nil
 }
 
-// finish runs the cleanup that follows a terminal outcome: audit, enrollment of
-// the approved trust changes (only after a real send) and deletion of the
-// message snapshot. Only unknown keeps the snapshot, until its 24 hour backstop.
+// finish runs the cleanup that follows a terminal outcome: deletion of the
+// message snapshot, then, only after a real send, the post-send work
+// (enrollment of the approved trust changes and the sent audit entry);
+// otherwise the outcome's audit entry. Only unknown keeps the snapshot, until
+// its 24 hour backstop. After a send the snapshot is dropped first, whatever
+// the rest of the post-send work does: that work reads only the payload, so
+// no content is kept to drive a retry.
 func (s *Service) finish(ctx context.Context, ap store.Approval, a store.Account, row store.SendRow) {
 	var pl api.EmailSendPayload
 	_ = json.Unmarshal(ap.Payload, &pl)
 	if row.State == store.SendSent {
-		s.recordTrust(ctx, ap.ID, s.enroll(ctx, a, pl))
+		if err := s.postSend(ctx, ap, a, pl, row); err != nil {
+			// The ledger still marks the work pending; recoverSent retries it.
+			s.logf("post-send", "request", ap.ID, "err", err.Error())
+		}
+		return
 	}
 	s.audit(ctx, a, toolSendStatus, ap.ID, pl.Recipients, ap.RFC822SHA256, row.State)
-	if _, err := s.Store.TransitionApproval(ctx, ap.ID, []string{store.ApprovalPending, store.ApprovalConsumed}, store.ApprovalConsumed, true); err != nil {
+	if err := s.dropSnapshot(ctx, ap.ID); err != nil {
 		s.logf("delete snapshot", "request", ap.ID, "err", err.Error())
 	}
 }
 
+// dropSnapshot deletes the sealed snapshot. An approval already consumed
+// without one, or gone, counts as dropped.
+func (s *Service) dropSnapshot(ctx context.Context, requestID string) error {
+	_, err := s.Store.TransitionApproval(ctx, requestID, []string{store.ApprovalPending, store.ApprovalConsumed}, store.ApprovalConsumed, true)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	return err
+}
+
+// postSend does the work a sent row owes, every step idempotent, and clears
+// the ledger's pending mark only once all of it succeeded: the snapshot
+// delete (first, so content goes whatever else fails), the contact batch
+// (claimed once per request), the results (taken once by the ledger) and the
+// sent audit entry (written once per request, at the sent time). A failed
+// delete does not stop the rest, but keeps the row pending so it is retried.
+func (s *Service) postSend(ctx context.Context, ap store.Approval, a store.Account, pl api.EmailSendPayload, row store.SendRow) error {
+	dropErr := s.dropSnapshot(ctx, ap.ID)
+	results, err := s.enroll(ctx, ap, a, pl)
+	if err != nil {
+		return err
+	}
+	if err := s.recordTrust(ctx, ap.ID, results); err != nil {
+		return err
+	}
+	if err := s.auditSent(ctx, ap, a, pl, sentAt(row)); err != nil {
+		return err
+	}
+	if dropErr != nil {
+		return dropErr
+	}
+	return s.Store.MarkPostSendDone(ctx, ap.ID)
+}
+
+// sentAt is when the row moved to sent. Rows from before SentAt existed fall
+// back to Updated.
+func sentAt(row store.SendRow) time.Time {
+	if !row.SentAt.IsZero() {
+		return row.SentAt
+	}
+	return row.Updated
+}
+
 // enroll applies the trust changes the approval carried and records every other
-// recipient as known (the account has now written to them). It returns what
-// happened to each trust change, so the approver can show the real result.
-func (s *Service) enroll(ctx context.Context, a store.Account, pl api.EmailSendPayload) []store.TrustResult {
+// recipient as known (the account has now written to them), through
+// version-checked contact batches keyed by the request: a block set before or
+// during the write is kept, tags are kept, and each batch lands whole or not
+// at all. It returns what happened to each trust change, so the approver can
+// show the real result.
+//
+// Each batch is claimed once. A second caller (a stalled original call and a
+// recovery, or two recoveries) gets ErrBatchApplied and reads the first
+// caller's row, so both report the same results. A request made before the
+// request-time cap may hold more trust changes than one batch; those are
+// applied in several batches (enrollChunks), each all or none. Any error
+// returns with no results, and the retry skips the batches already applied.
+func (s *Service) enroll(ctx context.Context, ap store.Approval, a store.Account, pl api.EmailSendPayload) ([]store.TrustResult, error) {
 	changed := map[string]bool{}
-	var results []store.TrustResult
+	var trust, known []string
 	for _, c := range pl.TrustChanges {
 		addr := strings.ToLower(c.Address)
-		if changed[addr] {
-			continue
+		if !changed[addr] {
+			changed[addr] = true
+			trust = append(trust, addr)
 		}
-		changed[addr] = true
-		res := store.TrustResult{AddressSHA256: store.AddressSHA256(addr), Result: store.TrustResultTrusted}
-		cur, gerr := s.Store.GetContact(ctx, a.ID, addr)
-		switch {
-		case gerr != nil && !errors.Is(gerr, store.ErrNotFound):
-			// Unreadable, it may be blocked, so trusting it could undo a block.
-			s.logf("enroll contact", "err", gerr.Error())
-			res.Result = store.TrustResultFailed
-		case gerr == nil && cur.Trust == store.TrustBlocked:
-			res.Result = store.TrustResultKeptBlocked // a block set since the request still wins
-		default:
-			if err := s.Store.PutContact(ctx, store.Contact{AccountID: a.ID, Address: addr, Trust: store.TrustTrusted, Updated: s.now()}); err != nil {
-				s.logf("enroll contact", "err", err.Error())
-				res.Result = store.TrustResultFailed
-			}
-		}
-		results = append(results, res)
 	}
 	for _, r := range pl.Recipients {
 		addr := strings.ToLower(r)
-		if changed[addr] || strings.EqualFold(addr, a.Address) {
-			continue
-		}
-		if _, err := s.Store.GetContact(ctx, a.ID, addr); errors.Is(err, store.ErrNotFound) {
-			_ = s.Store.PutContact(ctx, store.Contact{AccountID: a.ID, Address: addr, Trust: store.TrustKnown, Updated: s.now()})
+		if !changed[addr] && !strings.EqualFold(addr, a.Address) {
+			changed[addr] = true
+			known = append(known, addr)
 		}
 	}
-	return results
+	results, err := s.applyChunks(ctx, ap, a, enrollChunks(trust, known, false))
+	if errors.Is(err, store.ErrBatchTooLarge) {
+		// A request made before the cap can need more known marks than one
+		// batch holds. The refused batch wrote nothing, its claim included, so
+		// the split batches can reuse the request's claim ids.
+		results, err = s.applyChunks(ctx, ap, a, enrollChunks(trust, known, true))
+	}
+	return results, err
+}
+
+// applyChunks applies each batch under its claim id: the request id, then
+// request id #1, #2 and so on.
+func (s *Service) applyChunks(ctx context.Context, ap store.Approval, a store.Account, chunks []enrollChunk) ([]store.TrustResult, error) {
+	var results []store.TrustResult
+	for i, c := range chunks {
+		id := ap.ID
+		if i > 0 {
+			id = fmt.Sprintf("%s#%d", ap.ID, i)
+		}
+		row, err := s.Store.ApplyContactBatch(ctx, store.ContactBatchRow{RequestID: id, Owner: a.Owner, AccountID: a.ID, Known: c.known, Created: s.now()}, c.trust)
+		if errors.Is(err, store.ErrBatchApplied) {
+			row, err = s.Store.GetContactBatch(ctx, id)
+		}
+		if err != nil {
+			return nil, err
+		}
+		results = append(results, trustResults(c.trust, row.Applied, row.Skipped)...)
+	}
+	return results, nil
+}
+
+// enrollChunk is one contact batch of an enrollment.
+type enrollChunk struct{ trust, known []string }
+
+// enrollChunks splits an enrollment into contact batches. A request within
+// the cap is always one batch: the store writes a known mark only for a
+// recipient with no contact, so its writes stay within enrollWrites, which
+// fits one transaction. Only a request made before the cap, with more trust
+// changes than one batch holds, is split: at most store.MaxContactBatch trust
+// changes per batch, and known marks filling the last batch up to
+// store.MaxTransactWrites (one write is the claim, and each mark is counted
+// as a write) before starting another.
+//
+// split forces the second form, for a batch within the cap that the store
+// still refused as too large (a request made before the cap whose recipients
+// had no contacts).
+func enrollChunks(trust, known []string, split bool) []enrollChunk {
+	if len(trust)+len(known) == 0 {
+		return nil
+	}
+	if len(trust) <= store.MaxContactBatch && !split {
+		return []enrollChunk{{trust: trust, known: known}}
+	}
+	var cs []enrollChunk
+	for i := 0; i < len(trust); i += store.MaxContactBatch {
+		cs = append(cs, enrollChunk{trust: trust[i:min(i+store.MaxContactBatch, len(trust))]})
+	}
+	for _, k := range known {
+		if len(cs) == 0 || 1+len(cs[len(cs)-1].trust)+len(cs[len(cs)-1].known) >= store.MaxTransactWrites {
+			cs = append(cs, enrollChunk{})
+		}
+		last := &cs[len(cs)-1]
+		last.known = append(last.known, k)
+	}
+	return cs
+}
+
+// enrollWrites bounds the writes of an enroll batch for a request within the
+// cap: the claim, at most store.MaxContactBatch trust changes (policy refuses
+// more), and a known mark only for a recipient with no contact row, which
+// policy makes a trust change unless one of its maxSenderLookups Sent searches
+// found it. Recipients that already have a contact cost no write. The bound is
+// not 1 plus mailmsg.MaxRecipients (that is 101); it is this smaller sum.
+const enrollWrites = 1 + store.MaxContactBatch + maxSenderLookups
+
+// The conversion fails to compile if enrollWrites exceeds one transaction.
+const _ = uint(store.MaxTransactWrites - enrollWrites)
+
+// trustResults maps each trust change to trusted (applied) or kept_blocked
+// (skipped). The batch reports every address as one or the other.
+func trustResults(trust, applied, skipped []string) []store.TrustResult {
+	var out []store.TrustResult
+	for _, addr := range trust {
+		r := store.TrustResultFailed // unreachable: a batch lists every address
+		switch {
+		case slices.Contains(applied, addr):
+			r = store.TrustResultTrusted
+		case slices.Contains(skipped, addr):
+			r = store.TrustResultKeptBlocked
+		}
+		out = append(out, store.TrustResult{AddressSHA256: store.AddressSHA256(addr), Result: r})
+	}
+	return out
 }
 
 // recordTrust writes the enrollment results to the ledger, which queues them
-// for the approver. The ledger takes them once; if this write is lost, a later
-// status read of the sent row records them from the contacts (recoverTrust).
-func (s *Service) recordTrust(ctx context.Context, requestID string, results []store.TrustResult) {
+// for the approver. The ledger takes them once, so ErrConflict means they are
+// already there.
+func (s *Service) recordTrust(ctx context.Context, requestID string, results []store.TrustResult) error {
 	if len(results) == 0 {
-		return
+		return nil
 	}
 	if _, err := s.Store.RecordSendTrust(ctx, requestID, results, s.now()); err != nil && !errors.Is(err, store.ErrConflict) {
-		s.logf("record trust results", "request", requestID, "err", err.Error())
+		return err
 	}
+	return nil
 }
 
-// TrustRecoveryGrace is how long after the move to sent a status read waits
-// before recovering missing trust results. Sooner, it could race the call
-// that sent and is still enrolling, read contacts that call has not written
-// yet, and lock in "failed" for them.
+// auditSent writes the sent audit entry once per request, keyed by the
+// request and the sent state, at the sent time, so the call that sent and a
+// recovery that overlaps or follows it leave one entry with the same time.
+func (s *Service) auditSent(ctx context.Context, ap store.Approval, a store.Account, pl api.EmailSendPayload, at time.Time) error {
+	err := s.Store.AppendAuditOnce(ctx, auditEvent(a, toolSendStatus, ap.ID, pl.Recipients, ap.RFC822SHA256, store.SendSent, at), ap.ID+"#"+store.SendSent)
+	if errors.Is(err, store.ErrConflict) {
+		return nil
+	}
+	return err
+}
+
+// TrustRecoveryGrace is how long after the move to sent a status read or the
+// sweeper waits before redoing pending post-send work. The shared batch makes
+// an overlap with a still running original call agree, so the grace only
+// spares the normal path a redundant pass.
 const TrustRecoveryGrace = 2 * time.Minute
 
-// recoverTrust records the results of a sent row whose enrollment results
-// were never written (the write failed, or the call died after the move to
-// sent). It reads the contacts and writes none, so it cannot undo a change
-// the owner made since: trusted reads as trusted, blocked as kept_blocked,
-// and anything else as failed, since enrollment did not make it trusted.
-func (s *Service) recoverTrust(ctx context.Context, ap store.Approval, a store.Account) {
+// postSendDue reports whether a sent row's post-send work is still pending
+// past the grace.
+func (s *Service) postSendDue(row store.SendRow) bool {
+	return row.State == store.SendSent && row.PostSendPending && s.now().Sub(sentAt(row)) >= TrustRecoveryGrace
+}
+
+// recoverSent redoes the post-send work of a sent row whose call died or lost
+// a step after the move to sent, including before enroll ran, and drops the
+// snapshot if that call died before it could. Recovery may promote a known
+// contact to trusted: the approval authorized that change, owners cannot set
+// a contact to known (only block or tag), and a block still wins.
+func (s *Service) recoverSent(ctx context.Context, ap store.Approval, a store.Account, row store.SendRow) error {
 	var pl api.EmailSendPayload
-	if err := json.Unmarshal(ap.Payload, &pl); err != nil || len(pl.TrustChanges) == 0 {
-		return
+	if err := json.Unmarshal(ap.Payload, &pl); err != nil {
+		return &permanentError{reason: "bad_payload", err: err}
 	}
-	seen := map[string]bool{}
-	var results []store.TrustResult
-	for _, c := range pl.TrustChanges {
-		addr := strings.ToLower(c.Address)
-		if seen[addr] {
-			continue
+	return s.postSend(ctx, ap, a, pl, row)
+}
+
+// PostSendMaxAge is how long post-send work is retried after the send before
+// it is abandoned, so a row whose failure never clears does not sit in the
+// sweep index for the ledger's whole life.
+const PostSendMaxAge = 7 * 24 * time.Hour
+
+// permanentError is a post-send failure no retry can fix.
+type permanentError struct {
+	reason string
+	err    error
+}
+
+func (e *permanentError) Error() string { return e.reason + ": " + e.err.Error() }
+func (e *permanentError) Unwrap() error { return e.err }
+
+// settlePostSend runs the due post-send work of a sent row and decides how it
+// ends. Done, it returns (false, nil). A transient failure returns the error
+// and leaves the work pending for the next read or sweep. A permanent one
+// (the approval or account is gone, the payload does not decode) or any
+// failure older than PostSendMaxAge abandons the work: one audit entry with
+// a reason code and no content, and the row leaves the sweep index. It then
+// returns (true, nil), so the sweep does not count it as an error.
+func (s *Service) settlePostSend(ctx context.Context, row store.SendRow, ap store.Approval, aerr error, a store.Account, accErr error) (bool, error) {
+	var reason string
+	var err error
+	switch {
+	case errors.Is(aerr, store.ErrNotFound):
+		reason = "approval_gone"
+	case aerr != nil:
+		err = aerr
+	case errors.Is(accErr, store.ErrNotFound):
+		reason = "account_gone"
+	case accErr != nil:
+		err = accErr
+	default:
+		err = s.recoverSent(ctx, ap, a, row)
+		var pe *permanentError
+		if errors.As(err, &pe) {
+			reason = pe.reason
 		}
-		seen[addr] = true
-		res := store.TrustResult{AddressSHA256: store.AddressSHA256(addr), Result: store.TrustResultFailed}
-		cur, err := s.Store.GetContact(ctx, a.ID, addr)
-		if err != nil && !errors.Is(err, store.ErrNotFound) {
-			return // unknown is not failed: leave it for a later read to retry
-		}
-		if err == nil {
-			switch cur.Trust {
-			case store.TrustTrusted:
-				res.Result = store.TrustResultTrusted
-			case store.TrustBlocked:
-				res.Result = store.TrustResultKeptBlocked
-			}
-		}
-		results = append(results, res)
 	}
-	s.recordTrust(ctx, ap.ID, results)
+	if reason == "" && err != nil && s.now().Sub(sentAt(row)) >= PostSendMaxAge {
+		reason = "expired"
+	}
+	if reason == "" {
+		return false, err
+	}
+	s.logf("post-send abandoned", "request", row.RequestID, "reason", reason)
+	return true, s.abandonPostSend(ctx, row, reason)
+}
+
+// abandonPostSend ends post-send work that cannot finish. The snapshot delete
+// is still tried, since no content may outlive the send; the audit entry is
+// written once; then the pending mark is cleared, which takes the row out of
+// the sweep index. A failure here is transient and retried.
+func (s *Service) abandonPostSend(ctx context.Context, row store.SendRow, reason string) error {
+	if err := s.dropSnapshot(ctx, row.RequestID); err != nil && !errors.Is(err, store.ErrInvalidTransition) {
+		return err
+	}
+	e := store.AuditEvent{At: s.now(), Owner: row.Owner, RequestID: row.RequestID, AccountID: row.AccountID,
+		Tool: toolSendStatus, ApprovalID: row.RequestID, Detail: "post_send_abandoned:" + reason}
+	if err := s.Store.AppendAuditOnce(ctx, e, row.RequestID+"#post_send_abandoned"); err != nil && !errors.Is(err, store.ErrConflict) {
+		return err
+	}
+	return s.Store.MarkPostSendDone(ctx, row.RequestID)
 }
 
 // closeRequest records a denied or expired request locally and drops its

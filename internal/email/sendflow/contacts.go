@@ -258,7 +258,7 @@ func (s *Service) ContactsStatus(ctx context.Context, owner, requestID string) (
 
 	// 4. Claim and apply in one transaction.
 	row, err := s.Store.ApplyContactBatch(ctx, store.ContactBatchRow{RequestID: ap.ID, Owner: owner, AccountID: a.ID, Created: s.now()}, out.Requested)
-	if errors.Is(err, store.ErrConflict) {
+	if errors.Is(err, store.ErrBatchApplied) {
 		// Another call claimed it first; its row is the answer.
 		if row, err = s.Store.GetContactBatch(ctx, ap.ID); err == nil {
 			return s.finishContacts(ctx, ap, a, out, row), nil
