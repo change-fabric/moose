@@ -89,3 +89,27 @@ func TestSignInNamesMooseAndCentersOnePasskeyButton(t *testing.T) {
 		t.Error("the sign-in page still calls itself the approval queue")
 	}
 }
+
+// A dead enrollment link is not a dead end: it says why in plain words, offers
+// the way back to approvals, and sets the command apart as code with where to
+// run it.
+func TestInvalidEnrollmentLinkOffersAWayForward(t *testing.T) {
+	h := newHarness(t)
+	r := h.get("/approve/register/bogus")
+	if r.Code != http.StatusNotFound {
+		t.Fatalf("bogus enrollment link: %d", r.Code)
+	}
+	for _, want := range []string{
+		`<h1>Link not valid</h1>`,
+		`<a class="btn primary" href="/approve/queue">Go to approvals</a>`,
+		`<pre class="cmd" tabindex="0"><code>moose-approver enroll</code></pre>`,
+		"On the machine where moose-approver runs",
+	} {
+		if !strings.Contains(r.Body, want) {
+			t.Errorf("invalid enrollment page lacks %s", want)
+		}
+	}
+	if strings.Contains(r.Body, "Run moose-approver enroll for a new one") {
+		t.Error("the command still sits in the sentence")
+	}
+}
