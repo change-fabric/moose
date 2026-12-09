@@ -45,6 +45,8 @@ mark{background:var(--error);color:var(--surface);padding:0 .1rem;border-radius:
 pre.body{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--canvas);border:1px solid var(--border);border-radius:var(--radius);padding:1rem;margin:1rem 0 0;font:1rem/1.5 var(--mono);max-height:28rem;overflow:auto}
 .chip{color:var(--error);background:var(--error-soft);margin:0 .25rem .25rem 0}
 .way-back a{display:inline-flex;align-items:center;min-height:var(--target,44px)}
+main.signin{max-width:24rem;min-height:100dvh;display:flex;flex-direction:column;justify-content:center;text-align:center}
+main.signin h1{font-size:var(--text-3xl);line-height:34px}
 .sha{font-family:var(--mono);font-size:.833rem;overflow-wrap:anywhere}
 .actions.confirm button,#decide #approve,#register,#login{width:100%;min-height:3.5rem;font-size:1.2rem}
 #decide{flex-direction:column;align-items:stretch}
@@ -219,7 +221,7 @@ var pageTmpl = template.Must(template.New("page").Funcs(funcs).Parse(`{{define "
 <style nonce="{{.Nonce}}">{{.CSS}}</style>
 </head>
 <body>
-<main id="main" data-kind="{{.Kind}}"{{if .Pending}} data-id="{{.V.ID}}" data-sha="{{.V.PayloadSHA256}}"{{if .V.NeedsFrom}} data-from="{{.V.From.AccountID}}"{{end}}{{end}}{{if .Continue}} data-continue="{{.Continue}}"{{end}}>
+<main id="main"{{if eq .Body "login"}} class="signin"{{end}} data-kind="{{.Kind}}"{{if .Pending}} data-id="{{.V.ID}}" data-sha="{{.V.PayloadSHA256}}"{{if .V.NeedsFrom}} data-from="{{.V.From.AccountID}}"{{end}}{{end}}{{if .Continue}} data-continue="{{.Continue}}"{{end}}>
 <h1>{{.Heading}}</h1>
 {{if .Notice}}<p class="note">{{.Notice}}</p>{{end}}
 {{if .V}}{{if .Pending}}{{template "banner" .V}}{{end}}{{end}}

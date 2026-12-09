@@ -681,7 +681,7 @@ var kindLabels = map[string]string{
 
 // signIn is the passkey sign-in page, the one thing a signed-out visitor sees.
 func (s *Server) signIn(w http.ResponseWriter, r *http.Request) {
-	s.writePage(w, http.StatusUnauthorized, pageView{Title: "Approval queue", Heading: "Approval queue", Body: "login",
+	s.writePage(w, http.StatusUnauthorized, pageView{Title: "Sign in to moose", Heading: "Sign in to moose", Body: "login",
 		SignOutPending: s.Guard.PendingSignOut(r)})
 }
 
