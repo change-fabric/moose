@@ -31,6 +31,11 @@ esac
 deadline=$(( $(date +%s) + limit ))
 
 while :; do
+  left=$(( deadline - $(date +%s) ))
+  if [ "$left" -le 0 ]; then
+    echo timeout
+    exit 5
+  fi
   raw=$(curl -s -i --max-time 10 -H 'Accept: application/json' "$url" | tr -d '\r')
   body=$(printf '%s\n' "$raw" | tail -n 1)
   pause=$(printf '%s\n' "$raw" | sed -n 's/^[Rr]etry-[Aa]fter: *\([0-9][0-9]*\)$/\1/p' | head -n 1)
@@ -53,10 +58,6 @@ while :; do
     pause=$every
   fi
   left=$(( deadline - $(date +%s) ))
-  if [ "$left" -le 0 ]; then
-    echo timeout
-    exit 5
-  fi
   [ "$pause" -gt "$left" ] && pause=$left
   [ "$pause" -lt 1 ] && pause=1
   sleep "$pause"
