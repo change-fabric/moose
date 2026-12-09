@@ -136,8 +136,12 @@ export function AccountRow({ account, entry, presets, csrf, onChange }: Props) {
               <WarningIcon /> {account.problem}
             </p>
           )}
+          {reconnect && <div className="row-action">{startForm(reconnect)}</div>}
           {account.states.map((id) => {
             const s = entry?.states.find((x) => x.id === id);
+            // The problem line above already says access was lost; its
+            // reconnect state would only repeat it.
+            if (account.problem && s?.kind === "reconnect") return null;
             return s ? (
               <p key={id} className="note">
                 <strong>{s.title}.</strong> {s.help}
@@ -165,7 +169,7 @@ export function AccountRow({ account, entry, presets, csrf, onChange }: Props) {
                     <StateMark state={c.state} /> {c.summary}
                   </p>
                   <p className="muted">{GOOD.has(c.state) ? CAP_BLURB[c.id].now : CAP_BLURB[c.id].then}</p>
-                  {c.note && <p className="muted">{c.note}</p>}
+                  {c.note && c.note !== account.problem && <p className="muted">{c.note}</p>}
                 </div>
                 <div className="cap-actions">
                   {c.actions.map((a) => {
@@ -181,7 +185,6 @@ export function AccountRow({ account, entry, presets, csrf, onChange }: Props) {
             ))}
           </ul>
 
-          {reconnect && <div className="row-action">{startForm(reconnect)}</div>}
           {refresh && <div className="row-action">{startForm(refresh, true)}</div>}
 
           <ColorPicker account={account} presets={presets} csrf={csrf} onChange={onChange} />

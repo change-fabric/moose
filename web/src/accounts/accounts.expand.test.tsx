@@ -49,6 +49,21 @@ describe("accounts list", () => {
     expect(within(row("dana@gmail.example")).queryByRole("button", { name: "Reconnect" })).toBeNull();
   });
 
+  it("says lost access once, with Reconnect right under it", async () => {
+    await renderAccounts(fix);
+    const acct = fix.accounts.find((a) => a.id === "acct-reauth")!;
+    fireEvent.click(toggle(acct.address));
+    const region = screen.getByRole("region", { name: `${acct.address} details` });
+    expect(acct.problem).toBeTruthy();
+    expect(within(region).getAllByText(acct.problem!, { exact: false })).toHaveLength(1);
+    expect(within(region).queryByText(/revoked or expired the grant/)).toBeNull();
+    const problem = within(region).getByText(acct.problem!, { exact: false });
+    const button = within(region).getByRole("button", { name: "Reconnect" });
+    // Reconnect is the next thing after the problem line, before the capability rows.
+    expect(problem.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(button.compareDocumentPosition(within(region).getByRole("heading", { name: "Read email" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("keeps the keyboard order: capability actions, colors, custom color, Disconnect last", async () => {
     await renderAccounts(fix);
     fireEvent.click(toggle("studio@whitfield.example"));
