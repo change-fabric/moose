@@ -25,7 +25,7 @@ describe("trustOutcome", () => {
   it("waits on the outcome when none is trusted and one address has no result", () => {
     expect(
       trustOutcome({ ...base, outcome: "sent", trust_applied: [{ address: "a@x.org", result: "failed" }, { address: "b@x.org" }] }),
-    ).toBe("unconfirmed");
+    ).toBe("partly_reported");
   });
   it("says none applied when no address ended trusted", () => {
     expect(

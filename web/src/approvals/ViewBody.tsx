@@ -93,15 +93,17 @@ function Who({ label, list }: { label: string; list?: Recipient[] }) {
 
 // TrustOutcome is what a History record can say about its trust change. With
 // reported results: applied (every address trusted), partly_applied (some
-// were) or none_applied (none were). Without them: requested (sent, but the
+// were), none_applied (none were) or partly_reported (none trusted and some
+// unreported). Without them: requested (sent, but the
 // record predates those reports), not_applied (confirmed not sent: failed,
 // denied or expired) or unconfirmed (the send's outcome is not known yet).
-export type TrustOutcome = "applied" | "partly_applied" | "none_applied" | "requested" | "not_applied" | "unconfirmed";
+export type TrustOutcome = "applied" | "partly_applied" | "none_applied" | "partly_reported" | "requested" | "not_applied" | "unconfirmed";
 
 const trustTitle: Record<TrustOutcome, string> = {
   applied: "Trust applied",
   partly_applied: "Trust change partly applied",
   none_applied: "Trust change not applied",
+  partly_reported: "Trust change waiting on the send's outcome",
   requested: "Trust change requested with this email",
   not_applied: "Trust change not applied",
   unconfirmed: "Trust change waiting on the send's outcome",
@@ -110,6 +112,7 @@ const trustHint: Record<TrustOutcome, string> = {
   applied: "What moose did after the email was sent. An address you blocked stays blocked.",
   partly_applied: "What moose did after the email was sent. An address you blocked stays blocked.",
   none_applied: "What moose did after the email was sent. An address you blocked stays blocked.",
+  partly_reported: "moose did not report a result for every address. An address you blocked stays blocked.",
   requested: "moose applies it after the send. An address you blocked stays blocked.",
   not_applied: "moose applies a trust change only when the email is sent, and this one was not.",
   unconfirmed: "moose applies it only if the email was sent, and that is not confirmed yet.",

@@ -315,6 +315,8 @@ describe("history states", () => {
     await screen.findByText(/Search covers/);
     const g = within(detail()).getByRole("group", { name: "Trust change in this request" });
     expect(within(g).getByText("Trust change waiting on the send's outcome")).toBeTruthy();
+    expect(within(g).getByText("moose did not report a result for every address. An address you blocked stays blocked.")).toBeTruthy();
+    expect(within(g).queryByText(/not confirmed/)).toBeNull();
     const items = within(g).getAllByRole("listitem").map((li) => li.textContent);
     expect(items).toEqual(["broken@elsewhere.example failed", "carol@elsewhere.example requested"]);
   });
