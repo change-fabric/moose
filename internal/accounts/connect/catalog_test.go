@@ -197,7 +197,7 @@ func TestGoogleConsentHelpOnceAndHostNeutral(t *testing.T) {
 	if strings.Contains(all, "changefabric") || strings.Contains(all, ".org") {
 		t.Errorf("consent help names a host: %q", all)
 	}
-	if !strings.Contains(st.Help, "if it is not, stop") {
+	if !strings.Contains(st.Help, "If it is not the one you noted, stop") {
 		t.Errorf("the warning step does not say when to stop: %q", st.Help)
 	}
 }
