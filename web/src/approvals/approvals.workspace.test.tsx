@@ -227,6 +227,41 @@ describe("history states", () => {
     expect(within(detail()).getByText(/no longer kept/)).toBeTruthy();
     expect(within(detail()).getByText("Denied")).toBeTruthy();
   });
+  it("names a history record instead of asking to approve it, and puts its trust change in the past", async () => {
+    wide(true);
+    const e = entry("mail-single", { n: 1, outcome: "sent" });
+    if (e.view?.mail) e.view.mail.trust_changes = [{ address: "bob@elsewhere.example", to: "trusted" }];
+    await renderApprovals(makeServer([], [e]), "/approve/queue/history");
+    await screen.findByText(/Search covers all 1 entries|Search covers/);
+    const d = detail();
+    expect(within(d).getByRole("heading", { name: "Email request" })).toBeTruthy();
+    expect(within(d).queryByText(/^Approve this/)).toBeNull();
+    expect(within(d).queryByText(/Approving also/)).toBeNull();
+    const g = within(d).getByRole("group", { name: "Trust change in this request" });
+    // A send does not prove the change applied (a blocked address is skipped), so it reads as requested.
+    expect(within(g).getByText("Trust change requested with this email")).toBeTruthy();
+    expect(within(g).getByText("requested: trusted")).toBeTruthy();
+    expect(within(g).queryByText(/now trusts/)).toBeNull();
+  });
+
+  for (const [outcome, status, title, tag] of [
+    ["failed", "approved", "Trust change not applied", "unchanged"],
+    ["", "denied", "Trust change not applied", "unchanged"],
+    ["uncertain", "approved", "Trust change waiting on the send's outcome", "requested: trusted"],
+    ["", "approved", "Trust change waiting on the send's outcome", "requested: trusted"],
+  ] as const) {
+    it(`words a trust change for outcome "${outcome}" and status ${status} without overclaiming`, async () => {
+      wide(true);
+      const e = entry("mail-single", { n: 1, outcome, status });
+      if (e.view?.mail) e.view.mail.trust_changes = [{ address: "bob@elsewhere.example", to: "trusted" }];
+      await renderApprovals(makeServer([], [e]), "/approve/queue/history");
+      await screen.findByText(/Search covers/);
+      const g = within(detail()).getByRole("group", { name: "Trust change in this request" });
+      expect(within(g).getByText(title)).toBeTruthy();
+      expect(within(g).getByText(tag)).toBeTruthy();
+      expect(within(g).queryByText(/now trusts/)).toBeNull();
+    });
+  }
 });
 
 describe("address typography", () => {
