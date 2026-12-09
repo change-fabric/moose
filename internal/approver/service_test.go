@@ -152,7 +152,7 @@ func TestContactTrustBatchAndDashboardSession(t *testing.T) {
 	dash, _ := json.Marshal(api.DashboardSessionPayload{Owner: owner, ClientID: "client-1", ClientName: "<script>alert(1)</script>Claude", RedirectURIHost: "claude.ai", TxnHash: sum("handle")})
 	c2 := h.create(api.CreateBody{IdempotencyKey: "d1", Kind: api.KindDashboardSession, Payload: dash})
 	page = h.get("/approve/r/" + c2.RequestID)
-	for _, want := range []string{"client-1", "claude.ai", "&lt;script&gt;alert(1)&lt;/script&gt;Claude"} {
+	for _, want := range []string{"client-1", "claude.ai", "&lt;script&gt;alert(1)&lt;/script&gt;Claude", `<main id="main" class="signin wide"`, `main.signin.wide{max-width:30rem}`} {
 		if !strings.Contains(page.Body, want) {
 			t.Errorf("dashboard-session page lacks %q", want)
 		}
