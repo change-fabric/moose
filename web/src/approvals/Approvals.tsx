@@ -354,7 +354,7 @@ export function Approvals() {
               </button>
             ))}
             {facets.accounts.map((a) => (
-              <button key={a} type="button" className="pill addr-text" aria-pressed={filters.accounts.includes(a)} onClick={() => changeFilters({ ...filters, accounts: flip(filters.accounts, a) })}>
+              <button key={a} type="button" className="pill pill-addr" title={a} aria-pressed={filters.accounts.includes(a)} onClick={() => changeFilters({ ...filters, accounts: flip(filters.accounts, a) })}>
                 {filters.accounts.includes(a) && <CheckIcon />}
                 {a}
               </button>

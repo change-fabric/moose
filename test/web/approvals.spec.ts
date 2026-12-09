@@ -213,3 +213,14 @@ test.describe("approvals, phone", () => {
     await expect(page.getByRole("list", { name: "Pending approvals" })).toBeVisible();
   });
 });
+
+test("a long mailbox address in the quick filters stays on one line, with the full address kept", async ({ page, stack }) => {
+  await stack.signIn();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openApprovals(page);
+  const long = "a.very.long.mailbox.name.that.keeps.going@subdomain.department.long-company-name-holdings.example.org";
+  const pill = page.getByRole("group", { name: "Quick filters" }).getByRole("button", { name: long });
+  await expect(pill).toHaveAttribute("title", long);
+  const box = (await pill.boundingBox())!;
+  expect(box.height).toBeLessThanOrEqual(46);
+});
