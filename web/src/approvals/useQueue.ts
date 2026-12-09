@@ -12,7 +12,8 @@ import type { QueueItem } from "./types";
 // One poller per browser: visible tabs contend for a Web Lock and only the
 // holder polls on a timer. It broadcasts every version it reads, and the other
 // tabs fetch the queue when the version differs from theirs. A tab that is
-// hidden gives the lock up. Without Web Locks every tab polls for itself.
+// hidden gives the lock up. Without Web Locks or BroadcastChannel every tab
+// polls for itself. Focus and becoming visible still check in every tab.
 export const POLL_MS = 15000;
 export const IDLE_POLL_MS = 60000;
 export const IDLE_AFTER_MS = 120000;
@@ -89,10 +90,11 @@ export function useQueue(random: () => number = Math.random) {
     let fails = 0;
     let lastActive = Date.now();
     let sharedAt = 0;
-    const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
-    // The channel only serves the shared poller, so a tab without Web Locks,
-    // which polls for itself, opens none.
-    const chan = locks && typeof BroadcastChannel !== "undefined" ? new BroadcastChannel(CHANNEL) : undefined;
+    // A shared poller needs both a lock to elect it and a channel to reach the
+    // other tabs. Missing either, every tab polls for itself.
+    const shared = typeof navigator !== "undefined" && !!navigator.locks && typeof BroadcastChannel !== "undefined";
+    const locks = shared ? navigator.locks : undefined;
+    const chan = shared ? new BroadcastChannel(CHANNEL) : undefined;
     // Without Web Locks this tab is its own leader.
     let leader = !locks;
     let release: (() => void) | undefined;

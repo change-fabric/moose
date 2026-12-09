@@ -190,6 +190,18 @@ describe("one poller per browser", () => {
     for (const h of hooks) expect(h.result.current.state.stale).toBe(false);
   });
 
+  it("shares a real key press with the other tabs", async () => {
+    await tabs(2);
+    const sent: unknown[] = [];
+    const post = FakeChannel.prototype.postMessage;
+    vi.spyOn(FakeChannel.prototype, "postMessage").mockImplementation(function (this: FakeChannel, data: unknown) {
+      sent.push(data);
+      post.call(this, data);
+    });
+    fireEvent.keyDown(window, { key: "j" });
+    expect(sent).toContainEqual({ active: true });
+  });
+
   it("lets an interaction in any tab bring polling back to 15 s", async () => {
     const { srv } = await tabs(2);
     await advance(190000); // idle; the polling tab's next check is due at 240 s
@@ -199,6 +211,19 @@ describe("one poller per browser", () => {
     FakeChannel.open[1]!.postMessage({ active: true });
     await advance(16000);
     expect(versionCalls(srv)).toBe(before + 1);
+  });
+});
+
+describe("Web Locks without BroadcastChannel", () => {
+  it("lets every tab poll for itself", async () => {
+    const srv = makeServer([item("mail-single")]);
+    install(srv);
+    Object.defineProperty(navigator, "locks", { value: fakeLocks(), configurable: true });
+    vi.stubGlobal("BroadcastChannel", undefined);
+    renderHook(() => useQueue());
+    renderHook(() => useQueue());
+    await advance(16000);
+    expect(versionCalls(srv)).toBe(2);
   });
 });
 
