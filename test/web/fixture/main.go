@@ -15,9 +15,9 @@
 //	GET info                             what is seeded (JSON)
 //	webauthn                             answer WebAuthn options with the passkey
 //	advance?seconds=N                    move the stack's clock forward
-//	request                              create a pending request now
+//	request                              create a pending request now; "to" lists recipients, each a trust change
 //	decide?id=&action=                   decide a request out of band
-//	outcome?id=&state=                   report a ledger outcome
+//	outcome?id=&state=&seq=&trust=       report a ledger outcome; trust is addr:result pairs, comma separated
 package main
 
 import (
@@ -34,6 +34,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	estore "github.com/change-fabric/moose/internal/accounts/store"
+	"github.com/change-fabric/moose/internal/approver/api"
 )
 
 // Server holds the current stack and swaps it on reset.
@@ -119,6 +122,7 @@ func (f *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /__fixture/request", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Key, Account, Subject, Body string
+			To                          []string
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&in); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -129,7 +133,7 @@ func (f *Server) Handler() http.Handler {
 		if from.ID == "" {
 			from = dana
 		}
-		res, err := s.createMail(mailSpec{Key: in.Key, From: from, Subject: in.Subject, Body: in.Body + "\n"})
+		res, err := s.createMail(mailSpec{Key: in.Key, From: from, To: in.To, Subject: in.Subject, Body: in.Body + "\n"})
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
@@ -158,7 +162,13 @@ func (f *Server) Handler() http.Handler {
 		s := f.stack()
 		q := r.URL.Query()
 		seq, _ := strconv.ParseInt(q.Get("seq"), 10, 64)
-		if _, err := s.client.PushOutcome(r.Context(), q.Get("id"), outcomeBody(q.Get("state"), seq)); err != nil {
+		body := outcomeBody(q.Get("state"), seq)
+		for _, pair := range strings.Split(q.Get("trust"), ",") {
+			if a, res, ok := strings.Cut(pair, ":"); ok {
+				body.Trust = append(body.Trust, api.TrustResult{AddressSHA256: estore.AddressSHA256(a), Result: res})
+			}
+		}
+		if _, err := s.client.PushOutcome(r.Context(), q.Get("id"), body); err != nil {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
 		}
