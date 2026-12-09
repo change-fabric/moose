@@ -128,7 +128,7 @@ var knownProviders = []known{
 		soonHelp: "Google is not connected on this deployment.",
 		states: []State{
 			{ID: StateUnverifiedApp, Kind: StateAuth, Title: "Unverified app warning",
-				Help: "Before you continue, note the address of this page. Google then warns that the app is unverified, because this moose is your own private app, and names an address. If it is not the one you noted, stop. If it is, click Advanced, continue to it, and allow both permissions."},
+				Help: "Before you continue, note the address of this page. If Google then warns that the app is unverified and names an address, compare it with the one you noted. If it differs, stop. If it matches, click Advanced, continue to it, and allow both permissions."},
 			{ID: StateNeedsReauth, Kind: StateReconnect, Title: "Reconnect Google",
 				Help: "Google revoked or expired the grant. Reconnect the same mailbox to restore it."},
 		},
