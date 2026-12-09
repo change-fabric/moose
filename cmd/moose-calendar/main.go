@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"github.com/change-fabric/moose/internal/accounts/accountspage"
+	"github.com/change-fabric/moose/internal/secheaders"
 	"log/slog"
 	"net"
 	"net/http"
@@ -120,7 +121,7 @@ func newHandler(version string, protect func(http.Handler) http.Handler, registe
 		mcp = protect(mcp)
 	}
 	mux.Handle(oauthas.CalendarMCPPath, mcp)
-	return mux
+	return secheaders.HSTS(mux)
 }
 
 func serve(log *slog.Logger, addr string, h http.Handler) error {

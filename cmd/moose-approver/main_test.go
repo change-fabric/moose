@@ -24,6 +24,7 @@ import (
 	"github.com/change-fabric/moose/internal/approver/store"
 	"github.com/change-fabric/moose/internal/approver/webauthn/webauthntest"
 	"github.com/change-fabric/moose/internal/config"
+	"github.com/change-fabric/moose/internal/secheaders"
 	"github.com/change-fabric/moose/internal/webui"
 )
 
@@ -269,5 +270,20 @@ func TestEveryManifestAssetServed(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestEveryRouteSendsHSTS(t *testing.T) {
+	srv := httptest.NewServer(newWiring(t).handler())
+	defer srv.Close()
+	for _, p := range []string{"/healthz", "/approve/r/apr_x", "/approve/api/requests/apr_x", "/no-such-route"} {
+		res, err := http.Get(srv.URL + p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if got := res.Header.Get("Strict-Transport-Security"); got != secheaders.HSTSValue {
+			t.Errorf("%s: Strict-Transport-Security %q", p, got)
+		}
 	}
 }
