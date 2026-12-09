@@ -724,6 +724,10 @@ type Settings interface {
 // Audit holds metadata-only audit rows with a 90-day ttl.
 type Audit interface {
 	AppendAudit(ctx context.Context, e AuditEvent) error
+	// AppendAuditOnce appends e only if no event was appended under key
+	// before, and returns ErrConflict, writing nothing, if one was. It makes a
+	// cleanup step that may run twice (a call and its recovery) audit once.
+	AppendAuditOnce(ctx context.Context, e AuditEvent, key string) error
 	// ListAudit returns the owner's events at or after since, newest first.
 	ListAudit(ctx context.Context, owner string, since time.Time, limit int) ([]AuditEvent, error)
 }

@@ -508,7 +508,7 @@ func (s *Service) finish(ctx context.Context, ap store.Approval, a store.Account
 		} else {
 			s.recordTrust(ctx, ap.ID, results)
 		}
-		if err := s.auditSent(ctx, ap, a, pl, row); err != nil {
+		if err := s.auditSent(ctx, ap, a, pl); err != nil {
 			// Keep the snapshot: recoverSent writes the entry and drops it.
 			s.logf("audit", "request", ap.ID, "err", err.Error())
 			return
@@ -571,6 +571,17 @@ func (s *Service) enroll(ctx context.Context, ap store.Approval, a store.Account
 	}
 	return trustResults(trust, row.Applied, row.Skipped), nil
 }
+
+// enrollWrites bounds the writes of one enroll batch: the claim, at most
+// store.MaxContactBatch trust changes (policy refuses more), and a known mark
+// only for a recipient with no contact row, which policy makes a trust change
+// unless one of its maxSenderLookups Sent searches found it. Recipients that
+// already have a contact cost no write. The bound is not 1 plus
+// mailmsg.MaxRecipients (that is 101); it is this smaller sum.
+const enrollWrites = 1 + store.MaxContactBatch + maxSenderLookups
+
+// The conversion fails to compile if enrollWrites exceeds one transaction.
+const _ = uint(store.MaxTransactWrites - enrollWrites)
 
 // trustResults maps each trust change to trusted (applied), kept_blocked
 // (skipped) or failed (neither, which only a batch too large leaves).
@@ -645,42 +656,26 @@ func (s *Service) recoverSent(ctx context.Context, ap store.Approval, a store.Ac
 	if len(ap.Snapshot) == 0 {
 		return // finish completed; only the results write was lost
 	}
-	if err := s.auditSent(ctx, ap, a, pl, row); err != nil {
+	if err := s.auditSent(ctx, ap, a, pl); err != nil {
 		s.logf("recover audit", "request", ap.ID, "err", err.Error())
 		return
 	}
 	s.dropSnapshot(ctx, ap.ID)
 }
 
-// auditSent writes the sent audit entry unless one exists, so finish and a
-// recovery that overlap it, or a recovery after a crash between the audit and
-// the snapshot delete, leave one entry.
-func (s *Service) auditSent(ctx context.Context, ap store.Approval, a store.Account, pl api.EmailSendPayload, row store.SendRow) error {
-	written, err := s.sentAudited(ctx, a.Owner, ap.ID, row.Created)
-	if err != nil {
-		return err
+// auditSent writes the sent audit entry once per request, keyed by the
+// request and the sent state, so finish and a recovery that overlap it, or a
+// recovery after a crash between the audit and the snapshot delete, leave one
+// entry. ErrConflict means it was already written.
+func (s *Service) auditSent(ctx context.Context, ap store.Approval, a store.Account, pl api.EmailSendPayload) error {
+	err := s.Store.AppendAuditOnce(ctx, store.AuditEvent{
+		At: s.now(), Owner: a.Owner, RequestID: ap.ID, AccountID: a.ID, Tool: toolSendStatus,
+		Recipients: pl.Recipients, BodySHA256: ap.RFC822SHA256, ApprovalID: ap.ID, Detail: store.SendSent,
+	}, ap.ID+"#"+store.SendSent)
+	if errors.Is(err, store.ErrConflict) {
+		return nil
 	}
-	if !written {
-		s.audit(ctx, a, toolSendStatus, ap.ID, pl.Recipients, ap.RFC822SHA256, store.SendSent)
-	}
-	return nil
-}
-
-// maxAuditScan bounds the audit read that checks for a sent entry.
-const maxAuditScan = 1000
-
-// sentAudited reports whether finish already wrote the sent audit entry.
-func (s *Service) sentAudited(ctx context.Context, owner, requestID string, since time.Time) (bool, error) {
-	events, err := s.Store.ListAudit(ctx, owner, since, maxAuditScan)
-	if err != nil {
-		return false, err
-	}
-	for _, e := range events {
-		if e.RequestID == requestID && e.Tool == toolSendStatus && e.Detail == store.SendSent {
-			return true, nil
-		}
-	}
-	return false, nil
+	return err
 }
 
 // closeRequest records a denied or expired request locally and drops its

@@ -1078,8 +1078,8 @@ func (s *impl) GetContactBatch(ctx context.Context, requestID string) (ContactBa
 	return r, err
 }
 
-// maxTransactOps is the most writes DynamoDB takes in one transaction.
-const maxTransactOps = 100
+// MaxTransactWrites is the most writes DynamoDB takes in one transaction.
+const MaxTransactWrites = 100
 
 func (s *impl) ApplyContactBatch(ctx context.Context, row ContactBatchRow, addresses []string) (ContactBatchRow, error) {
 	if row.RequestID == "" || row.AccountID == "" {
@@ -1151,7 +1151,7 @@ func (s *impl) ApplyContactBatch(ctx context.Context, row ContactBatchRow, addre
 				PK: capPK(row.AccountID), SK: contactSK(addr), Data: encode(c), Ver: 1}})
 			row.Known = append(row.Known, addr)
 		}
-		if len(ops) > maxTransactOps {
+		if len(ops) > MaxTransactWrites {
 			return ContactBatchRow{}, fmt.Errorf("%w: %d writes", ErrBatchTooLarge, len(ops))
 		}
 		ops[0] = Op{Kind: OpPut, Cond: Cond{Kind: CondAbsent}, Item: Item{
@@ -1194,13 +1194,34 @@ func auditPK(owner string, t time.Time) string {
 }
 
 func (s *impl) AppendAudit(ctx context.Context, e AuditEvent) error {
+	return s.b.Transact(ctx, []Op{s.auditOp(&e)})
+}
+
+func (s *impl) auditOp(e *AuditEvent) Op {
 	if e.At.IsZero() {
 		e.At = s.now().UTC()
 	}
 	e.At = e.At.UTC()
 	sk := e.At.Format(auditSKTime) + "#" + e.RequestID
-	return s.b.Transact(ctx, []Op{{Kind: OpPut, Item: Item{
-		PK: auditPK(e.Owner, e.At), SK: sk, Data: encode(e), TTL: secs(e.At.Add(AuditTTL))}}})
+	return Op{Kind: OpPut, Item: Item{
+		PK: auditPK(e.Owner, e.At), SK: sk, Data: encode(*e), TTL: secs(e.At.Add(AuditTTL))}}
+}
+
+// AppendAuditOnce writes the event with a marker row keyed by key in one
+// transaction; the marker's absence condition makes a repeat write nothing.
+// The marker lives as long as the event it guards.
+func (s *impl) AppendAuditOnce(ctx context.Context, e AuditEvent, key string) error {
+	if key == "" {
+		return errors.New("emailstore: audit once needs a key")
+	}
+	op := s.auditOp(&e)
+	marker := Op{Kind: OpPut, Cond: Cond{Kind: CondAbsent}, Item: Item{
+		PK: "AUDITONCE#" + e.Owner + "#" + key, SK: "META", Data: encode(map[string]string{"key": key}), TTL: op.Item.TTL}}
+	err := s.b.Transact(ctx, []Op{marker, op})
+	if _, failed := condIndex(err); failed {
+		return ErrConflict
+	}
+	return err
 }
 
 func (s *impl) ListAudit(ctx context.Context, owner string, since time.Time, limit int) ([]AuditEvent, error) {

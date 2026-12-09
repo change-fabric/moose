@@ -166,6 +166,7 @@ const (
 	CodeDraftTooLarge   = "draft_too_large"
 	CodeNotSendable     = "draft_not_sendable"
 	CodeBlockedRecip    = "recipient_blocked"
+	CodeTooManyNew      = "too_many_new_recipients"
 	CodeApprover        = "approver_unavailable"
 	CodeNotFound        = "not_found"
 	CodeInternal        = "internal"
@@ -505,6 +506,11 @@ func (s *Service) policy(ctx context.Context, a store.Account, p provider.Provid
 		if bcc[addr] {
 			flags = append(flags, api.SoftFlag{Flag: "bcc", Address: addr})
 		}
+	}
+	// Enrollment applies every trust change in one contact batch, which holds
+	// at most store.MaxContactBatch; a larger send could never enroll.
+	if len(changes) > store.MaxContactBatch {
+		return nil, nil, errf(CodeTooManyNew, "this send would add %d new trusted contacts; the limit is %d. Trust some first from Contacts, or split the send.", len(changes), store.MaxContactBatch)
 	}
 	if len(recips) > manyRecipients {
 		flags = append(flags, api.SoftFlag{Flag: "many_recipients"})

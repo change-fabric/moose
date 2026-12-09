@@ -183,14 +183,28 @@ func TestAReplayedStatusRecordsTrustResultsOnce(t *testing.T) {
 	}
 }
 
-// More trust changes than one batch holds can never apply, so they are
-// reported failed once instead of retried on every read.
-func TestABatchTooLargeIsReportedFailed(t *testing.T) {
-	r := newRig(t, true)
+func newAddrs(n int) []string {
 	var to []string
-	for i := range store.MaxContactBatch + 1 {
-		to = append(to, fmt.Sprintf("u%d@x.org", i))
+	for i := range n {
+		to = append(to, fmt.Sprintf("u%03d@x.org", i))
 	}
+	return to
+}
+
+// A send whose trust changes would not fit one contact batch is refused at
+// request time, so enrollment never meets a batch it cannot apply.
+func TestARequestOverTheTrustBatchCapIsRefused(t *testing.T) {
+	r := newRig(t, true)
+	_, err := r.svc.RequestSend(ctx, sendflow.RequestIn{Account: r.acct, FromAddress: r.acct.Address, DraftIDs: []string{r.draftTo(newAddrs(store.MaxContactBatch + 1)...)}})
+	e := r.refusal(err)
+	if e.Code != sendflow.CodeTooManyNew || !strings.Contains(e.Msg, fmt.Sprintf("add %d new trusted contacts; the limit is %d", store.MaxContactBatch+1, store.MaxContactBatch)) {
+		t.Fatalf("refusal = %+v", e)
+	}
+}
+
+func TestARequestAtTheTrustBatchCapEnrollsEveryone(t *testing.T) {
+	r := newRig(t, true)
+	to := newAddrs(store.MaxContactBatch)
 	id := r.approved(r.draftTo(to...))
 	r.status(id)
 	row, _ := r.st.GetSend(ctx, id)
@@ -198,12 +212,56 @@ func TestABatchTooLargeIsReportedFailed(t *testing.T) {
 		t.Fatalf("results = %d, want %d", len(row.TrustResults), len(to))
 	}
 	for _, res := range row.TrustResults {
-		if res.Result != store.TrustResultFailed {
-			t.Fatalf("result = %+v, want failed", res)
+		if res.Result != store.TrustResultTrusted {
+			t.Fatalf("result = %+v, want trusted", res)
 		}
 	}
-	if got := r.trustOf(r.acct.ID, "u0@x.org"); got == store.TrustTrusted {
-		t.Fatal("part of an oversize batch was applied")
+}
+
+// The send that costs enrollment the most writes policy allows has
+// mailmsg.MaxRecipients recipients: the Sent lookups find the first ones
+// known (each a known mark, no contact yet), the cap of new recipients follow
+// (each a trust change), and the rest already have contacts (no write). It
+// enrolls in one transaction, which a send of 100 writes plus the claim
+// would not.
+func TestTheLargestAllowedEnrollFitsOneTransaction(t *testing.T) {
+	r := newRig(t, true)
+	to := newAddrs(mailmsg.MaxRecipients)
+	const lookups = 10 // sendflow's maxSenderLookups; more would read as new
+	for _, addr := range to[:lookups] {
+		r.writtenBefore(addr)
+	}
+	for _, addr := range to[lookups+store.MaxContactBatch:] {
+		if err := r.st.PutContact(ctx, store.Contact{AccountID: r.acct.ID, Address: addr, Trust: store.TrustKnown}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := r.approved(r.draftTo(to...))
+	r.status(id)
+	row, _ := r.st.GetSend(ctx, id)
+	if len(row.TrustResults) != store.MaxContactBatch {
+		t.Fatalf("results = %d, want the %d trust changes applied", len(row.TrustResults), store.MaxContactBatch)
+	}
+	for _, res := range row.TrustResults {
+		if res.Result != store.TrustResultTrusted {
+			t.Fatalf("result = %+v, want trusted", res)
+		}
+	}
+	if got := r.trustOf(r.acct.ID, to[0]); got != store.TrustKnown {
+		t.Fatalf("a recipient found in Sent is %q, want known", got)
+	}
+}
+
+func TestASecondFinishWritesNoDuplicateAudit(t *testing.T) {
+	r := newRig(t, true)
+	id := r.crashedSend("a@x.org")
+	r.clk.Advance(sendflow.TrustRecoveryGrace)
+	// Recovery, then a replay of the whole cleanup by a second read.
+	r.status(id)
+	r.svc.Store = r.st
+	r.status(id)
+	if n := r.sentAudits(id); n != 1 {
+		t.Fatalf("sent audit entries = %d, want 1", n)
 	}
 }
 
@@ -310,8 +368,8 @@ func (crashBeforeEnroll) RecordSendTrust(context.Context, string, []store.TrustR
 	return store.SendRow{}, errors.New("crashed")
 }
 
-func (crashBeforeEnroll) ListAudit(context.Context, string, time.Time, int) ([]store.AuditEvent, error) {
-	return nil, errors.New("crashed")
+func (crashBeforeEnroll) AppendAuditOnce(context.Context, store.AuditEvent, string) error {
+	return errors.New("crashed")
 }
 
 func (c crashBeforeEnroll) TransitionApproval(ctx context.Context, id string, from []string, to string, clear bool) (store.Approval, error) {

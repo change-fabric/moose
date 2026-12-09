@@ -1524,6 +1524,23 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		}
 	})
 
+	t.Run("AppendAuditOnceWritesOncePerKey", func(t *testing.T) {
+		s := newStore(t)
+		at := time.Now().UTC()
+		e := store.AuditEvent{At: at, Owner: "pat", RequestID: "r1", Tool: "email_send_status", Detail: "sent"}
+		must(t, s.AppendAuditOnce(ctx, e, "r1#sent"))
+		e.At = at.Add(time.Second)
+		if err := s.AppendAuditOnce(ctx, e, "r1#sent"); !errors.Is(err, store.ErrConflict) {
+			t.Fatalf("second append err = %v, want ErrConflict", err)
+		}
+		must(t, s.AppendAuditOnce(ctx, store.AuditEvent{At: at, Owner: "pat", RequestID: "r2", Tool: "email_send_status"}, "r2#sent"))
+		got, err := s.ListAudit(ctx, "pat", at.Add(-time.Minute), 10)
+		must(t, err)
+		if len(got) != 2 {
+			t.Fatalf("events = %+v, want one per key", got)
+		}
+	})
+
 	t.Run("AuditNewestFirstSinceAndTTL", func(t *testing.T) {
 		s := newStore(t)
 		base := time.Now().UTC().Add(-48 * time.Hour)
