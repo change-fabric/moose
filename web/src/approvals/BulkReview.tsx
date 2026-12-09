@@ -180,7 +180,7 @@ export function BulkReview({ snapshot, csrf, onClose, onApproved, returnTo }: Pr
           <ul className="plain">
             {caps.map((c) => (
               <li key={c.account_id}>
-                <span className="mono addr-text">{c.address}</span>: {c.selected} selected, {c.sent_this_hour} already sent this hour, limit {c.hourly_cap} an hour. About{" "}
+                <span className="addr-text">{c.address}</span>: {c.selected} selected, {c.sent_this_hour} already sent this hour, limit {c.hourly_cap} an hour. About{" "}
                 {c.over_by} may have to wait for the next hour.
               </li>
             ))}
@@ -202,7 +202,7 @@ export function BulkReview({ snapshot, csrf, onClose, onApproved, returnTo }: Pr
               {g.items[0] && paintOf(g.items[0]) && (
                 <Swatch paint={paintOf(g.items[0]) as NonNullable<ReturnType<typeof paintOf>>} className="swatch-dot-sm" />
               )}
-              <span className="mono addr-text">{g.label}</span> <span className="muted-text">{g.items.length} {g.items.length === 1 ? "request" : "requests"}</span>
+              <span className="addr-text">{g.label}</span> <span className="muted-text">{g.items.length} {g.items.length === 1 ? "request" : "requests"}</span>
             </h3>
             {g.items.map((v) => (
               <div key={v.id} className="bulk-item">

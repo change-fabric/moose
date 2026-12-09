@@ -228,3 +228,15 @@ describe("history states", () => {
     expect(within(detail()).getByText("Denied")).toBeTruthy();
   });
 });
+
+describe("address typography", () => {
+  it("sets addresses in the sans stack; mono is kept for the exact-string look-alike comparison", async () => {
+    wide(true);
+    await renderApprovals(makeServer(queue()));
+    for (const el of Array.from(document.querySelectorAll(".addr-text, .from-addr, .row-acct"))) {
+      expect(el.classList.contains("mono"), el.textContent ?? "").toBe(false);
+    }
+    fireEvent.click(within(row("apr_lookalike")).getAllByRole("button")[0] ?? row("apr_lookalike"));
+    await waitFor(() => expect(document.querySelector(".compare dd.mono")).not.toBeNull());
+  });
+});
