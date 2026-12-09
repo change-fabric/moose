@@ -7,36 +7,14 @@ import (
 	"net/http/httptest"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
-func TestStateWaitHoldsPendingThenReturnsPending(t *testing.T) {
-	h := newHarness(t)
-	created := h.create(sendBody(work, sendOpts{}))
-	start := time.Now()
-	h.wantState("/approve/r/"+created.RequestID+"/state?wait=1", "pending")
-	if el := time.Since(start); el < time.Second {
-		t.Fatalf("wait=1 returned after %s, want at least 1s", el)
-	}
-}
-
-func TestStateWaitIsCappedAt20Seconds(t *testing.T) {
-	if testing.Short() {
-		t.Skip("takes 20 seconds")
-	}
-	t.Parallel()
-	h := newHarness(t)
-	created := h.create(sendBody(work, sendOpts{}))
-	start := time.Now()
-	h.wantState("/approve/r/"+created.RequestID+"/state?wait=60", "pending")
-	if el := time.Since(start); el < 20*time.Second || el > 22*time.Second {
-		t.Fatalf("wait=60 returned after %s, want about 20s", el)
-	}
-}
-
 // TestApprovalWatchScript runs scripts/approval-watch against a real HTTP
-// server and checks its output and exit code for an approval and a denial.
+// server and checks its output and exit code for an approval and a denial,
+// and that it sleeps between polls instead of hammering the endpoint.
 func TestApprovalWatchScript(t *testing.T) {
 	for _, bin := range []string{"sh", "curl"} {
 		if _, err := exec.LookPath(bin); err != nil {
@@ -45,11 +23,18 @@ func TestApprovalWatchScript(t *testing.T) {
 	}
 	h := newHarness(t)
 	h.enroll()
-	srv := httptest.NewServer(h.handler)
+	var polls atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/state") {
+			polls.Add(1)
+		}
+		h.handler.ServeHTTP(w, r)
+	}))
 	t.Cleanup(srv.Close)
 
 	run := func(id string) (*exec.Cmd, *bytes.Buffer) {
 		cmd := exec.Command("sh", "../../scripts/approval-watch", srv.URL+"/approve/r/"+id, "30")
+		cmd.Env = append(cmd.Environ(), "MOOSE_WATCH_INTERVAL=1")
 		var out bytes.Buffer
 		cmd.Stdout = &out
 		if err := cmd.Start(); err != nil {
@@ -71,6 +56,11 @@ func TestApprovalWatchScript(t *testing.T) {
 
 	sent := h.create(sendBody(work, sendOpts{}))
 	cmd, out := run(sent.RequestID)
+	polls.Store(0)
+	time.Sleep(2500 * time.Millisecond)
+	if n := polls.Load(); n < 1 || n > 4 {
+		t.Fatalf("watcher polled %d times in 2.5s at a 1s interval", n)
+	}
 	h.approveSend(sent.RequestID)
 	if code := exitCode(cmd.Wait()); code != 0 || strings.TrimSpace(out.String()) != "approved" {
 		t.Fatalf("approve: exit %d, output %q", code, out.String())

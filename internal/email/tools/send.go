@@ -64,7 +64,7 @@ type RequestSendOut struct {
 	Status      string `json:"status"`
 	RequestID   string `json:"request_id"`
 	ApprovalURL string `json:"approval_url,omitempty"`
-	// WatchURL reports only the approval state; long-poll it with ?wait=20.
+	// WatchURL reports only the approval state; poll it every 5 seconds.
 	WatchURL string          `json:"watch_url,omitempty"`
 	Batch    bool            `json:"batch"`
 	Account  AccountRef      `json:"account"`

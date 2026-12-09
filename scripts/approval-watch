@@ -3,8 +3,9 @@
 #
 # Usage: scripts/approval-watch <approval_url or watch_url> [max_seconds]
 #
-# Long-polls <approval_url>/state?wait=20 until the state is not pending or
-# max_seconds (default 900) pass. Run it as a background task so the agent is
+# Polls <approval_url>/state every MOOSE_WATCH_INTERVAL seconds (default 5,
+# the server's Retry-After) until the state is not pending or max_seconds
+# (default 900) pass. Run it as a background task so the agent is
 # woken the moment the owner decides.
 #
 # Exit codes: 0 approved (or consumed), 3 denied, 4 expired, 5 timeout,
@@ -22,16 +23,17 @@ case $url in
   *) url=$url/state ;;
 esac
 limit=${2:-900}
+every=${MOOSE_WATCH_INTERVAL:-5}
 deadline=$(( $(date +%s) + limit ))
 
 while :; do
-  body=$(curl -s --max-time 40 -H 'Accept: application/json' "$url?wait=20")
+  body=$(curl -s --max-time 10 -H 'Accept: application/json' "$url")
   state=$(printf '%s' "$body" | grep -o '"state":"[a-z]*"' | cut -d'"' -f4)
   case $state in
     approved|consumed) echo "$state"; exit 0 ;;
     denied) echo denied; exit 3 ;;
     expired) echo expired; exit 4 ;;
-    pending) ;;
+    pending) sleep "$every" ;;
     *)
       if printf '%s' "$body" | grep -q '"not_found"'; then
         echo not_found

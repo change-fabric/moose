@@ -188,7 +188,7 @@ func newHarnessOn(t *testing.T, wrap func(estore.Backend) estore.Backend) *harne
 	mux.Handle(api.Prefix, (&api.Server{Store: h.st, Owner: owner, BaseURL: origin, Secret: h.secret, Now: h.clock}).Handler())
 	mux.Handle("/approve/", (&pages.Server{
 		Store: h.st, WebAuthn: h.wa, Signer: h.signer, RPID: rpID, Origin: origin, Owner: owner,
-		Guard: h.guard, Now: h.clock, PollInterval: 10 * time.Millisecond,
+		Guard: h.guard, Now: h.clock,
 	}).Handler())
 	h.handler = h.guard.Middleware(mux)
 	h.client = &api.Client{

@@ -60,9 +60,6 @@ type Server struct {
 	InsecureCookies bool
 	Now             func() time.Time
 	Log             *slog.Logger
-	// PollInterval is how often a long-polled state request rereads the
-	// store; zero means one second.
-	PollInterval time.Duration
 
 	css   string
 	shell http.Handler

@@ -17,7 +17,8 @@ func TestWatchURL(t *testing.T) {
 	if got := mcpkit.WatchURL(""); got != "" {
 		t.Fatalf("WatchURL empty = %q", got)
 	}
-	if n := mcpkit.WatchNote("email_send_status"); !strings.Contains(n, "watch_url") || !strings.Contains(n, "email_send_status") {
+	if n := mcpkit.WatchNote("email_send_status"); !strings.Contains(n, "watch_url") || !strings.Contains(n, "email_send_status") ||
+		!strings.Contains(n, "every 5 seconds") || strings.Contains(n, "wait=") {
 		t.Fatalf("WatchNote = %q", n)
 	}
 }

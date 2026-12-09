@@ -63,40 +63,28 @@ func TestStateUnknownIDIs404JSON(t *testing.T) {
 	}
 }
 
-func TestStateLongPollReturnsOnChange(t *testing.T) {
+// TestStateAnswersAtOnceWithRetryAfter pins the no-hold contract: a pending
+// request answers without waiting, even when an older watcher asks for
+// ?wait=60, and tells the watcher when to ask again.
+func TestStateAnswersAtOnceWithRetryAfter(t *testing.T) {
 	h := newHarness(t)
 	h.enroll()
 	created := h.create(sendBody(work, sendOpts{}))
-	path := "/approve/r/" + created.RequestID + "/state?wait=20"
+	path := "/approve/r/" + created.RequestID + "/state"
 
-	done := make(chan resp, 1)
-	start := time.Now()
-	go func() { done <- h.get(path) }()
-	time.Sleep(50 * time.Millisecond)
-	select {
-	case r := <-done:
-		t.Fatalf("long poll returned while pending: %d %s", r.Code, r.Body)
-	default:
+	for _, q := range []string{"", "?wait=60", "?wait=abc"} {
+		start := time.Now()
+		r := h.wantState(path+q, "pending")
+		if el := time.Since(start); el > time.Second {
+			t.Fatalf("GET %s%s held for %s", path, q, el)
+		}
+		if got := r.Header.Get("Retry-After"); got != "5" {
+			t.Fatalf("GET %s%s Retry-After = %q, want 5", path, q, got)
+		}
 	}
 	h.approveSend(created.RequestID)
-	select {
-	case r := <-done:
-		if r.Code != http.StatusOK || strings.TrimSpace(r.Body) != `{"state":"approved"}` {
-			t.Fatalf("long poll = %d %s", r.Code, r.Body)
-		}
-		if el := time.Since(start); el > 5*time.Second {
-			t.Fatalf("long poll took %s after the change", el)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("long poll did not return after approval")
-	}
-}
-
-func TestStateRejectsBadWait(t *testing.T) {
-	h := newHarness(t)
-	created := h.create(sendBody(work, sendOpts{}))
-	if r := h.get("/approve/r/" + created.RequestID + "/state?wait=abc"); r.Code != http.StatusBadRequest {
-		t.Fatalf("bad wait = %d %s", r.Code, r.Body)
+	if r := h.wantState(path, "approved"); r.Header.Get("Retry-After") != "" {
+		t.Fatalf("terminal state sent Retry-After %q", r.Header.Get("Retry-After"))
 	}
 }
 
