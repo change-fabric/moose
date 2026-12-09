@@ -287,7 +287,15 @@ func (e *Extractor) Extract(ctx context.Context, src *Spooled, h Hint, maxText i
 	case o := <-done:
 		return o.res, o.err
 	case <-pctx.Done():
-		return Result{}, ErrDeadline
+		// The parser cancels pctx as it exits, after it has sent its
+		// outcome, so a done context can sit beside a finished parse.
+		// Select picks at random between ready cases: prefer the result.
+		select {
+		case o := <-done:
+			return o.res, o.err
+		default:
+			return Result{}, ErrDeadline
+		}
 	}
 }
 

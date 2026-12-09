@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -428,5 +429,39 @@ func TestAdversarialTextStaysText(t *testing.T) {
 	res, err := extract(t, New(Limits{}), []byte(evil), Hint{MIME: "text/plain"}, 1<<20)
 	if err != nil || res.Text != evil || res.Kind != KindText {
 		t.Fatalf("got %+v, %v", res, err)
+	}
+}
+
+// A parse that finishes well inside its deadline must return its result. The
+// parse goroutine cancels its context as it exits, so a caller that sees both
+// the result and the cancelled context must still take the result.
+func TestFinishedParseIsNeverReportedAsDeadline(t *testing.T) {
+	// Many callers at once delay each caller's select past the parser's
+	// exit, which is when the old code could pick the cancelled context.
+	e := New(Limits{Concurrency: 64})
+	h := Hint{Filename: "a.txt", MIME: "text/plain"}
+	var wg sync.WaitGroup
+	var bad atomic.Int64
+	for g := 0; g < 64; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 300; i++ {
+				src, err := e.Spool(strings.NewReader("hello"))
+				if err != nil {
+					bad.Add(1)
+					return
+				}
+				r, err := e.Extract(context.Background(), src, h, 1<<10)
+				src.Close()
+				if err != nil || r.Text != "hello" {
+					bad.Add(1)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if n := bad.Load(); n != 0 {
+		t.Fatalf("%d finished parses came back without their text", n)
 	}
 }
