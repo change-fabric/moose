@@ -77,4 +77,17 @@ describe("bulk selection", () => {
     fireEvent.keyDown(document.body, { key: "Escape" });
     expect(screen.queryByText("0 selected")).toBeNull();
   });
+
+  it("offers one scope at a time: with a selection, the open request's Approve bar steps aside", async () => {
+    await select();
+    expect(screen.getByRole("group", { name: "Decide this request" })).toBeTruthy();
+    tick("apr_single");
+    tick("apr_ccbcc");
+    expect(screen.queryByRole("group", { name: "Decide this request" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Approve/ })).toBeNull();
+    expect(screen.getByText(/2 selected\. Review them from the list/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Review 2 selected" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(screen.getByRole("group", { name: "Decide this request" })).toBeTruthy();
+  });
 });

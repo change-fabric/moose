@@ -277,8 +277,8 @@ export function Approvals() {
     up: () => move(-1),
     down: () => move(1),
     open: () => { if (currentId) open(currentId); },
-    approve: () => { if (!isHistory && view && !asking) void act("approve"); },
-    deny: () => { if (!isHistory && view && dec.ok) setAsking(true); },
+    approve: () => { if (!isHistory && view && !asking && !picked.length) void act("approve"); },
+    deny: () => { if (!isHistory && view && dec.ok && !picked.length) setAsking(true); },
     skip,
     toggle: () => { if (currentId) toggle(currentId); },
     selectAll,
@@ -456,7 +456,12 @@ export function Approvals() {
               </div>
             )}
           </div>
-          {view && (
+          {view && picked.length > 0 && (
+            <p className="bar-note">
+              {picked.length} selected. Review them from the list, or clear the selection to decide this one.
+            </p>
+          )}
+          {view && picked.length === 0 && (
             <ApprovalBar
               verb={view.verb ?? "Approve"}
               busy={busy}
