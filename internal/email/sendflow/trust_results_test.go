@@ -11,6 +11,7 @@ import (
 	"github.com/change-fabric/moose/internal/accounts/store"
 	"github.com/change-fabric/moose/internal/email/mailmsg"
 	"github.com/change-fabric/moose/internal/email/provider"
+	"github.com/change-fabric/moose/internal/email/sendflow"
 )
 
 // putFails refuses to write one contact, the way a store outage would.
@@ -200,6 +201,7 @@ func TestALaterStatusReadRecordsLostTrustResultsWithoutWritingContacts(t *testin
 		t.Fatal(err)
 	}
 	r.svc.Store = r.st
+	r.clk.Advance(sendflow.TrustRecoveryGrace)
 	if out := r.status(id); out.Status != store.SendSent {
 		t.Fatalf("status = %+v", out)
 	}
@@ -221,11 +223,33 @@ func TestRecoveryRecordsFailedForAContactItCannotRead(t *testing.T) {
 	id := r.approved(r.draftTo("ok@x.org", "gone@x.org"))
 	r.svc.Store = trustWriteFails{r.st}
 	r.status(id)
+	r.clk.Advance(sendflow.TrustRecoveryGrace)
 	r.svc.Store = getFails{Store: r.st, addr: "gone@x.org"}
 	r.status(id)
 	row, _ := r.st.GetSend(ctx, id)
 	got := resultsByAddress(row.TrustResults)
 	if got[store.AddressSHA256("gone@x.org")] != store.TrustResultFailed || got[store.AddressSHA256("ok@x.org")] != store.TrustResultTrusted {
 		t.Fatalf("recovered results = %+v, want gone failed and ok trusted", row.TrustResults)
+	}
+}
+
+// A status read right after sent can overtake the call that sent and is still
+// enrolling. It must leave the results alone until the grace period passes.
+func TestRecoveryWaitsOutTheGraceAfterSent(t *testing.T) {
+	r := newRig(t, true)
+	id := r.approved(r.draftTo("new@x.org"))
+	r.svc.Store = trustWriteFails{r.st}
+	r.status(id)
+	r.svc.Store = r.st
+	r.clk.Advance(sendflow.TrustRecoveryGrace - time.Second)
+	r.status(id)
+	if row, _ := r.st.GetSend(ctx, id); len(row.TrustResults) != 0 {
+		t.Fatalf("recovered inside the grace period: %+v", row.TrustResults)
+	}
+	r.clk.Advance(time.Second)
+	r.status(id)
+	row, _ := r.st.GetSend(ctx, id)
+	if len(row.TrustResults) != 1 || row.TrustResults[0].Result != store.TrustResultTrusted {
+		t.Fatalf("after the grace period results = %+v, want new@x.org trusted", row.TrustResults)
 	}
 }

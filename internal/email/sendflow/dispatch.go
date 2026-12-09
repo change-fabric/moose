@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/change-fabric/moose/internal/accounts/envelope"
 	"github.com/change-fabric/moose/internal/accounts/store"
@@ -155,7 +156,7 @@ func (s *Service) fromLedger(ctx context.Context, ap store.Approval, a store.Acc
 	case reconcilable(row):
 		return s.reconcile(ctx, ap, a, row)
 	case terminal(row.State):
-		if row.State == store.SendSent && len(row.TrustResults) == 0 {
+		if row.State == store.SendSent && len(row.TrustResults) == 0 && s.now().Sub(row.Updated) >= TrustRecoveryGrace {
 			s.recoverTrust(ctx, ap, a)
 		}
 		return s.fromRow(ap, a, row), nil
@@ -558,6 +559,12 @@ func (s *Service) recordTrust(ctx context.Context, requestID string, results []s
 		s.logf("record trust results", "request", requestID, "err", err.Error())
 	}
 }
+
+// TrustRecoveryGrace is how long after the move to sent a status read waits
+// before recovering missing trust results. Sooner, it could race the call
+// that sent and is still enrolling, read contacts that call has not written
+// yet, and lock in "failed" for them.
+const TrustRecoveryGrace = 2 * time.Minute
 
 // recoverTrust records the results of a sent row whose enrollment results
 // were never written (the write failed, or the call died after the move to
