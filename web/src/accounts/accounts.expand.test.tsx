@@ -49,6 +49,20 @@ describe("accounts list", () => {
     expect(within(row("dana@gmail.example")).queryByRole("button", { name: "Reconnect" })).toBeNull();
   });
 
+  it("makes the first lost-access account's Reconnect the one primary, and Connect outline", async () => {
+    await renderAccounts(fix);
+    const primaries = Array.from(document.querySelectorAll(".btn.primary")).map((b) => [b.textContent, b.closest("li")?.getAttribute("data-account")]);
+    expect(primaries).toEqual([["Reconnect", "acct-reauth"]]);
+    expect(screen.getByRole("button", { name: "Connect" }).className).toBe("btn");
+    // Another row's Reconnect stays outline.
+    expect(within(row("old@whitfield.example")).getByRole("button", { name: "Reconnect" }).className).toBe("btn");
+  });
+
+  it("keeps Connect the primary when no account has lost access", async () => {
+    await renderAccounts({ ...fix, accounts: fix.accounts.filter((a) => !a.attention) });
+    expect(Array.from(document.querySelectorAll(".btn.primary")).map((b) => b.textContent)).toEqual(["Connect"]);
+  });
+
   it("says lost access once, with Reconnect right under it", async () => {
     await renderAccounts(fix);
     const acct = fix.accounts.find((a) => a.id === "acct-reauth")!;

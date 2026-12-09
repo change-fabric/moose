@@ -31,13 +31,15 @@ interface Props {
   entry: CatalogEntry | undefined;
   presets: Preset[];
   csrf: string;
+  // primary marks this row's Reconnect as the page's one primary action.
+  primary?: boolean;
   onChange: (a: Account) => void;
 }
 
 // One account: a compact row, expanded in place into its capability rows,
 // color, last use and a separate danger area. Everything provider-specific
 // (label, mark, state wording) comes from the catalog entry.
-export function AccountRow({ account, entry, presets, csrf, onChange }: Props) {
+export function AccountRow({ account, entry, presets, csrf, primary = false, onChange }: Props) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
@@ -79,7 +81,7 @@ export function AccountRow({ account, entry, presets, csrf, onChange }: Props) {
     <form key={action.id} method="post" action={`/connect/${encodeURIComponent(account.provider)}/start`} className="inline-form">
       <input type="hidden" name="csrf" value={csrf} />
       <input type="hidden" name="account_id" value={account.id} />
-      <button type="submit" className={quiet ? "btn quiet" : "btn"}>
+      <button type="submit" className={quiet ? "btn quiet" : primary && action.id === "reconnect" ? "btn primary" : "btn"}>
         {action.label}
       </button>
     </form>
