@@ -68,3 +68,15 @@ test("the standalone approval link approves the exact request with one passkey a
   const history = (await (await page.request.get("/approve/queue/api/history")).json()).items as { id: string; status: string }[];
   expect(history.find((h) => h.id === id)?.status).toBe("approved");
 });
+
+test("the standalone approval keeps Approve and Deny on screen at the top and bottom of the page, on a phone", async ({ page, stack }) => {
+  await page.setViewportSize({ width: 390, height: 640 });
+  await page.goto(`/approve/r/${stack.id("mail-dana-1")}`);
+  const approve = page.locator("#approve");
+  const deny = page.locator("#deny");
+  await expect(approve).toBeInViewport({ ratio: 1 });
+  await expect(deny).toBeInViewport({ ratio: 1 });
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await expect(approve).toBeInViewport({ ratio: 1 });
+  await expect(deny).toBeInViewport({ ratio: 1 });
+});
