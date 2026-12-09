@@ -136,8 +136,12 @@ export function Approvals() {
   // later never swaps the detail under the owner.
   const firstId = visible[0]?.id ?? "";
   const currentId = visible.some((r) => r.id === openId) ? openId : wide ? firstId : "";
+  // The check reads the latest choice, not the one this effect closed over: a
+  // key pressed while the effect is still pending sets openId first, and pinning
+  // from the stale value would undo it.
   useEffect(() => {
-    if (wide && firstId && !visible.some((r) => r.id === openId)) setOpenId(firstId);
+    if (!wide || !firstId) return;
+    setOpenId((id) => (visible.some((r) => r.id === id) ? id : firstId));
   }, [wide, firstId, visible, openId]);
   const view: QueueItem | undefined = !isHistory ? itemById(currentId) : undefined;
   const entry: HistoryEntry | undefined = isHistory ? histEntries.find((e) => e.id === currentId) : undefined;
