@@ -91,7 +91,7 @@ function Who({ label, list }: { label: string; list?: Recipient[] }) {
   );
 }
 
-export function MailBody({ mail, label }: { mail: Mail; label?: string }) {
+export function MailBody({ mail, label, record }: { mail: Mail; label?: string; record?: boolean }) {
   return (
     <section className="mail" aria-label={label ?? "Email"}>
       <dl className="meta">
@@ -112,14 +112,15 @@ export function MailBody({ mail, label }: { mail: Mail; label?: string }) {
         </p>
       ))}
       {mail.trust_changes && mail.trust_changes.length > 0 && (
-        <div className="warn-card" role="group" aria-label="Trusted after this">
+        <div className="warn-card" role="group" aria-label={record ? "Trust change in this request" : "Trusted after this"}>
           <p className="warn-title">
-            <WarningIcon /> Approving also changes who moose trusts
+            <WarningIcon /> {record ? "This request also asked to change who moose trusts" : "Approving also changes who moose trusts"}
           </p>
+          {!record && <p className="hint">Approving also marks these as trusted contacts, so they are no longer flagged as new. Every send still needs your approval.</p>}
           <ul className="plain">
             {mail.trust_changes.map((c) => (
               <li key={c.address}>
-                <span className="addr-text">{c.address}</span> <span className="tag">{c.to}</span>
+                <span className="mono addr-text">{c.address}</span> <span className="tag">{record ? `set to ${c.to}` : `becomes ${c.to}`}</span>
               </li>
             ))}
           </ul>
@@ -180,12 +181,21 @@ interface Props {
   onRendered?: (id: string, sha: string) => void;
   ack?: AckProps;
   headingLevel?: 2 | 3;
+  /** A History record: read-only, so the heading names the request instead of asking for approval. */
+  record?: boolean;
 }
 
 // ViewBody renders one ApprovalView in full: the sending account (the loudest
 // element), warnings, and every field of the request. Untrusted text is only
 // ever a text node.
-export function ViewBody({ view, onRendered, ack, headingLevel = 2 }: Props) {
+// recordHeading turns a pending heading into a neutral name for a History
+// record, whose outcome is shown separately: "Approve email" -> "Email request".
+export function recordHeading(title: string): string {
+  const m = /^Approve (.)(.*)$/.exec(title);
+  return m ? `${m[1].toUpperCase()}${m[2]} request` : `${title} request`;
+}
+
+export function ViewBody({ view, onRendered, ack, headingLevel = 2, record }: Props) {
   const H = `h${headingLevel}` as "h2" | "h3";
   const ackId = useId();
   const from = view.from;
@@ -194,7 +204,7 @@ export function ViewBody({ view, onRendered, ack, headingLevel = 2 }: Props) {
     if (view.id && view.payload_sha256) onRendered?.(view.id, view.payload_sha256);
   }, [view.id, view.payload_sha256, onRendered]);
   return (
-    <article className="view" aria-label={view.heading}>
+    <article className="view" aria-label={record ? recordHeading(view.title) : view.heading}>
       {from && (
         <div className="from" role="group" aria-label={from.region}>
           {paint && (
@@ -216,7 +226,7 @@ export function ViewBody({ view, onRendered, ack, headingLevel = 2 }: Props) {
           </div>
         </div>
       )}
-      <H className="view-heading">{view.heading}</H>
+      <H className="view-heading">{record ? recordHeading(view.title) : view.heading}</H>
       {view.message && <p className="hint">{view.message}</p>}
       {view.warnings?.map((w) => <LookAlike key={w.address} w={w} />)}
       {view.requires_ack && ack && (
@@ -225,7 +235,7 @@ export function ViewBody({ view, onRendered, ack, headingLevel = 2 }: Props) {
           <span>I compared these addresses and this is the account I mean to use.</span>
         </label>
       )}
-      {view.mail && !view.items && <MailBody mail={view.mail} label={view.mail.subject ? `Email: ${view.mail.subject}` : undefined} />}
+      {view.mail && !view.items && <MailBody mail={view.mail} record={record} label={view.mail.subject ? `Email: ${view.mail.subject}` : undefined} />}
       {view.calendar && <CalendarBody cal={view.calendar} />}
       {view.trust && (
         <section aria-label="Contacts to trust">
@@ -244,7 +254,7 @@ export function ViewBody({ view, onRendered, ack, headingLevel = 2 }: Props) {
           <h3>
             Message {i + 1} of {view.items?.length}
           </h3>
-          <MailBody mail={it.mail} label={`Message ${i + 1}`} />
+          <MailBody mail={it.mail} record={record} label={`Message ${i + 1}`} />
         </div>
       ))}
     </article>

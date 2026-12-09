@@ -227,6 +227,19 @@ describe("history states", () => {
     expect(within(detail()).getByText(/no longer kept/)).toBeTruthy();
     expect(within(detail()).getByText("Denied")).toBeTruthy();
   });
+  it("names a history record instead of asking to approve it, and puts its trust change in the past", async () => {
+    wide(true);
+    const e = entry("mail-single", { n: 1, outcome: "sent" });
+    if (e.view?.mail) e.view.mail.trust_changes = [{ address: "bob@elsewhere.example", to: "trusted" }];
+    await renderApprovals(makeServer([], [e]), "/approve/queue/history");
+    await screen.findByText(/Search covers all 1 entries|Search covers/);
+    const d = detail();
+    expect(within(d).getByRole("heading", { name: "Email request" })).toBeTruthy();
+    expect(within(d).queryByText(/^Approve this/)).toBeNull();
+    expect(within(d).queryByText(/Approving also/)).toBeNull();
+    const g = within(d).getByRole("group", { name: "Trust change in this request" });
+    expect(within(g).getByText("set to trusted")).toBeTruthy();
+  });
 });
 
 describe("address typography", () => {

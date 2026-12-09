@@ -36,3 +36,15 @@ describe("what approving also does", () => {
     expect(within(g).getByText("bob@elsewhere.example")).toBeTruthy();
   });
 });
+
+describe("trust change wording", () => {
+  it("labels the trust change as proposed and says what it does", async () => {
+    wide(true);
+    const v = copy(item("mail-single"));
+    if (v.mail) v.mail.trust_changes = [{ address: "bob@elsewhere.example", to: "trusted" }];
+    await renderApprovals(makeServer([v]));
+    const g = within(screen.getByRole("region", { name: "Request detail" })).getByRole("group", { name: "Trusted after this" });
+    expect(within(g).getByText("becomes trusted")).toBeTruthy();
+    expect(within(g).getByText(/no longer flagged as new\. Every send still needs your approval\./)).toBeTruthy();
+  });
+});
