@@ -475,3 +475,95 @@ func TestAContactChangedMidApplyIsReadAgainAndStillBlockWins(t *testing.T) {
 		t.Fatal("a block set during the apply was overwritten")
 	}
 }
+
+// lateLedger hides the ledger from a call's first read while another call
+// applies and consumes the batch, the interleaving two concurrent polls hit.
+type lateLedger struct {
+	store.Store
+	once  sync.Once
+	other func()
+}
+
+func (l *lateLedger) GetContactBatch(ctx context.Context, id string) (store.ContactBatchRow, error) {
+	first := false
+	l.once.Do(func() { first = true })
+	if first {
+		l.other()
+		return store.ContactBatchRow{}, store.ErrNotFound
+	}
+	return l.Store.GetContactBatch(ctx, id)
+}
+
+func TestContactsStatusAfterAnotherCallConsumedReportsApplied(t *testing.T) {
+	r := newRig(t, true)
+	p := r.propose("a@x.com", "b@x.com")
+	r.ap.Approve(p.RequestID)
+	plain := *r.svc
+	late := &lateLedger{Store: r.svc.Store}
+	late.other = func() {
+		if out, err := plain.ContactsStatus(ctx, "pat", p.RequestID); err != nil || out.Status != sendflow.ContactsApplied {
+			t.Errorf("the other call: %+v, %v", out, err)
+		}
+	}
+	slow := *r.svc
+	slow.Store = late
+	out, err := slow.ContactsStatus(ctx, "pat", p.RequestID)
+	if err != nil || out.Status != sendflow.ContactsApplied || len(out.Applied) != 2 {
+		t.Fatalf("the late call: %+v, %v", out, err)
+	}
+	if r.approval(p.RequestID).Status != store.ApprovalConsumed {
+		t.Error("the approval is not consumed")
+	}
+	for _, addr := range []string{"a@x.com", "b@x.com"} {
+		if r.trustOf(r.acct.ID, addr) != store.TrustTrusted {
+			t.Errorf("%s is not trusted", addr)
+		}
+	}
+}
+
+// lateSend hides the send ledger from a poll's first read while another poll
+// claims, consumes and sends.
+type lateSend struct {
+	store.Store
+	once  sync.Once
+	other func()
+}
+
+func (l *lateSend) GetSend(ctx context.Context, id string) (store.SendRow, error) {
+	first := false
+	l.once.Do(func() { first = true })
+	if first {
+		l.other()
+		return store.SendRow{}, store.ErrNotFound
+	}
+	return l.Store.GetSend(ctx, id)
+}
+
+func TestSendStatusAfterAnotherPollSentReportsTheSend(t *testing.T) {
+	r := newRig(t, true)
+	id := r.approved(r.draft("a@example.com", "one", "b"))
+	plain := *r.svc
+	var first sendflow.StatusOut
+	late := &lateSend{Store: r.svc.Store}
+	late.other = func() {
+		var err error
+		if first, err = plain.Status(ctx, "pat", id); err != nil {
+			t.Errorf("the other poll: %v", err)
+		}
+	}
+	slow := *r.svc
+	slow.Store = late
+	out, err := slow.Status(ctx, "pat", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Status == sendflow.StatusAlreadyClaimed || out.Status != first.Status {
+		t.Fatalf("the late poll says %q (%s); the poll that sent says %q", out.Status, out.Note, first.Status)
+	}
+	if n := len(r.prov.SentMessages()); n != 1 {
+		t.Errorf("sent %d times, want once", n)
+	}
+	if r.approval(id).Status != store.ApprovalConsumed {
+		t.Error("the approval is not consumed")
+	}
+}
