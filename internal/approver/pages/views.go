@@ -30,7 +30,7 @@ var baseCSS = webui.Tokens + webui.Base + `
 .monogram{flex:none;width:3.5rem;height:3.5rem;border-radius:50%;border:3px solid currentColor;display:flex;align-items:center;justify-content:center;font-size:1.728rem;font-weight:700}
 .eyebrow{margin:0;font-size:.833rem;text-transform:uppercase;letter-spacing:.06em}
 .nick{margin:0;font-size:clamp(1.44rem,7vw,1.728rem);line-height:1.25;overflow-wrap:break-word}
-.addr{margin:.25rem 0 0;font-family:var(--mono);font-size:1rem;overflow-wrap:anywhere}
+.addr{margin:.25rem 0 0;font-size:1rem;overflow-wrap:anywhere}
 .addr .at{padding:0 .25rem;opacity:.85}
 .addr .domain{font-weight:700}
 .addr.lead{font-size:clamp(1.2rem,5.5vw,1.44rem)}
@@ -205,7 +205,7 @@ var pageTmpl = template.Must(template.New("page").Funcs(funcs).Parse(`{{define "
 {{end}}
 </dl>
 <h2>People who will be emailed</h2>
-{{range .Recipients}}<p class="recipient"><span class="mono">{{.Address}}</span>{{if .Name}} ({{.Name}}){{end}}{{if .External}} <span class="chip">external</span>{{end}}<span class="note">{{.Note}}</span></p>
+{{range .Recipients}}<p class="recipient"><span class="addr-text">{{.Address}}</span>{{if .Name}} ({{.Name}}){{end}}{{if .External}} <span class="chip">external</span>{{end}}<span class="note">{{.Note}}</span></p>
 {{end}}
 {{end}}
 {{define "page"}}<!doctype html>

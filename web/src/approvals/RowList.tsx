@@ -32,7 +32,7 @@ export const RowList = forwardRef<HTMLUListElement, Props>(function RowList(p, r
           <>
             {r.paint ? <Swatch paint={r.paint} className="swatch-dot-sm" /> : <span className="swatch-dot-sm swatch-none" aria-hidden="true" />}
             <span className="row-main">
-              <span className="row-acct mono addr-text">{r.accountLabel}</span>
+              <span className="row-acct addr-text">{r.accountLabel}</span>
               <span className="row-title">{r.title}</span>
               <span className="row-meta">
                 <TypeIcon type={r.type} /> {TYPE_LABEL[r.type]}

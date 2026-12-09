@@ -58,7 +58,7 @@ export function FilterSheet({ filters, onChange, facets, history, count, onClose
         {facets.accounts.map((a) => (
           <label key={a} className="check">
             <input type="checkbox" checked={filters.accounts.includes(a)} onChange={() => onChange({ ...filters, accounts: toggle(filters.accounts, a) })} />
-            <span className="mono addr-text">{a}</span>
+            <span className="addr-text">{a}</span>
           </label>
         ))}
       </fieldset>

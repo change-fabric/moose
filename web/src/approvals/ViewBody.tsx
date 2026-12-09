@@ -76,7 +76,7 @@ function Who({ label, list }: { label: string; list?: Recipient[] }) {
         <ul className="plain">
           {list.map((r) => (
             <li key={r.address}>
-              <span className="mono addr-text">{r.address}</span>
+              <span className="addr-text">{r.address}</span>
               {r.flags?.includes("new_recipient") && <span className="tag subtle">New recipient</span>}
               {r.flags?.filter((f) => f !== "new_recipient").map((f) => (
                 <span key={f} className="tag">
@@ -96,7 +96,7 @@ export function MailBody({ mail, label }: { mail: Mail; label?: string }) {
     <section className="mail" aria-label={label ?? "Email"}>
       <dl className="meta">
         <dt>From</dt>
-        <dd className="mono addr-text">{mail.from}</dd>
+        <dd className="addr-text">{mail.from}</dd>
         <Who label="To" list={mail.to} />
         <Who label="Cc" list={mail.cc} />
         <Who label="Bcc" list={mail.bcc} />
@@ -119,7 +119,7 @@ export function MailBody({ mail, label }: { mail: Mail; label?: string }) {
           <ul className="plain">
             {mail.trust_changes.map((c) => (
               <li key={c.address}>
-                <span className="mono addr-text">{c.address}</span> <span className="tag">{c.to}</span>
+                <span className="addr-text">{c.address}</span> <span className="tag">{c.to}</span>
               </li>
             ))}
           </ul>
@@ -157,7 +157,7 @@ function CalendarBody({ cal }: { cal: Calendar }) {
           <ul className="plain">
             {cal.recipients.map((r) => (
               <li key={r.address}>
-                <span className="mono addr-text">{r.address}</span> {r.name && <span>({r.name}) </span>}
+                <span className="addr-text">{r.address}</span> {r.name && <span>({r.name}) </span>}
                 {r.external && <span className="tag">outside your domain</span>} <span className="muted-text">{r.note}</span>
               </li>
             ))}
@@ -204,7 +204,7 @@ export function ViewBody({ view, onRendered, ack, headingLevel = 2 }: Props) {
           )}
           <div className="from-text">
             <p className="eyebrow">{from.eyebrow}</p>
-            <p className="from-addr mono">
+            <p className="from-addr">
               <strong>{from.local}</strong>@{from.domain}
             </p>
             <p className="from-sub">
@@ -233,7 +233,7 @@ export function ViewBody({ view, onRendered, ack, headingLevel = 2 }: Props) {
           <ul className="plain">
             {view.trust.changes.map((c) => (
               <li key={c.address}>
-                <span className="mono addr-text">{c.address}</span> <span className="tag">{c.to}</span>
+                <span className="addr-text">{c.address}</span> <span className="tag">{c.to}</span>
               </li>
             ))}
           </ul>

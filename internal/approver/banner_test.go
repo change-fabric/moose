@@ -58,6 +58,9 @@ func TestEnableBannerNamesTheActionAndShowsTheAddressOnce(t *testing.T) {
 	if !strings.Contains(body, `class="addr lead"`) {
 		t.Error("the address is not the lead line when there is no nickname")
 	}
+	if strings.Contains(body, `.addr{margin:.25rem 0 0;font-family:var(--mono)`) || strings.Contains(body, `<span class="mono">f3muletown`) {
+		t.Error("the address is set in mono; addresses use the sans stack")
+	}
 	if !strings.Contains(body, `role="region" aria-label="Sending account: f3muletown@gmail.com`) {
 		t.Error("the banner region lost its label")
 	}
