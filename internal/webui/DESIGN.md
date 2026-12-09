@@ -47,7 +47,7 @@ Body 14/20, page heading 24/30 at weight 600, section heading 16/22 at weight 60
 ## Spacing and layout
 
 A 4px grid (`--space-1` to `--space-8`); gutters are `--gutter` (16px) on the Go pages. [evidence: internal/webui/tokens.go#Base]
-Go pages keep one column, max 40rem; nothing changes shape between 320px and desktop except that flex rows wrap and the banner stacks its monogram above the name under 30rem. [proposal]
+Go pages keep one column, max 40rem; nothing changes shape between 320px and desktop except that flex rows wrap and, under 30rem, the banner keeps its monogram beside the name at a smaller size and the send details stay in label and value columns, so the message starts in the first screen of a phone. [proposal]
 Surfaces are flat: a 1px `--border`, no shadow. [evidence: internal/webui/tokens.go#Base]
 One radius, `--radius` (8px), for cards, buttons, inputs, swatches and the banner; chips are pills. [evidence: internal/webui/tokens.go#Base]
 

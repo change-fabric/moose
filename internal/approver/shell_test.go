@@ -113,3 +113,4 @@ func TestInvalidEnrollmentLinkOffersAWayForward(t *testing.T) {
 		t.Error("the command still sits in the sentence")
 	}
 }
+
