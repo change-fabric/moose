@@ -238,8 +238,10 @@ describe("history states", () => {
     expect(within(d).queryByText(/^Approve this/)).toBeNull();
     expect(within(d).queryByText(/Approving also/)).toBeNull();
     const g = within(d).getByRole("group", { name: "Trust change in this request" });
-    expect(within(g).getByText("moose now trusts these addresses")).toBeTruthy();
-    expect(within(g).getByText("trusted")).toBeTruthy();
+    // A send does not prove the change applied (a blocked address is skipped), so it reads as requested.
+    expect(within(g).getByText("Trust change requested with this email")).toBeTruthy();
+    expect(within(g).getByText("requested: trusted")).toBeTruthy();
+    expect(within(g).queryByText(/now trusts/)).toBeNull();
   });
 
   it("says a trust change was not applied when the email was not sent", async () => {

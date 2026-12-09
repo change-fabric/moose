@@ -114,14 +114,15 @@ export function MailBody({ mail, label, record, sent }: { mail: Mail; label?: st
       {mail.trust_changes && mail.trust_changes.length > 0 && (
         <div className="warn-card" role="group" aria-label={record ? "Trust change in this request" : "Trusted after this"}>
           <p className="warn-title">
-            <WarningIcon /> {!record ? "Approving also changes who moose trusts" : sent ? "moose now trusts these addresses" : "Trust change not applied"}
+            <WarningIcon /> {!record ? "Approving also changes who moose trusts" : sent ? "Trust change requested with this email" : "Trust change not applied"}
           </p>
           {!record && <p className="hint">Approving also marks these as trusted contacts, so they are no longer flagged as new. Every send still needs your approval.</p>}
           {record && !sent && <p className="hint">moose applies a trust change only when the email is sent, and this one was not.</p>}
+          {record && sent && <p className="hint">moose applies it after the send. An address you blocked stays blocked.</p>}
           <ul className="plain">
             {mail.trust_changes.map((c) => (
               <li key={c.address}>
-                <span className="addr-text">{c.address}</span> <span className="tag">{!record ? `becomes ${c.to}` : sent ? c.to : "unchanged"}</span>
+                <span className="addr-text">{c.address}</span> <span className="tag">{!record ? `becomes ${c.to}` : sent ? `requested: ${c.to}` : "unchanged"}</span>
               </li>
             ))}
           </ul>
