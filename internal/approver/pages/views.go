@@ -27,9 +27,10 @@ var baseCSS = webui.Tokens + webui.Base + webui.SignIn + `
 .banner .strip.pat-crosshatch{background-image:conic-gradient(var(--surface) 25%,transparent 0 50%,var(--surface) 0 75%,transparent 0);background-size:1.5rem 1.5rem}
 .banner .strip.pat-solid{display:none}
 .banner-body{display:flex;gap:1rem;align-items:center;padding:1rem}
+.banner-body>div:last-child{min-width:0}
 .monogram{flex:none;width:3.5rem;height:3.5rem;border-radius:50%;border:3px solid currentColor;display:flex;align-items:center;justify-content:center;font-size:1.728rem;font-weight:700}
 .eyebrow{margin:0;font-size:.833rem;text-transform:uppercase;letter-spacing:.06em}
-.nick{margin:0;font-size:clamp(1.44rem,7vw,1.728rem);line-height:1.25;overflow-wrap:break-word}
+.nick{margin:0;font-size:clamp(1.44rem,7vw,1.728rem);line-height:1.25;overflow-wrap:anywhere}
 .addr{margin:.25rem 0 0;font-size:1rem;overflow-wrap:anywhere}
 .addr .at{padding:0 .25rem;opacity:.85}
 .addr .domain{font-weight:700}
