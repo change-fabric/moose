@@ -369,6 +369,7 @@ type SweepReport struct {
 	Reconciled int `json:"reconciled"`
 	Cleaned    int `json:"cleaned"`
 	Escalated  int `json:"escalated"`
+	Recovered  int `json:"recovered"`
 	Skipped    int `json:"skipped"`
 	Errors     int `json:"errors"`
 }
@@ -413,6 +414,20 @@ func (s *Service) sweepRow(ctx context.Context, row store.SendRow, rep *SweepRep
 	if err != nil {
 		rep.Skipped++
 		return nil
+	}
+	// Post-send work needs no provider, so it runs before the provider checks,
+	// and a sent row nobody reads again still finishes.
+	if s.postSendDue(row) {
+		if aerr != nil {
+			return aerr
+		}
+		if err := s.recoverSent(ctx, ap, a, row); err != nil {
+			return err
+		}
+		rep.Recovered++
+	}
+	if row.StagingID == "" || row.SweepDone {
+		return nil // indexed only for its post-send work
 	}
 	if a.Status == store.StatusProviderDisabled {
 		rep.Skipped++

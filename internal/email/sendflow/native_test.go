@@ -698,8 +698,13 @@ func TestNativeSweeperDeletesStagingOnlyForFailedOrSentLedgers(t *testing.T) {
 	for _, row := range rows {
 		left[row.RequestID] = true
 	}
-	if left[idFailed] || left[idSent] || left[idMismatch] {
+	if left[idFailed] || left[idMismatch] {
 		t.Errorf("handled rows still indexed: %v", left)
+	}
+	// The sent row is done with its staging draft but stays indexed for its
+	// post-send work, which this hand-built row (no approval) never finishes.
+	if sent := r.row(idSent); !sent.SweepDone || (left[idSent] && !sent.PostSendPending) {
+		t.Errorf("sent row = %+v, indexed %v", sent, left[idSent])
 	}
 	if !left[idSubmitted] && !left[idUnknown] {
 		t.Errorf("submitted and unknown rows must stay in the index until they resolve: %v", left)

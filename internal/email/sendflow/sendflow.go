@@ -673,11 +673,15 @@ func (s *Service) requestBatch(ctx context.Context, a store.Account, items []Ite
 }
 
 func (s *Service) audit(ctx context.Context, a store.Account, tool, requestID string, recips []string, bodySHA, detail string) {
-	err := s.Store.AppendAudit(ctx, store.AuditEvent{
-		At: s.now(), Owner: a.Owner, RequestID: requestID, AccountID: a.ID, Tool: tool,
-		Recipients: recips, BodySHA256: bodySHA, ApprovalID: requestID, Detail: detail,
-	})
-	if err != nil {
+	if err := s.Store.AppendAudit(ctx, auditEvent(a, tool, requestID, recips, bodySHA, detail, s.now())); err != nil {
 		s.logf("audit", "err", err.Error())
+	}
+}
+
+// auditEvent builds the audit entry of one request's step.
+func auditEvent(a store.Account, tool, requestID string, recips []string, bodySHA, detail string, at time.Time) store.AuditEvent {
+	return store.AuditEvent{
+		At: at, Owner: a.Owner, RequestID: requestID, AccountID: a.ID, Tool: tool,
+		Recipients: recips, BodySHA256: bodySHA, ApprovalID: requestID, Detail: detail,
 	}
 }

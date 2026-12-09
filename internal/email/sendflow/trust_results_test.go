@@ -256,9 +256,8 @@ func TestASecondFinishWritesNoDuplicateAudit(t *testing.T) {
 	r := newRig(t, true)
 	id := r.crashedSend("a@x.org")
 	r.clk.Advance(sendflow.TrustRecoveryGrace)
-	// Recovery, then a replay of the whole cleanup by a second read.
+	// Recovery, then a replay of the whole post-send work by a second read.
 	r.status(id)
-	r.svc.Store = r.st
 	r.status(id)
 	if n := r.sentAudits(id); n != 1 {
 		t.Fatalf("sent audit entries = %d, want 1", n)
@@ -272,9 +271,10 @@ func (batchFails) ApplyContactBatch(context.Context, store.ContactBatchRow, []st
 	return store.ContactBatchRow{}, errors.New("store down")
 }
 
-// A failed batch applies nothing and records nothing; recovery past the grace
-// applies the whole batch.
-func TestAFailedBatchAppliesNothingUntilRecovery(t *testing.T) {
+// A failed batch applies nothing and records nothing, but the snapshot is
+// dropped at once: retries read only the payload. Recovery past the grace
+// applies the whole batch and clears the pending mark.
+func TestAFailedBatchDropsTheSnapshotAndRecoversLater(t *testing.T) {
 	r := newRig(t, true)
 	id := r.approved(r.draftTo("a@x.org", "b@x.org"))
 	r.svc.Store = batchFails{r.st}
@@ -284,16 +284,64 @@ func TestAFailedBatchAppliesNothingUntilRecovery(t *testing.T) {
 			t.Fatalf("%s is %q after a failed batch, want untouched", addr, got)
 		}
 	}
-	if row, _ := r.st.GetSend(ctx, id); len(row.TrustResults) != 0 {
-		t.Fatalf("a failed batch recorded %+v", row.TrustResults)
+	if row := r.row(id); len(row.TrustResults) != 0 || !row.PostSendPending {
+		t.Fatalf("row = %+v, want no results and work pending", row)
+	}
+	if len(r.approval(id).Snapshot) != 0 {
+		t.Fatal("the snapshot was kept to drive a retry")
 	}
 	r.svc.Store = r.st
 	r.clk.Advance(sendflow.TrustRecoveryGrace)
 	r.status(id)
-	row, _ := r.st.GetSend(ctx, id)
+	row := r.row(id)
 	got := resultsByAddress(row.TrustResults)
 	if len(got) != 2 || got[store.AddressSHA256("a@x.org")] != store.TrustResultTrusted || got[store.AddressSHA256("b@x.org")] != store.TrustResultTrusted {
 		t.Fatalf("recovered results = %+v", row.TrustResults)
+	}
+	if row.PostSendPending {
+		t.Fatal("the pending mark outlived the work")
+	}
+}
+
+// A send with no trust changes still owes its known marks; a failed batch for
+// them is retried too.
+func TestAFailedKnownOnlyBatchIsRetried(t *testing.T) {
+	r := newRig(t, true)
+	r.writtenBefore("old@x.org")
+	id := r.approved(r.draftTo("old@x.org"))
+	r.svc.Store = batchFails{r.st}
+	r.status(id)
+	if !r.row(id).PostSendPending || r.trustOf(r.acct.ID, "old@x.org") != store.TrustNew {
+		t.Fatalf("row = %+v, want work pending and no contact", r.row(id))
+	}
+	r.svc.Store = r.st
+	r.clk.Advance(sendflow.TrustRecoveryGrace)
+	r.status(id)
+	if got := r.trustOf(r.acct.ID, "old@x.org"); got != store.TrustKnown || r.row(id).PostSendPending {
+		t.Fatalf("recipient %q, row %+v, want known and done", got, r.row(id))
+	}
+}
+
+// auditFails loses the sent audit entry.
+type auditFails struct{ store.Store }
+
+func (auditFails) AppendAuditOnce(context.Context, store.AuditEvent, string) error {
+	return errors.New("store down")
+}
+
+func TestAFailedAuditIsRetried(t *testing.T) {
+	r := newRig(t, true)
+	id := r.approved(r.draftTo("a@x.org"))
+	r.svc.Store = auditFails{r.st}
+	r.status(id)
+	if !r.row(id).PostSendPending || r.sentAudits(id) != 0 {
+		t.Fatalf("row = %+v, want work pending and no audit", r.row(id))
+	}
+	r.svc.Store = r.st
+	r.clk.Advance(sendflow.TrustRecoveryGrace)
+	r.status(id)
+	if r.sentAudits(id) != 1 || r.row(id).PostSendPending {
+		t.Fatalf("row = %+v, audits %d, want one audit and done", r.row(id), r.sentAudits(id))
 	}
 }
 
@@ -356,8 +404,8 @@ func TestRecoveryWaitsOutTheGraceAfterSent(t *testing.T) {
 }
 
 // crashBeforeEnroll leaves the state a call that died right after the move to
-// sent leaves: no contact batch, no results, no sent audit and the snapshot
-// still held.
+// sent leaves: the snapshot still held, no contact batch, no results, no sent
+// audit, and the post-send work pending.
 type crashBeforeEnroll struct{ store.Store }
 
 func (crashBeforeEnroll) ApplyContactBatch(context.Context, store.ContactBatchRow, []string) (store.ContactBatchRow, error) {
@@ -369,6 +417,10 @@ func (crashBeforeEnroll) RecordSendTrust(context.Context, string, []store.TrustR
 }
 
 func (crashBeforeEnroll) AppendAuditOnce(context.Context, store.AuditEvent, string) error {
+	return errors.New("crashed")
+}
+
+func (crashBeforeEnroll) MarkPostSendDone(context.Context, string) error {
 	return errors.New("crashed")
 }
 
@@ -387,8 +439,8 @@ func (r *rig) crashedSend(to ...string) string {
 		r.t.Fatalf("status = %+v", out)
 	}
 	r.svc.Store = r.st
-	if row, _ := r.st.GetSend(ctx, id); row.State != store.SendSent || len(row.TrustResults) != 0 {
-		r.t.Fatalf("crash left row %+v, want sent with no results", row)
+	if row := r.row(id); row.State != store.SendSent || len(row.TrustResults) != 0 || !row.PostSendPending {
+		r.t.Fatalf("crash left row %+v, want sent, no results, work pending", row)
 	}
 	if len(r.approval(id).Snapshot) == 0 || r.sentAudits(id) != 0 {
 		r.t.Fatal("the crash ran the cleanup it should have skipped")
@@ -409,6 +461,7 @@ func TestRecoveryFinishesASendThatCrashedBeforeEnroll(t *testing.T) {
 	if err := r.st.PutContact(ctx, store.Contact{AccountID: r.acct.ID, Address: "tagged@x.org", Trust: store.TrustNew, Tags: []string{"vendor"}}); err != nil {
 		t.Fatal(err)
 	}
+	sent := r.row(id).SentAt
 	r.clk.Advance(sendflow.TrustRecoveryGrace)
 	r.status(id)
 	row, _ := r.st.GetSend(ctx, id)
@@ -433,13 +486,19 @@ func TestRecoveryFinishesASendThatCrashedBeforeEnroll(t *testing.T) {
 	if n := r.sentAudits(id); n != 1 {
 		t.Errorf("sent audit entries = %d, want 1", n)
 	}
+	events, _ := r.st.ListAudit(ctx, r.acct.Owner, time.Time{}, 100)
+	for _, e := range events {
+		if e.RequestID == id && e.Detail == store.SendSent && !e.At.Equal(sent) {
+			t.Errorf("recovered audit at %v, want the sent time %v", e.At, sent)
+		}
+	}
+	if row.PostSendPending {
+		t.Error("the pending mark outlived the work")
+	}
 	// A second read past the grace changes nothing and pushes nothing new.
 	r.status(id)
 	if again, _ := r.st.GetSend(ctx, id); again.Seq != row.Seq {
 		t.Errorf("a repeat recovery moved the row: seq %d, want %d", again.Seq, row.Seq)
-	}
-	if n := r.sentAudits(id); n != 1 {
-		t.Errorf("sent audit entries after a repeat = %d, want 1", n)
 	}
 	if s := p.summary(); s != "executing/1 sent/2 sent/3" {
 		t.Fatalf("pushed %q", s)
@@ -461,8 +520,33 @@ func TestRecoveryFinishesACrashedSendWithoutTrustChanges(t *testing.T) {
 	if n := r.sentAudits(id); n != 1 {
 		t.Errorf("sent audit entries = %d, want 1", n)
 	}
-	if row, _ := r.st.GetSend(ctx, id); len(row.TrustResults) != 0 {
-		t.Errorf("results = %+v, want none", row.TrustResults)
+	if row := r.row(id); len(row.TrustResults) != 0 || row.PostSendPending {
+		t.Errorf("row = %+v, want no results and done", row)
+	}
+}
+
+// The sweeper finishes a crashed send nobody reads again, and the row then
+// leaves the sweep index.
+func TestTheSweeperFinishesACrashedSend(t *testing.T) {
+	r := newRig(t, true)
+	id := r.crashedSend("a@x.org")
+	r.clk.Advance(sendflow.TrustRecoveryGrace - time.Second)
+	if rep, err := r.svc.SweepSends(ctx); err != nil || rep.Recovered != 0 {
+		t.Fatalf("inside the grace: %+v %v, want nothing recovered", rep, err)
+	}
+	r.clk.Advance(time.Second)
+	rep, err := r.svc.SweepSends(ctx)
+	if err != nil || rep.Recovered != 1 {
+		t.Fatalf("sweep = %+v %v, want one recovered", rep, err)
+	}
+	if row := r.row(id); len(row.TrustResults) != 1 || row.PostSendPending {
+		t.Fatalf("row = %+v, want results and done", row)
+	}
+	if r.trustOf(r.acct.ID, "a@x.org") != store.TrustTrusted || len(r.approval(id).Snapshot) != 0 || r.sentAudits(id) != 1 {
+		t.Fatal("the sweeper did not finish the post-send work")
+	}
+	if rows, _ := r.st.ListSendSweep(ctx); len(rows) != 0 {
+		t.Fatalf("rows still indexed: %+v", rows)
 	}
 }
 
@@ -487,19 +571,19 @@ func TestRecoveryAfterACrashKeepsABlock(t *testing.T) {
 	}
 }
 
-// A failing batch during recovery applies and records nothing and keeps the
-// snapshot, so the next read retries.
+// A failing batch during recovery applies and records nothing and leaves the
+// work pending, so the next read retries.
 func TestRecoveryAfterACrashRetriesAFailedBatch(t *testing.T) {
 	r := newRig(t, true)
 	id := r.crashedSend("a@x.org", "b@x.org")
 	r.clk.Advance(sendflow.TrustRecoveryGrace)
 	r.svc.Store = batchFails{r.st}
 	r.status(id)
-	if row, _ := r.st.GetSend(ctx, id); len(row.TrustResults) != 0 {
-		t.Fatalf("a failed batch recorded %+v", row.TrustResults)
+	if row := r.row(id); len(row.TrustResults) != 0 || !row.PostSendPending {
+		t.Fatalf("a failed batch left row %+v", row)
 	}
-	if r.trustOf(r.acct.ID, "a@x.org") == store.TrustTrusted || len(r.approval(id).Snapshot) == 0 {
-		t.Fatal("a failed recovery applied part of the batch or dropped the snapshot")
+	if r.trustOf(r.acct.ID, "a@x.org") == store.TrustTrusted {
+		t.Fatal("a failed recovery applied part of the batch")
 	}
 	r.svc.Store = r.st
 	r.status(id)
