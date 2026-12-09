@@ -432,6 +432,13 @@ func (s *Service) sweepRow(ctx context.Context, row store.SendRow, rep *SweepRep
 	if row.StagingID == "" || row.SweepDone {
 		return nil // indexed only for its post-send work
 	}
+	if s.Providers == nil {
+		// A sweeper built without providers (the Lambda while Microsoft is
+		// off) does post-send work only; `moose-email sweep-sends` does the
+		// native steps.
+		rep.Skipped++
+		return nil
+	}
 	if a.Status == store.StatusProviderDisabled {
 		rep.Skipped++
 		return nil

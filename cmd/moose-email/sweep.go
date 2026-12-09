@@ -18,9 +18,9 @@ import (
 // runSweepSends implements `moose-email sweep-sends`: one pass of the native
 // draft-send sweep (reconcile submitted and unknown Microsoft sends, delete the
 // staging drafts of failed and sent ledgers). It uses the same wiring as the
-// server and prints the report as JSON. cmd/moose-attach-sweeper runs the same
-// step once the sweeper Lambda is given the table, KMS and Microsoft secret
-// access it needs (Terraform, Phase 8).
+// server and prints the report as JSON. cmd/moose-attach-sweeper runs the
+// post-send part of the same step on its schedule; the native part needs a
+// provider (KMS and the Microsoft secret), so it runs here.
 func runSweepSends(ctx context.Context, out io.Writer, loadAWS func(context.Context) (aws.Config, error)) error {
 	cfg, err := config.Load(os.Getenv)
 	if err != nil {

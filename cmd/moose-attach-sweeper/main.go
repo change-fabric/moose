@@ -26,6 +26,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
 
+	"github.com/change-fabric/moose/internal/accounts/store"
 	emaildynamo "github.com/change-fabric/moose/internal/accounts/store/dynamo"
 	"github.com/change-fabric/moose/internal/approver/api"
 	"github.com/change-fabric/moose/internal/email/attach"
@@ -57,7 +58,10 @@ func main() {
 			return err
 		}
 		ob, oerr := openOutboxSweeper(ctx, log)
-		return errors.Join(run(ctx, log, st, time.Now), runSends(ctx, log, openSendSweeper()), oerr, runOutbox(ctx, log, ob))
+		ss, serr := openSendSweeper(ctx, log)
+		// Sends run before the outbox, so trust results recovery records are
+		// pushed in the same run.
+		return errors.Join(run(ctx, log, st, time.Now), serr, runSends(ctx, log, ss), oerr, runOutbox(ctx, log, ob))
 	}
 	if os.Getenv("AWS_LAMBDA_RUNTIME_API") != "" {
 		lambda.Start(handler)
@@ -101,12 +105,29 @@ type sendSweeper interface {
 	SweepSends(ctx context.Context) (sendflow.SweepReport, error)
 }
 
-// openSendSweeper returns the send sweeper, or nil when this deployment has not
-// been given one. Building it needs the email table, the KMS key and the
-// Microsoft client secret, which this Lambda does not have until the Terraform
-// of Phase 8 grants them; until then `moose-email sweep-sends` runs the same
-// step. email.microsoft.enabled is false, so no staging draft exists to sweep.
-func openSendSweeper() sendSweeper { return nil }
+// openSendSweeper returns the send sweeper, or nil when MOOSE_DYNAMO_TABLE is
+// not set (a local run). It is built over the email table alone: post-send
+// recovery reads and writes only table rows (ledger, approval, contacts,
+// contact batches, audit, outbox) and decrypts nothing, so it needs no KMS key
+// and no provider. The native draft-send steps need a provider, so this
+// sweeper skips staged rows; with email.microsoft.enabled off none exist, and
+// `moose-email sweep-sends` covers them once Microsoft is on.
+func openSendSweeper(ctx context.Context, log *slog.Logger) (sendSweeper, error) {
+	table := os.Getenv("MOOSE_DYNAMO_TABLE")
+	if table == "" {
+		return nil, nil
+	}
+	cfg, err := awsconfig.LoadDefaultConfig(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("aws config: %w", err)
+	}
+	return newSendSweeper(emaildynamo.NewStore(dynamodb.NewFromConfig(cfg), table), log), nil
+}
+
+// newSendSweeper builds the post-send sweeper over st, with no providers.
+func newSendSweeper(st store.Store, log *slog.Logger) sendSweeper {
+	return &sendflow.Service{Store: st, Log: log}
+}
 
 // runSends runs the send step once. A nil sweeper is not an error.
 func runSends(ctx context.Context, log *slog.Logger, sw sendSweeper) error {
