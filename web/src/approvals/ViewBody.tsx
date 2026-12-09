@@ -98,8 +98,6 @@ function Who({ label, list }: { label: string; list?: Recipient[] }) {
 // denied or expired) or unconfirmed (the send's outcome is not known yet).
 export type TrustOutcome = "applied" | "partly_applied" | "none_applied" | "requested" | "not_applied" | "unconfirmed";
 
-const withResults: ReadonlySet<TrustOutcome> = new Set(["applied", "partly_applied", "none_applied"]);
-
 const trustTitle: Record<TrustOutcome, string> = {
   applied: "Trust applied",
   partly_applied: "Trust change partly applied",
@@ -125,7 +123,7 @@ const resultLabel: Record<NonNullable<TrustApplied["result"]>, string> = {
 
 export function MailBody({ mail, label, record, trust, applied }: { mail: Mail; label?: string; record?: boolean; trust?: TrustOutcome; applied?: TrustApplied[] }) {
   const t: TrustOutcome = trust ?? "unconfirmed";
-  const results = record && withResults.has(t) ? (applied ?? []) : undefined;
+  const results = record && applied?.length ? applied : undefined;
   return (
     <section className="mail" aria-label={label ?? "Email"}>
       <dl className="meta">

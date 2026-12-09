@@ -302,6 +302,23 @@ describe("history states", () => {
     expect(within(g).queryByText(/from Contacts/)).toBeNull();
   });
 
+  it("waits on the outcome for failed plus no result, and still lists each result", async () => {
+    wide(true);
+    const e = entry("mail-single", {
+      n: 1,
+      outcome: "sent",
+      trust_applied: [{ address: "broken@elsewhere.example", result: "failed" }, { address: "carol@elsewhere.example" }],
+    });
+    if (e.view?.mail)
+      e.view.mail.trust_changes = ["broken", "carol"].map((n) => ({ address: `${n}@elsewhere.example`, to: "trusted" }));
+    await renderApprovals(makeServer([], [e]), "/approve/queue/history");
+    await screen.findByText(/Search covers/);
+    const g = within(detail()).getByRole("group", { name: "Trust change in this request" });
+    expect(within(g).getByText("Trust change waiting on the send's outcome")).toBeTruthy();
+    const items = within(g).getAllByRole("listitem").map((li) => li.textContent);
+    expect(items).toEqual(["broken@elsewhere.example failed", "carol@elsewhere.example requested"]);
+  });
+
   it("lists every original trust change when results matched only some, the rest as requested", async () => {
     wide(true);
     const e = entry("mail-single", {
