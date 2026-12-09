@@ -155,6 +155,9 @@ func (s *Service) fromLedger(ctx context.Context, ap store.Approval, a store.Acc
 	case reconcilable(row):
 		return s.reconcile(ctx, ap, a, row)
 	case terminal(row.State):
+		if row.State == store.SendSent && len(row.TrustResults) == 0 {
+			s.recoverTrust(ctx, ap, a)
+		}
 		return s.fromRow(ap, a, row), nil
 	case row.State == store.SendStaging:
 		return s.stagingRow(ctx, ap, a, row)
@@ -516,11 +519,19 @@ func (s *Service) enroll(ctx context.Context, a store.Account, pl api.EmailSendP
 		}
 		changed[addr] = true
 		res := store.TrustResult{AddressSHA256: store.AddressSHA256(addr), Result: store.TrustResultTrusted}
-		if cur, err := s.Store.GetContact(ctx, a.ID, addr); err == nil && cur.Trust == store.TrustBlocked {
-			res.Result = store.TrustResultKeptBlocked // a block set since the request still wins
-		} else if err := s.Store.PutContact(ctx, store.Contact{AccountID: a.ID, Address: addr, Trust: store.TrustTrusted, Updated: s.now()}); err != nil {
-			s.logf("enroll contact", "err", err.Error())
+		cur, gerr := s.Store.GetContact(ctx, a.ID, addr)
+		switch {
+		case gerr != nil && !errors.Is(gerr, store.ErrNotFound):
+			// Unreadable, it may be blocked, so trusting it could undo a block.
+			s.logf("enroll contact", "err", gerr.Error())
 			res.Result = store.TrustResultFailed
+		case gerr == nil && cur.Trust == store.TrustBlocked:
+			res.Result = store.TrustResultKeptBlocked // a block set since the request still wins
+		default:
+			if err := s.Store.PutContact(ctx, store.Contact{AccountID: a.ID, Address: addr, Trust: store.TrustTrusted, Updated: s.now()}); err != nil {
+				s.logf("enroll contact", "err", err.Error())
+				res.Result = store.TrustResultFailed
+			}
 		}
 		results = append(results, res)
 	}
@@ -537,8 +548,8 @@ func (s *Service) enroll(ctx context.Context, a store.Account, pl api.EmailSendP
 }
 
 // recordTrust writes the enrollment results to the ledger, which queues them
-// for the approver. A second finish of the same send finds them recorded and
-// changes nothing.
+// for the approver. The ledger takes them once; if this write is lost, a later
+// status read of the sent row records them from the contacts (recoverTrust).
 func (s *Service) recordTrust(ctx context.Context, requestID string, results []store.TrustResult) {
 	if len(results) == 0 {
 		return
@@ -546,6 +557,38 @@ func (s *Service) recordTrust(ctx context.Context, requestID string, results []s
 	if _, err := s.Store.RecordSendTrust(ctx, requestID, results, s.now()); err != nil && !errors.Is(err, store.ErrConflict) {
 		s.logf("record trust results", "request", requestID, "err", err.Error())
 	}
+}
+
+// recoverTrust records the results of a sent row whose enrollment results
+// were never written (the write failed, or the call died after the move to
+// sent). It reads the contacts and writes none, so it cannot undo a change
+// the owner made since: trusted reads as trusted, blocked as kept_blocked,
+// and anything else as failed, since enrollment did not make it trusted.
+func (s *Service) recoverTrust(ctx context.Context, ap store.Approval, a store.Account) {
+	var pl api.EmailSendPayload
+	if err := json.Unmarshal(ap.Payload, &pl); err != nil || len(pl.TrustChanges) == 0 {
+		return
+	}
+	seen := map[string]bool{}
+	var results []store.TrustResult
+	for _, c := range pl.TrustChanges {
+		addr := strings.ToLower(c.Address)
+		if seen[addr] {
+			continue
+		}
+		seen[addr] = true
+		res := store.TrustResult{AddressSHA256: store.AddressSHA256(addr), Result: store.TrustResultFailed}
+		if cur, err := s.Store.GetContact(ctx, a.ID, addr); err == nil {
+			switch cur.Trust {
+			case store.TrustTrusted:
+				res.Result = store.TrustResultTrusted
+			case store.TrustBlocked:
+				res.Result = store.TrustResultKeptBlocked
+			}
+		}
+		results = append(results, res)
+	}
+	s.recordTrust(ctx, ap.ID, results)
 }
 
 // closeRequest records a denied or expired request locally and drops its

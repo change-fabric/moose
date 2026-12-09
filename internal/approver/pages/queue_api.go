@@ -173,15 +173,18 @@ type historyItem struct {
 	// hashed, so the addresses come from the sealed content and the list is
 	// only there while that content is.
 	TrustApplied []trustApplied `json:"trust_applied,omitempty"`
+	// TrustResults shadows the embedded entry's hashed results so the browser
+	// never receives them; it is always nil.
+	TrustResults *struct{} `json:"trust_results,omitempty"`
 }
 
 type trustApplied struct {
 	Address string `json:"address"`
-	Result  string `json:"result"`
+	Result  string `json:"result,omitempty"`
 }
 
-// trustAppliedOf matches the stored results to the view's trust changes. A
-// change with no result is left out rather than guessed.
+// trustAppliedOf lists every trust change of the view with its stored result.
+// A change no result matched keeps an empty result rather than a guessed one.
 func trustAppliedOf(v *view.ApprovalView, results []estore.TrustResult) []trustApplied {
 	if v == nil || v.Mail == nil || len(results) == 0 {
 		return nil
@@ -192,9 +195,7 @@ func trustAppliedOf(v *view.ApprovalView, results []estore.TrustResult) []trustA
 	}
 	var out []trustApplied
 	for _, c := range v.Mail.TrustChanges {
-		if res, ok := by[estore.AddressSHA256(c.Address)]; ok {
-			out = append(out, trustApplied{Address: c.Address, Result: res})
-		}
+		out = append(out, trustApplied{Address: c.Address, Result: by[estore.AddressSHA256(c.Address)]})
 	}
 	return out
 }

@@ -17,6 +17,7 @@ import (
 	estore "github.com/change-fabric/moose/internal/accounts/store"
 	"github.com/change-fabric/moose/internal/approver/receipt"
 	"github.com/change-fabric/moose/internal/approver/store"
+	"github.com/change-fabric/moose/internal/email/mailmsg"
 )
 
 // Prefix is where Handler is mounted.
@@ -374,9 +375,9 @@ func (s *Server) consume(w http.ResponseWriter, r *http.Request) {
 // maxReason bounds the reason code of an outcome report.
 const maxReason = 64
 
-// maxTrust bounds the trust results of one report, so a bad caller cannot
-// grow the request row without limit.
-const maxTrust = 100
+// maxTrust bounds the trust results of one report: a send has at most one
+// trust change per recipient.
+const maxTrust = mailmsg.MaxRecipients
 
 func validTrust(in OutcomeBody) bool {
 	if len(in.Trust) == 0 {

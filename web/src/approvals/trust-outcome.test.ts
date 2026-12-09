@@ -14,8 +14,22 @@ const base: HistoryEntry = {
 };
 
 describe("trustOutcome", () => {
-  it("says applied only for a sent record that carries results", () => {
+  it("says applied only when every reported address is trusted", () => {
     expect(trustOutcome({ ...base, outcome: "sent", trust_applied: [{ address: "a@x.org", result: "trusted" }] })).toBe("applied");
+  });
+  it("says partly applied when some but not all are trusted, counting a missing result as not trusted", () => {
+    expect(
+      trustOutcome({ ...base, outcome: "sent", trust_applied: [{ address: "a@x.org", result: "trusted" }, { address: "b@x.org" }] }),
+    ).toBe("partly_applied");
+  });
+  it("says none applied when no address ended trusted", () => {
+    expect(
+      trustOutcome({
+        ...base,
+        outcome: "sent",
+        trust_applied: [{ address: "a@x.org", result: "kept_blocked" }, { address: "b@x.org", result: "failed" }],
+      }),
+    ).toBe("none_applied");
   });
   it("keeps requested for a sent record from before results were reported", () => {
     expect(trustOutcome({ ...base, outcome: "sent" })).toBe("requested");

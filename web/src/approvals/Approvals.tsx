@@ -531,12 +531,19 @@ export function Approvals() {
   );
 }
 
-// trustOutcome says what a record can claim about its trust change: a sent
-// email with reported results says what was applied, an older sent record
-// only that it was requested, and only a failed, denied or expired one surely
-// did not apply it. Anything else (uncertain, executing, not yet reported) is open.
+// trustOutcome is the one place that decides what a record can claim about
+// its trust change: a sent email with reported results says how much was
+// applied, an older sent record only that it was requested, and only a
+// failed, denied or expired one surely did not apply it. Anything else
+// (uncertain, executing, not yet reported) is open.
 export function trustOutcome(e: HistoryEntry): TrustOutcome {
-  if (e.outcome === "sent") return e.trust_applied?.length ? "applied" : "requested";
+  if (e.outcome === "sent") {
+    const r = e.trust_applied ?? [];
+    if (r.length === 0) return "requested";
+    const trusted = r.filter((a) => a.result === "trusted").length;
+    if (trusted === r.length) return "applied";
+    return trusted > 0 ? "partly_applied" : "none_applied";
+  }
   if (e.outcome === "failed" || e.status === "denied" || e.status === "expired") return "not_applied";
   return "unconfirmed";
 }

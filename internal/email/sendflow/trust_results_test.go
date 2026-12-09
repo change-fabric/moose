@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/change-fabric/moose/internal/accounts/store"
 	"github.com/change-fabric/moose/internal/email/mailmsg"
@@ -142,6 +143,73 @@ func TestAReplayedStatusRecordsTrustResultsOnce(t *testing.T) {
 	row, _ := r.st.GetSend(ctx, id)
 	if row.Seq != 3 || len(row.TrustResults) != 1 {
 		t.Fatalf("row = %+v", row)
+	}
+	if s := p.summary(); s != "executing/1 sent/2 sent/3" {
+		t.Fatalf("pushed %q", s)
+	}
+}
+
+// getFails cannot read one contact, so its trust is unknown.
+type getFails struct {
+	store.Store
+	addr string
+}
+
+func (g getFails) GetContact(ctx context.Context, accountID, addr string) (store.Contact, error) {
+	if addr == g.addr {
+		return store.Contact{}, errors.New("store down")
+	}
+	return g.Store.GetContact(ctx, accountID, addr)
+}
+
+func TestEnrollDoesNotTrustAContactItCannotRead(t *testing.T) {
+	r := newRig(t, true)
+	id := r.approved(r.draftTo("maybe@x.org"))
+	if err := r.st.PutContact(ctx, store.Contact{AccountID: r.acct.ID, Address: "maybe@x.org", Trust: store.TrustBlocked}); err != nil {
+		t.Fatal(err)
+	}
+	r.svc.Store = getFails{Store: r.st, addr: "maybe@x.org"}
+	r.status(id)
+	if got := r.trustOf(r.acct.ID, "maybe@x.org"); got != store.TrustBlocked {
+		t.Fatalf("an unreadable contact became %q, want the block kept", got)
+	}
+	row, _ := r.st.GetSend(ctx, id)
+	if len(row.TrustResults) != 1 || row.TrustResults[0].Result != store.TrustResultFailed {
+		t.Fatalf("results = %+v, want failed", row.TrustResults)
+	}
+}
+
+// trustWriteFails loses the results write, as a crash after the move to sent would.
+type trustWriteFails struct{ store.Store }
+
+func (trustWriteFails) RecordSendTrust(context.Context, string, []store.TrustResult, time.Time) (store.SendRow, error) {
+	return store.SendRow{}, errors.New("store down")
+}
+
+func TestALaterStatusReadRecordsLostTrustResultsWithoutWritingContacts(t *testing.T) {
+	r := newRig(t, true)
+	p, _ := withOutbox(r)
+	id := r.approved(r.draftTo("ok@x.org", "later@x.org"))
+	r.svc.Store = trustWriteFails{r.st}
+	r.status(id)
+	if row, _ := r.st.GetSend(ctx, id); len(row.TrustResults) != 0 {
+		t.Fatalf("results were written: %+v", row.TrustResults)
+	}
+	// After the send, the owner blocks one; recovery must report it, not undo it.
+	if err := r.st.PutContact(ctx, store.Contact{AccountID: r.acct.ID, Address: "later@x.org", Trust: store.TrustBlocked}); err != nil {
+		t.Fatal(err)
+	}
+	r.svc.Store = r.st
+	if out := r.status(id); out.Status != store.SendSent {
+		t.Fatalf("status = %+v", out)
+	}
+	row, _ := r.st.GetSend(ctx, id)
+	got := resultsByAddress(row.TrustResults)
+	if got[store.AddressSHA256("ok@x.org")] != store.TrustResultTrusted || got[store.AddressSHA256("later@x.org")] != store.TrustResultKeptBlocked {
+		t.Fatalf("recovered results = %+v", row.TrustResults)
+	}
+	if r.trustOf(r.acct.ID, "later@x.org") != store.TrustBlocked {
+		t.Fatal("recovery overwrote a block")
 	}
 	if s := p.summary(); s != "executing/1 sent/2 sent/3" {
 		t.Fatalf("pushed %q", s)

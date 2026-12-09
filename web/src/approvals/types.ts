@@ -181,7 +181,8 @@ export interface HistoryEntry {
 
 export interface TrustApplied {
   address: string;
-  result: "trusted" | "kept_blocked" | "failed";
+  /** Absent when moose reported no result for this address. */
+  result?: "trusted" | "kept_blocked" | "failed";
 }
 
 export interface HistoryPage {

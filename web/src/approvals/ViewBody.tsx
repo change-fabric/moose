@@ -91,33 +91,41 @@ function Who({ label, list }: { label: string; list?: Recipient[] }) {
   );
 }
 
-// TrustOutcome is what a History record can say about its trust change:
-// applied (moose reported each address's result), requested (sent, but the
+// TrustOutcome is what a History record can say about its trust change. With
+// reported results: applied (every address trusted), partly_applied (some
+// were) or none_applied (none were). Without them: requested (sent, but the
 // record predates those reports), not_applied (confirmed not sent: failed,
 // denied or expired) or unconfirmed (the send's outcome is not known yet).
-export type TrustOutcome = "applied" | "requested" | "not_applied" | "unconfirmed";
+export type TrustOutcome = "applied" | "partly_applied" | "none_applied" | "requested" | "not_applied" | "unconfirmed";
+
+const withResults: ReadonlySet<TrustOutcome> = new Set(["applied", "partly_applied", "none_applied"]);
 
 const trustTitle: Record<TrustOutcome, string> = {
   applied: "Trust applied",
+  partly_applied: "Trust change partly applied",
+  none_applied: "Trust change not applied",
   requested: "Trust change requested with this email",
   not_applied: "Trust change not applied",
   unconfirmed: "Trust change waiting on the send's outcome",
 };
 const trustHint: Record<TrustOutcome, string> = {
   applied: "What moose did after the email was sent. An address you blocked stays blocked.",
+  partly_applied: "What moose did after the email was sent. An address you blocked stays blocked.",
+  none_applied: "What moose did after the email was sent. An address you blocked stays blocked.",
   requested: "moose applies it after the send. An address you blocked stays blocked.",
   not_applied: "moose applies a trust change only when the email is sent, and this one was not.",
   unconfirmed: "moose applies it only if the email was sent, and that is not confirmed yet.",
 };
 
-const resultLabel: Record<TrustApplied["result"], string> = {
+const resultLabel: Record<NonNullable<TrustApplied["result"]>, string> = {
   trusted: "trusted",
   kept_blocked: "kept blocked",
   failed: "failed",
 };
 
 export function MailBody({ mail, label, record, trust, applied }: { mail: Mail; label?: string; record?: boolean; trust?: TrustOutcome; applied?: TrustApplied[] }) {
-  const t: TrustOutcome = trust === "applied" && !applied?.length ? "requested" : (trust ?? "unconfirmed");
+  const t: TrustOutcome = trust ?? "unconfirmed";
+  const results = record && withResults.has(t) ? (applied ?? []) : undefined;
   return (
     <section className="mail" aria-label={label ?? "Email"}>
       <dl className="meta">
@@ -144,11 +152,14 @@ export function MailBody({ mail, label, record, trust, applied }: { mail: Mail; 
           </p>
           {!record && <p className="hint">Approving also marks these as trusted contacts, so they are no longer flagged as new. Every send still needs your approval.</p>}
           {record && <p className="hint">{trustHint[t]}</p>}
-          {record && t === "applied" ? (
+          {results?.some((a) => a.result === "failed") && (
+            <p className="hint">moose could not update an address marked failed. You can mark it trusted from Contacts.</p>
+          )}
+          {results ? (
             <ul className="plain">
-              {(applied ?? []).map((a) => (
+              {results.map((a) => (
                 <li key={a.address}>
-                  <span className="addr-text">{a.address}</span> <span className="tag">{resultLabel[a.result] ?? a.result}</span>
+                  <span className="addr-text">{a.address}</span> <span className="tag">{a.result ? resultLabel[a.result] : "requested"}</span>
                 </li>
               ))}
             </ul>
