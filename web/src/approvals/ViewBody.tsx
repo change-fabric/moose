@@ -192,7 +192,7 @@ interface Props {
 // record, whose outcome is shown separately: "Approve email" -> "Email request".
 export function recordHeading(title: string): string {
   const m = /^Approve (.)(.*)$/.exec(title);
-  return m ? `${m[1].toUpperCase()}${m[2]} request` : `${title} request`;
+  return m ? `${(m[1] ?? "").toUpperCase()}${m[2] ?? ""} request` : `${title} request`;
 }
 
 export function ViewBody({ view, onRendered, ack, headingLevel = 2, record }: Props) {
