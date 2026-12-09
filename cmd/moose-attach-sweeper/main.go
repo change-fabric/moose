@@ -58,7 +58,7 @@ func main() {
 			return err
 		}
 		ob, oerr := openOutboxSweeper(ctx, log)
-		ss, serr := openSendSweeper(ctx, log)
+		ss, serr := openSendSweeper(ctx, log, loadDefaultAWS)
 		return invoke(ctx, log, st, steps{send: ss, sendErr: serr, outbox: ob, outboxErr: oerr})
 	}
 	if os.Getenv("AWS_LAMBDA_RUNTIME_API") != "" {
@@ -126,17 +126,21 @@ type sendSweeper interface {
 // and no provider. The native draft-send steps need a provider, so this
 // sweeper skips staged rows; with email.microsoft.enabled off none exist, and
 // `moose-email sweep-sends` covers them once Microsoft is on.
-func openSendSweeper(ctx context.Context, log *slog.Logger) (sendSweeper, error) {
+//
+// loadAWS loads the AWS config; tests pass one that points at a fake.
+func openSendSweeper(ctx context.Context, log *slog.Logger, loadAWS func(context.Context) (aws.Config, error)) (sendSweeper, error) {
 	table := os.Getenv("MOOSE_DYNAMO_TABLE")
 	if table == "" {
 		return nil, nil
 	}
-	cfg, err := awsconfig.LoadDefaultConfig(ctx)
+	cfg, err := loadAWS(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("aws config: %w", err)
 	}
 	return newSendSweeper(emaildynamo.NewStore(dynamodb.NewFromConfig(cfg), table), log), nil
 }
+
+func loadDefaultAWS(ctx context.Context) (aws.Config, error) { return awsconfig.LoadDefaultConfig(ctx) }
 
 // newSendSweeper builds the post-send sweeper over st, with no providers.
 func newSendSweeper(st store.Store, log *slog.Logger) sendSweeper {

@@ -39,7 +39,7 @@ func TestTheLambdaSendSweeperDefersRowsNearTheDeadline(t *testing.T) {
 
 func TestNoTableBuildsNoSendSweeper(t *testing.T) {
 	t.Setenv("MOOSE_DYNAMO_TABLE", "")
-	sw, err := openSendSweeper(context.Background(), quiet())
+	sw, err := openSendSweeper(context.Background(), quiet(), loadDefaultAWS)
 	if err != nil || sw != nil {
 		t.Fatalf("sweeper = %v, %v, want none", sw, err)
 	}
