@@ -137,3 +137,16 @@ func TestScriptEchoesRenderedAttributesOnBegin(t *testing.T) {
 		}
 	}
 }
+
+// The full address leads the FROM banner and the nickname sits under it: the
+// address is what tells two accounts apart, so it is what the eye lands on.
+func TestBannerLeadsWithAddress(t *testing.T) {
+	v := fixtures(t)["mail-single"]
+	v.From.Nickname = "WorkNick"
+	body := page(t, v)
+	addr := strings.Index(body, `class="addr lead"`)
+	nick := strings.Index(body, `class="nick">WorkNick`)
+	if addr < 0 || nick < 0 || addr > nick {
+		t.Fatalf("address must precede the nickname: addr at %d, nick at %d", addr, nick)
+	}
+}

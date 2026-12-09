@@ -30,11 +30,11 @@ var baseCSS = webui.Tokens + webui.Base + webui.SignIn + `
 .banner-body>div:last-child{min-width:0}
 .monogram{flex:none;width:3.5rem;height:3.5rem;border-radius:50%;border:3px solid currentColor;display:flex;align-items:center;justify-content:center;font-size:1.728rem;font-weight:700}
 .eyebrow{margin:0;font-size:.833rem;text-transform:uppercase;letter-spacing:.06em}
-.nick{margin:0;font-size:clamp(1.44rem,7vw,1.728rem);line-height:1.25;overflow-wrap:anywhere}
+.nick{margin:.25rem 0 0;font-size:1rem;line-height:1.25;overflow-wrap:anywhere}
 .addr{margin:.25rem 0 0;font-size:1rem;overflow-wrap:anywhere}
 .addr .at{padding:0 .25rem;opacity:.85}
 .addr .domain{font-weight:700}
-.addr.lead{font-size:clamp(1.2rem,5.5vw,1.44rem)}
+.addr.lead{margin:0;font-size:clamp(1.2rem,5.5vw,1.44rem);line-height:1.25}
 .dn,.ctx{margin:.25rem 0 0}
 .lookalike{overflow-wrap:anywhere;background:var(--error-soft);color:var(--error);border:2px solid var(--error);border-radius:var(--radius);padding:1rem;margin:1rem 0}
 .lookalike p{margin:.25rem 0}
@@ -157,8 +157,8 @@ var pageTmpl = template.Must(template.New("page").Funcs(funcs).Parse(`{{define "
     <div class="monogram" aria-hidden="true">{{.Monogram}}</div>
     <div>
       <p class="eyebrow">{{.Eyebrow}} &middot; {{.ColorName}}</p>
+      <p class="addr lead"><span class="local">{{.Local}}</span><wbr><span class="at">@</span><span class="domain">{{.Domain}}</span></p>
       {{if .ShowNick}}<p class="nick">{{.Nickname}}</p>{{end}}
-      <p class="addr{{if not .ShowNick}} lead{{end}}"><span class="local">{{.Local}}</span><wbr><span class="at">@</span><span class="domain">{{.Domain}}</span></p>
       {{if .DisplayName}}<p class="dn">{{.DisplayName}}</p>{{end}}
       {{if .LastSent}}<p class="ctx">{{.LastSent}}</p>{{end}}
     </div>
