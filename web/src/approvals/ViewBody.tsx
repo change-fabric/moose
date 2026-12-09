@@ -113,7 +113,7 @@ const trustHint: Record<TrustOutcome, string> = {
   partly_applied: "What moose did after the email was sent. An address you blocked stays blocked.",
   none_applied: "What moose did after the email was sent. An address you blocked stays blocked.",
   partly_reported: "moose did not report a result for every address. An address you blocked stays blocked.",
-  requested: "moose applies it after the send. An address you blocked stays blocked.",
+  requested: "moose applies a trust change when the email is sent, unless you had blocked the address. No per-address result was recorded for this one.",
   not_applied: "moose applies a trust change only when the email is sent, and this one was not.",
   unconfirmed: "moose applies it only if the email was sent, and that is not confirmed yet.",
 };
