@@ -213,3 +213,25 @@ test.describe("approvals, phone", () => {
     await expect(page.getByRole("list", { name: "Pending approvals" })).toBeVisible();
   });
 });
+
+test("the quick filters show only chosen mailboxes, and a long one stays on one line with the full address kept", async ({ page, stack }) => {
+  await stack.signIn();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openApprovals(page);
+  const long = "a.very.long.mailbox.name.that.keeps.going@subdomain.department.long-company-name-holdings.example.org";
+  const quick = page.getByRole("group", { name: "Quick filters" });
+  // Unchosen mailboxes live in the Filters sheet, not in the quick filters.
+  await expect(quick.getByRole("button", { name: long })).toHaveCount(0);
+  await expect(quick.getByRole("button", { name: "dana@gmail.example" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Filters" }).click();
+  await page.getByRole("dialog", { name: "Filters" }).getByRole("checkbox", { name: long }).check();
+  await page.keyboard.press("Escape");
+  const pill = quick.getByRole("button", { name: long });
+  await expect(pill).toHaveAttribute("aria-pressed", "true");
+  await expect(pill).toHaveAttribute("title", long);
+  const box = (await pill.boundingBox())!;
+  expect(box.height).toBeLessThanOrEqual(46);
+  // Clipped, not wrapped: the text overflows the pill and the overflow is an ellipsis.
+  const clip = await pill.evaluate((el) => ({ ws: getComputedStyle(el).whiteSpace, to: getComputedStyle(el).textOverflow, clipped: el.scrollWidth > el.clientWidth }));
+  expect(clip).toEqual({ ws: "nowrap", to: "ellipsis", clipped: true });
+});
