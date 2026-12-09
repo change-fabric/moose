@@ -310,7 +310,15 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	v.Summary = summary(v.Rows)
 	for _, name := range s.order {
 		if ad, err := s.adapters.Get(name); err == nil {
-			v.Providers = append(v.Providers, providerView{Name: name, Label: ad.Label(), Help: ad.Help()})
+			help := ad.Help()
+			if e, ok := s.adapters.CatalogEntry(name); ok {
+				for _, st := range e.States {
+					if st.Kind == StateAuth {
+						help += " " + st.Title + ". " + st.Help
+					}
+				}
+			}
+			v.Providers = append(v.Providers, providerView{Name: name, Label: ad.Label(), Help: help})
 		}
 	}
 	if s.d.Approver == nil {

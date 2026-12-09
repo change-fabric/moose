@@ -453,13 +453,13 @@
         "read": true,
         "send": "approval"
       },
-      "help": "Google asks for permission to read mail and manage drafts. Because this is your own private app, it first shows an unverified-app warning: click Advanced, then Go to moose.changefabric.org (unsafe), then allow both permissions.",
+      "help": "Google asks for permission to read mail and manage drafts.",
       "id": "google",
       "label": "Google",
       "mark": "google-g.svg",
       "states": [
         {
-          "help": "Google shows an unverified-app warning for a private app. Click Advanced, then Go to the app, then allow the permissions.",
+          "help": "Before you continue, note the address of this page. If Google then warns that the app is unverified, click Advanced: it names an address. If that address differs from the one you noted, or none is shown, stop. If it matches, continue to it and allow both permissions.",
           "id": "unverified_app",
           "kind": "auth",
           "title": "Unverified app warning"
