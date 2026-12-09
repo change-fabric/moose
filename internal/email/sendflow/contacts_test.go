@@ -511,6 +511,14 @@ func TestContactsStatusAfterAnotherCallConsumedReportsApplied(t *testing.T) {
 	if err != nil || out.Status != sendflow.ContactsApplied || len(out.Applied) != 2 {
 		t.Fatalf("the late call: %+v, %v", out, err)
 	}
+	if r.approval(p.RequestID).Status != store.ApprovalConsumed {
+		t.Error("the approval is not consumed")
+	}
+	for _, addr := range []string{"a@x.com", "b@x.com"} {
+		if r.trustOf(r.acct.ID, addr) != store.TrustTrusted {
+			t.Errorf("%s is not trusted", addr)
+		}
+	}
 }
 
 // lateSend hides the send ledger from a poll's first read while another poll
@@ -551,5 +559,11 @@ func TestSendStatusAfterAnotherPollSentReportsTheSend(t *testing.T) {
 	}
 	if out.Status == sendflow.StatusAlreadyClaimed || out.Status != first.Status {
 		t.Fatalf("the late poll says %q (%s); the poll that sent says %q", out.Status, out.Note, first.Status)
+	}
+	if n := len(r.prov.SentMessages()); n != 1 {
+		t.Errorf("sent %d times, want once", n)
+	}
+	if r.approval(id).Status != store.ApprovalConsumed {
+		t.Error("the approval is not consumed")
 	}
 }
