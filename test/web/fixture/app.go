@@ -204,7 +204,7 @@ func newStack(opts Options, origin string) (*stack, error) {
 	mux.Handle(oauthas.LoginPath, oah) // GET renders the page, POST starts the sign-in
 	mux.Handle("/approve/", (&pages.Server{
 		Store: s.apprSt, WebAuthn: wa, Signer: signer, RPID: rpID, Origin: origin, Owner: owner,
-		Guard: s.guard, Bundle: bundle, InsecureCookies: true, Now: s.clk.Now, PollInterval: 50 * time.Millisecond,
+		Guard: s.guard, Bundle: bundle, InsecureCookies: true, Now: s.clk.Now,
 	}).Handler())
 	s.handler = s.guard.Middleware(mux)
 

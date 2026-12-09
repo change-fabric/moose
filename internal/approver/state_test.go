@@ -3,9 +3,13 @@ package approver_test
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	estore "github.com/change-fabric/moose/internal/accounts/store"
+	"github.com/change-fabric/moose/internal/approver/pages"
 )
 
 func (h *harness) wantState(path, want string) resp {
@@ -63,40 +67,74 @@ func TestStateUnknownIDIs404JSON(t *testing.T) {
 	}
 }
 
-func TestStateLongPollReturnsOnChange(t *testing.T) {
-	h := newHarness(t)
+// TestStateAnswersAtOnceWithRetryAfter pins the no-hold path: without a
+// valid ?wait a pending request answers at once from one read and tells the
+// watcher when to ask again.
+func TestStateAnswersAtOnceWithRetryAfter(t *testing.T) {
+	cb := &countingBackend{}
+	h := newHarnessOn(t, func(b estore.Backend) estore.Backend { cb.Backend = b; return cb })
 	h.enroll()
 	created := h.create(sendBody(work, sendOpts{}))
-	path := "/approve/r/" + created.RequestID + "/state?wait=20"
+	path := "/approve/r/" + created.RequestID + "/state"
 
-	done := make(chan resp, 1)
-	start := time.Now()
-	go func() { done <- h.get(path) }()
-	time.Sleep(50 * time.Millisecond)
-	select {
-	case r := <-done:
-		t.Fatalf("long poll returned while pending: %d %s", r.Code, r.Body)
-	default:
+	for _, q := range []string{"", "?wait=abc", "?wait=-3", "?wait=0"} {
+		cb.gets.Store(0)
+		start := time.Now()
+		r := h.wantState(path+q, "pending")
+		if el := time.Since(start); el > time.Second {
+			t.Fatalf("GET %s%s held for %s", path, q, el)
+		}
+		if got := r.Header.Get("Retry-After"); got != strconv.Itoa(pages.StateRetryAfter) {
+			t.Fatalf("GET %s%s Retry-After = %q, want 5", path, q, got)
+		}
+		if g := cb.gets.Load(); g != 1 {
+			t.Fatalf("GET %s%s made %d reads, want 1", path, q, g)
+		}
 	}
 	h.approveSend(created.RequestID)
-	select {
-	case r := <-done:
-		if r.Code != http.StatusOK || strings.TrimSpace(r.Body) != `{"state":"approved"}` {
-			t.Fatalf("long poll = %d %s", r.Code, r.Body)
-		}
-		if el := time.Since(start); el > 5*time.Second {
-			t.Fatalf("long poll took %s after the change", el)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("long poll did not return after approval")
+	if r := h.wantState(path, "approved"); r.Header.Get("Retry-After") != "" {
+		t.Fatalf("terminal state sent Retry-After %q", r.Header.Get("Retry-After"))
 	}
 }
 
-func TestStateRejectsBadWait(t *testing.T) {
+// TestStateLegacyWaitHoldsFiveSecondsWithTwoReads bounds an older watcher
+// that loops ?wait=20 without sleeping: about one call per 5 s, two reads each.
+func TestStateLegacyWaitHoldsFiveSecondsWithTwoReads(t *testing.T) {
+	for _, n := range []string{"1", "60"} {
+		t.Run("wait="+n, func(t *testing.T) {
+			t.Parallel()
+			cb := &countingBackend{}
+			h := newHarnessOn(t, func(b estore.Backend) estore.Backend { cb.Backend = b; return cb })
+			created := h.create(sendBody(work, sendOpts{}))
+			cb.gets.Store(0)
+			start := time.Now()
+			r := h.wantState("/approve/r/"+created.RequestID+"/state?wait="+n, "pending")
+			if el := time.Since(start); el < 4500*time.Millisecond || el > 6*time.Second {
+				t.Fatalf("wait=%s returned after %s, want about 5s", n, el)
+			}
+			if g := cb.gets.Load(); g != 2 {
+				t.Fatalf("wait=%s made %d reads, want 2", n, g)
+			}
+			if r.Header.Get("Retry-After") != strconv.Itoa(pages.StateRetryAfter) {
+				t.Fatalf("Retry-After = %q", r.Header.Get("Retry-After"))
+			}
+		})
+	}
+}
+
+// TestStateLegacyWaitSeesADecisionAtTheEnd checks the closing read reports a
+// decision made during the hold.
+func TestStateLegacyWaitSeesADecisionAtTheEnd(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
+	h.enroll()
 	created := h.create(sendBody(work, sendOpts{}))
-	if r := h.get("/approve/r/" + created.RequestID + "/state?wait=abc"); r.Code != http.StatusBadRequest {
-		t.Fatalf("bad wait = %d %s", r.Code, r.Body)
+	done := make(chan resp, 1)
+	go func() { done <- h.get("/approve/r/" + created.RequestID + "/state?wait=1") }()
+	time.Sleep(100 * time.Millisecond)
+	h.approveSend(created.RequestID)
+	if r := <-done; strings.TrimSpace(r.Body) != `{"state":"approved"}` {
+		t.Fatalf("wait=1 = %d %s", r.Code, r.Body)
 	}
 }
 

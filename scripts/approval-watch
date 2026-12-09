@@ -3,9 +3,11 @@
 #
 # Usage: scripts/approval-watch <approval_url or watch_url> [max_seconds]
 #
-# Long-polls <approval_url>/state?wait=20 until the state is not pending or
-# max_seconds (default 900) pass. Run it as a background task so the agent is
-# woken the moment the owner decides.
+# Polls <approval_url>/state until the state is not pending or max_seconds
+# (default 900) pass. Between polls it sleeps the server's Retry-After, or
+# MOOSE_WATCH_INTERVAL seconds (a positive integer, default 5) when there is
+# none, never past max_seconds. Run it as a background task so the agent is
+# woken soon after the owner decides.
 #
 # Exit codes: 0 approved (or consumed), 3 denied, 4 expired, 5 timeout,
 # 2 usage or unknown request.
@@ -22,11 +24,26 @@ case $url in
   *) url=$url/state ;;
 esac
 limit=${2:-900}
+every=${MOOSE_WATCH_INTERVAL:-5}
+case $every in
+  ''|*[!0-9]*|0) every=5 ;;
+esac
 deadline=$(( $(date +%s) + limit ))
 
 while :; do
-  body=$(curl -s --max-time 40 -H 'Accept: application/json' "$url?wait=20")
-  state=$(printf '%s' "$body" | grep -o '"state":"[a-z]*"' | cut -d'"' -f4)
+  left=$(( deadline - $(date +%s) ))
+  if [ "$left" -le 0 ]; then
+    echo timeout
+    exit 5
+  fi
+  raw=$(curl -s -i --max-time 10 -H 'Accept: application/json' "$url" | tr -d '\r')
+  body=$(printf '%s\n' "$raw" | tail -n 1)
+  pause=$(printf '%s\n' "$raw" | sed -n 's/^[Rr]etry-[Aa]fter: *\([0-9][0-9]*\)$/\1/p' | head -n 1)
+  code=$(printf '%s\n' "$raw" | sed -n '1s/^HTTP\/[0-9.]* \([0-9][0-9]*\).*/\1/p')
+  state=
+  case $code in
+    2??) state=$(printf '%s' "$body" | grep -o '"state":"[a-z]*"' | cut -d'"' -f4) ;;
+  esac
   case $state in
     approved|consumed) echo "$state"; exit 0 ;;
     denied) echo denied; exit 3 ;;
@@ -37,11 +54,15 @@ while :; do
         echo not_found
         exit 2
       fi
-      sleep 2
       ;;
   esac
-  if [ "$(date +%s)" -ge "$deadline" ]; then
-    echo timeout
-    exit 5
+  # Only a 2xx pending answer may set a Retry-After shorter than the interval;
+  # any other status is an error, whatever its body says.
+  if [ -z "${pause:-}" ] || { [ "$state" != pending ] && [ "$pause" -lt "$every" ]; }; then
+    pause=$every
   fi
+  left=$(( deadline - $(date +%s) ))
+  [ "$pause" -gt "$left" ] && pause=$left
+  [ "$pause" -lt 1 ] && pause=1
+  sleep "$pause"
 done

@@ -29,12 +29,16 @@ func WatchURL(approvalURL string) string {
 	return strings.TrimRight(approvalURL, "/") + "/state"
 }
 
+// WatchIntervalSeconds is how often a watcher polls watch_url. The approver
+// sends it as Retry-After and scripts/approval-watch defaults to it.
+const WatchIntervalSeconds = 5
+
 // WatchNote tells the agent how to learn of the owner's decision at once
 // instead of waiting for its next status call. statusTool is what to call when
 // the watcher reports approved.
 func WatchNote(statusTool string) string {
 	return " To learn of the decision at once, run a background shell watcher on watch_url, for example " +
-		`curl -s "<watch_url>?wait=20" in a loop until state is not pending (scripts/approval-watch in the moose repo does this), ` +
+		`curl -s "<watch_url>" every ` + strconv.Itoa(WatchIntervalSeconds) + ` seconds until state is not pending (scripts/approval-watch in the moose repo does this), ` +
 		"and call " + statusTool + " when it reports approved."
 }
 
