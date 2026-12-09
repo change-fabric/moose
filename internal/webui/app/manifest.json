@@ -1,10 +1,6 @@
 {
   "index.html": {
-<<<<<<< HEAD
-    "file": "assets/index-CcJsRQMI.js",
-=======
-    "file": "assets/index-4u_9JlUJ.js",
->>>>>>> 8310402 (Say why an account needs attention, and only when it does)
+    "file": "assets/index-7PDyoHwr.js",
     "name": "index",
     "src": "index.html",
     "isEntry": true,
