@@ -213,7 +213,7 @@ func stateText(status string) (heading, msg string) {
 	case store.StatusDenied:
 		return "Denied", "This request was denied. Nothing was sent or changed."
 	case store.StatusExpired:
-		return "Expired", "This request expired before it was decided. Ask for a new one."
+		return "Expired", "This request expired before it was decided. To try again, ask Claude for a new one."
 	case store.StatusConsumed:
 		return "Already used", "This approval has been used. It cannot be used again."
 	}

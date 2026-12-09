@@ -23,7 +23,7 @@ const WORDS: Record<string, string> = {
   changed: "This request changed since you opened it. Review it again.",
   not_found: "This request no longer exists.",
   not_pending: "This request was already decided or has expired. Nothing was approved.",
-  expired: "This request expired. Ask for a new one.",
+  expired: "This request expired. To try again, ask Claude for a new one.",
   from_not_confirmed: "The sending account was not confirmed. Nothing was approved.",
   from_mismatch: "The sending account shown is not this request's sending account. Nothing was approved.",
   preview_unavailable: "The preview is gone, so this cannot be approved. Ask for a new request.",

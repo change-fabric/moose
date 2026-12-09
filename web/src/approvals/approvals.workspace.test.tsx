@@ -133,7 +133,7 @@ describe("a decision", () => {
     await renderApprovals(srv);
     expect((within(detail()).getByRole("button", { name: "Approve & send" }) as HTMLButtonElement).disabled).toBe(true);
     expect((within(detail()).getByRole("button", { name: "Deny" }) as HTMLButtonElement).disabled).toBe(true);
-    expect(within(detail()).getByText("This request expired. Ask for a new one.")).toBeTruthy();
+    expect(within(detail()).getByText("This request expired. To try again, ask Claude for a new one.")).toBeTruthy();
     expect(posts(srv, "/begin")).toHaveLength(0);
   });
 

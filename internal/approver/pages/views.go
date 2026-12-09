@@ -44,6 +44,7 @@ var baseCSS = webui.Tokens + webui.Base + `
 mark{background:var(--error);color:var(--surface);padding:0 .1rem;border-radius:.25rem}
 pre.body{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--canvas);border:1px solid var(--border);border-radius:var(--radius);padding:1rem;margin:1rem 0 0;font:1rem/1.5 var(--mono);max-height:28rem;overflow:auto}
 .chip{color:var(--error);background:var(--error-soft);margin:0 .25rem .25rem 0}
+.way-back a{display:inline-flex;align-items:center;min-height:var(--target,44px)}
 .sha{font-family:var(--mono);font-size:.833rem;overflow-wrap:anywhere}
 .actions.confirm button,#decide #approve,#register,#login{width:100%;min-height:3.5rem;font-size:1.2rem}
 #decide{flex-direction:column;align-items:stretch}
@@ -223,6 +224,7 @@ var pageTmpl = template.Must(template.New("page").Funcs(funcs).Parse(`{{define "
 {{if .Notice}}<p class="note">{{.Notice}}</p>{{end}}
 {{if .V}}{{if .Pending}}{{template "banner" .V}}{{end}}{{end}}
 {{if .Message}}<div class="card"><p>{{.Message}}</p></div>{{end}}
+{{if .V}}{{if not .Pending}}<p class="way-back"><a href="/approve/queue">Back to approvals</a></p>{{end}}{{end}}
 {{if .Pending}}{{if .V.Mail}}<div class="card">{{template "send" .V.Mail}}</div>{{end}}
 {{if eq .V.Kind "account-send-enable"}}<div class="card"><p>Approving lets moose send email from the account above, after a separate approval for each message. You can turn sending off again at any time without a passkey.</p></div>{{end}}
 {{if .V.Calendar}}<div class="card">{{template "invite" .V.Calendar}}</div>{{end}}
