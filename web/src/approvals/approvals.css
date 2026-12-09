@@ -84,7 +84,13 @@ body[data-bar] .shell-main.full { height: 100dvh; }
 .detail-scroll { min-height: 0; overflow: auto; padding: var(--space-4) var(--detail-pad); overscroll-behavior: contain; }
 .appr .pane-empty { max-width: 28rem; margin: 18vh auto 0; text-align: center; }
 .view-heading { margin: var(--space-4) 0 var(--space-3); font-size: var(--text-xl); font-weight: 600; line-height: 26px; }
-.from { display: flex; gap: var(--space-3); align-items: center; padding: var(--space-3); background: var(--surface); border: 2px solid var(--acct-ring, var(--control-edge)); border-radius: var(--radius-lg); }
+/* The FROM banner is the loudest thing in the pane: an account-color edge
+   and a fill of that color, stronger than the pane's own tint and stronger
+   than any warning card below it. */
+.from { --from-fill: color-mix(in srgb, var(--acct-ring, var(--control-edge)) 18%, var(--surface)); display: flex; gap: var(--space-3); align-items: center; padding: var(--space-3) var(--space-4); background: var(--from-fill); border: 2px solid var(--acct-ring, var(--control-edge)); border-left-width: 10px; border-radius: var(--radius-lg); }
+@media (prefers-color-scheme: dark) { .from { --from-fill: color-mix(in srgb, var(--acct-ring, var(--control-edge)) 28%, var(--surface)); } }
+.from .eyebrow, .from .from-sub { color: var(--ink); }
+.from .eyebrow { font-weight: 600; letter-spacing: 0.02em; }
 .from-text { min-width: 0; }
 .eyebrow { margin: 0; color: var(--muted); font-size: var(--text-sm); }
 .from-addr { margin: 0; font-size: var(--text-2xl); line-height: 30px; overflow-wrap: anywhere; }
