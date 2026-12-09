@@ -115,7 +115,7 @@ func runSends(ctx context.Context, log *slog.Logger, sw sendSweeper) error {
 	}
 	rep, err := sw.SweepSends(ctx)
 	log.Info(name+" swept sends", "examined", rep.Examined, "reconciled", rep.Reconciled, "cleaned", rep.Cleaned,
-		"escalated", rep.Escalated, "recovered", rep.Recovered, "skipped", rep.Skipped, "errors", rep.Errors)
+		"escalated", rep.Escalated, "recovered", rep.Recovered, "abandoned", rep.Abandoned, "skipped", rep.Skipped, "errors", rep.Errors)
 	if err != nil {
 		return errors.Join(errors.New("send sweep incomplete"), err)
 	}

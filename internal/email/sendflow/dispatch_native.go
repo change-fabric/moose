@@ -370,6 +370,7 @@ type SweepReport struct {
 	Cleaned    int `json:"cleaned"`
 	Escalated  int `json:"escalated"`
 	Recovered  int `json:"recovered"`
+	Abandoned  int `json:"abandoned"`
 	Skipped    int `json:"skipped"`
 	Errors     int `json:"errors"`
 }
@@ -410,21 +411,23 @@ func (s *Service) SweepSends(ctx context.Context) (SweepReport, error) {
 
 func (s *Service) sweepRow(ctx context.Context, row store.SendRow, rep *SweepReport) error {
 	ap, aerr := s.Store.GetApproval(ctx, row.RequestID)
-	a, err := s.Store.GetAccount(ctx, row.Owner, row.AccountID)
-	if err != nil {
-		rep.Skipped++
-		return nil
-	}
+	a, accErr := s.Store.GetAccount(ctx, row.Owner, row.AccountID)
 	// Post-send work needs no provider, so it runs before the provider checks,
-	// and a sent row nobody reads again still finishes.
+	// and a sent row nobody reads again still finishes or is abandoned.
 	if s.postSendDue(row) {
-		if aerr != nil {
-			return aerr
-		}
-		if err := s.recoverSent(ctx, ap, a, row); err != nil {
+		abandoned, err := s.settlePostSend(ctx, row, ap, aerr, a, accErr)
+		if err != nil {
 			return err
 		}
-		rep.Recovered++
+		if abandoned {
+			rep.Abandoned++
+		} else {
+			rep.Recovered++
+		}
+	}
+	if accErr != nil {
+		rep.Skipped++
+		return nil
 	}
 	if row.StagingID == "" || row.SweepDone {
 		return nil // indexed only for its post-send work

@@ -159,7 +159,7 @@ func (s *Service) fromLedger(ctx context.Context, ap store.Approval, a store.Acc
 		return s.reconcile(ctx, ap, a, row)
 	case terminal(row.State):
 		if s.postSendDue(row) {
-			if err := s.recoverSent(ctx, ap, a, row); err != nil {
+			if _, err := s.settlePostSend(ctx, row, ap, nil, a, nil); err != nil {
 				// The answer stands; the pending mark keeps the work for a later
 				// read or the sweeper.
 				s.logf("recover post-send", "request", ap.ID, "err", err.Error())
@@ -594,8 +594,21 @@ func (s *Service) enroll(ctx context.Context, ap store.Approval, a store.Account
 			known = append(known, addr)
 		}
 	}
+	results, err := s.applyChunks(ctx, ap, a, enrollChunks(trust, known, false))
+	if errors.Is(err, store.ErrBatchTooLarge) {
+		// A request made before the cap can need more known marks than one
+		// batch holds. The refused batch wrote nothing, its claim included, so
+		// the split batches can reuse the request's claim ids.
+		results, err = s.applyChunks(ctx, ap, a, enrollChunks(trust, known, true))
+	}
+	return results, err
+}
+
+// applyChunks applies each batch under its claim id: the request id, then
+// request id #1, #2 and so on.
+func (s *Service) applyChunks(ctx context.Context, ap store.Approval, a store.Account, chunks []enrollChunk) ([]store.TrustResult, error) {
 	var results []store.TrustResult
-	for i, c := range enrollChunks(trust, known) {
+	for i, c := range chunks {
 		id := ap.ID
 		if i > 0 {
 			id = fmt.Sprintf("%s#%d", ap.ID, i)
@@ -623,11 +636,15 @@ type enrollChunk struct{ trust, known []string }
 // changes per batch, and known marks filling the last batch up to
 // store.MaxTransactWrites (one write is the claim, and each mark is counted
 // as a write) before starting another.
-func enrollChunks(trust, known []string) []enrollChunk {
+//
+// split forces the second form, for a batch within the cap that the store
+// still refused as too large (a request made before the cap whose recipients
+// had no contacts).
+func enrollChunks(trust, known []string, split bool) []enrollChunk {
 	if len(trust)+len(known) == 0 {
 		return nil
 	}
-	if len(trust) <= store.MaxContactBatch {
+	if len(trust) <= store.MaxContactBatch && !split {
 		return []enrollChunk{{trust: trust, known: known}}
 	}
 	var cs []enrollChunk
@@ -716,12 +733,75 @@ func (s *Service) postSendDue(row store.SendRow) bool {
 func (s *Service) recoverSent(ctx context.Context, ap store.Approval, a store.Account, row store.SendRow) error {
 	var pl api.EmailSendPayload
 	if err := json.Unmarshal(ap.Payload, &pl); err != nil {
-		if derr := s.dropSnapshot(ctx, ap.ID); derr != nil {
-			return derr
-		}
-		return err
+		return &permanentError{reason: "bad_payload", err: err}
 	}
 	return s.postSend(ctx, ap, a, pl, row)
+}
+
+// PostSendMaxAge is how long post-send work is retried after the send before
+// it is abandoned, so a row whose failure never clears does not sit in the
+// sweep index for the ledger's whole life.
+const PostSendMaxAge = 7 * 24 * time.Hour
+
+// permanentError is a post-send failure no retry can fix.
+type permanentError struct {
+	reason string
+	err    error
+}
+
+func (e *permanentError) Error() string { return e.reason + ": " + e.err.Error() }
+func (e *permanentError) Unwrap() error { return e.err }
+
+// settlePostSend runs the due post-send work of a sent row and decides how it
+// ends. Done, it returns (false, nil). A transient failure returns the error
+// and leaves the work pending for the next read or sweep. A permanent one
+// (the approval or account is gone, the payload does not decode) or any
+// failure older than PostSendMaxAge abandons the work: one audit entry with
+// a reason code and no content, and the row leaves the sweep index. It then
+// returns (true, nil), so the sweep does not count it as an error.
+func (s *Service) settlePostSend(ctx context.Context, row store.SendRow, ap store.Approval, aerr error, a store.Account, accErr error) (bool, error) {
+	var reason string
+	var err error
+	switch {
+	case errors.Is(aerr, store.ErrNotFound):
+		reason = "approval_gone"
+	case aerr != nil:
+		err = aerr
+	case errors.Is(accErr, store.ErrNotFound):
+		reason = "account_gone"
+	case accErr != nil:
+		err = accErr
+	default:
+		err = s.recoverSent(ctx, ap, a, row)
+		var pe *permanentError
+		if errors.As(err, &pe) {
+			reason = pe.reason
+		}
+	}
+	if reason == "" && err != nil && s.now().Sub(sentAt(row)) >= PostSendMaxAge {
+		reason = "expired"
+	}
+	if reason == "" {
+		return false, err
+	}
+	s.logf("post-send abandoned", "request", row.RequestID, "reason", reason)
+	return true, s.abandonPostSend(ctx, row, reason)
+}
+
+// abandonPostSend ends post-send work that cannot finish. The snapshot delete
+// is still tried, since no content may outlive the send; the audit entry is
+// written once; then the pending mark is cleared, which takes the row out of
+// the sweep index. A failure here is transient and retried.
+func (s *Service) abandonPostSend(ctx context.Context, row store.SendRow, reason string) error {
+	if err := s.dropSnapshot(ctx, row.RequestID); err != nil && !errors.Is(err, store.ErrInvalidTransition) {
+		return err
+	}
+	e := store.AuditEvent{At: s.now(), Owner: row.Owner, RequestID: row.RequestID, AccountID: row.AccountID,
+		Tool: toolSendStatus, ApprovalID: row.RequestID, Detail: "post_send_abandoned:" + reason}
+	if err := s.Store.AppendAuditOnce(ctx, e, row.RequestID+"#post_send_abandoned"); err != nil && !errors.Is(err, store.ErrConflict) {
+		return err
+	}
+	return s.Store.MarkPostSendDone(ctx, row.RequestID)
 }
 
 // closeRequest records a denied or expired request locally and drops its

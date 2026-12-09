@@ -27,7 +27,7 @@ func TestEnrollChunksFitOneTransactionEach(t *testing.T) {
 		// Over the cap (requests made before it): split.
 		{100, 0, 2}, {120, 30, 3}, {51, 60, 2}, {50 + 51, 99, 4},
 	} {
-		cs := enrollChunks(addrs("t", tc.trust), addrs("k", tc.known))
+		cs := enrollChunks(addrs("t", tc.trust), addrs("k", tc.known), false)
 		if len(cs) != tc.chunks {
 			t.Errorf("%d trust, %d known: %d chunks, want %d", tc.trust, tc.known, len(cs), tc.chunks)
 		}
@@ -113,5 +113,46 @@ func TestEnrollAppliesALegacyRequestOverTheCapInBatches(t *testing.T) {
 	again, err := s.enroll(ctx, ap, a, pl)
 	if err != nil || len(again) != 100 || again[75].Result != store.TrustResultKeptBlocked {
 		t.Fatalf("a repeat enrollment = %d results, %v", len(again), err)
+	}
+}
+
+// A request made before the cap with 50 or fewer trust changes but many
+// recipients with no contact can need more writes than one batch; the store
+// refuses that batch and enrollment falls back to split batches.
+func TestEnrollFallsBackToSplitBatchesWhenOneIsTooLarge(t *testing.T) {
+	ctx := context.Background()
+	st, err := sqlite.OpenStore(ctx, filepath.Join(t.TempDir(), "e.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	a := store.Account{Owner: "pat", ID: "acc_one", Address: "me@example.com"}
+	var pl api.EmailSendPayload
+	for i := range 50 {
+		addr := fmt.Sprintf("t%03d@x.org", i)
+		pl.Recipients = append(pl.Recipients, addr)
+		pl.TrustChanges = append(pl.TrustChanges, api.TrustChange{Address: addr, To: "trusted"})
+	}
+	for i := range 60 {
+		pl.Recipients = append(pl.Recipients, fmt.Sprintf("k%03d@x.org", i))
+	}
+	s := &Service{Store: st, Now: func() time.Time { return time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC) }}
+	results, err := s.enroll(ctx, store.Approval{ID: "req1"}, a, pl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 50 {
+		t.Fatalf("results = %d, want 50", len(results))
+	}
+	for _, r := range results {
+		if r.Result != store.TrustResultTrusted {
+			t.Fatalf("result = %+v", r)
+		}
+	}
+	if c, _ := st.GetContact(ctx, a.ID, "k059@x.org"); c.Trust != store.TrustKnown {
+		t.Fatalf("last known mark = %+v", c)
+	}
+	if _, err := st.GetContactBatch(ctx, "req1#1"); err != nil {
+		t.Fatalf("no second batch: %v", err)
 	}
 }

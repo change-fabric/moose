@@ -694,3 +694,135 @@ func TestAStalledEnrollAndARecoveryAgree(t *testing.T) {
 		t.Fatalf("pushed %q, want one sent report and one trust report", s)
 	}
 }
+
+// approvalAs answers GetApproval for one request as the test sets it: reaped
+// (ErrNotFound), unreadable (a transient error) or with a bad payload.
+type approvalAs struct {
+	store.Store
+	id  string
+	err error
+	bad bool
+}
+
+func (a approvalAs) GetApproval(ctx context.Context, id string) (store.Approval, error) {
+	if id != a.id {
+		return a.Store.GetApproval(ctx, id)
+	}
+	if a.err != nil {
+		return store.Approval{}, a.err
+	}
+	ap, err := a.Store.GetApproval(ctx, id)
+	if a.bad {
+		ap.Payload = []byte("{not json")
+	}
+	return ap, err
+}
+
+func (r *rig) abandonAudits(id, reason string) int {
+	r.t.Helper()
+	events, err := r.st.ListAudit(ctx, r.acct.Owner, time.Time{}, 1000)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	n := 0
+	for _, e := range events {
+		if e.RequestID == id && e.Detail == "post_send_abandoned:"+reason {
+			n++
+			if len(e.Recipients) != 0 || e.BodySHA256 != "" {
+				r.t.Errorf("the abandon entry carries content: %+v", e)
+			}
+		}
+	}
+	return n
+}
+
+func (r *rig) indexed(id string) bool {
+	r.t.Helper()
+	rows, err := r.st.ListSendSweep(ctx)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	for _, row := range rows {
+		if row.RequestID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// A sent row whose approval was reaped before its post-send work ran is
+// abandoned once, is not a sweep error, and leaves the sweep index.
+func TestTheSweeperAbandonsPostSendWorkWhoseApprovalIsGone(t *testing.T) {
+	r := newRig(t, true)
+	id := r.crashedSend("a@x.org")
+	r.clk.Advance(sendflow.TrustRecoveryGrace)
+	r.svc.Store = approvalAs{Store: r.st, id: id, err: store.ErrNotFound}
+	rep, err := r.svc.SweepSends(ctx)
+	if err != nil || rep.Abandoned != 1 || rep.Errors != 0 {
+		t.Fatalf("sweep = %+v %v, want one abandoned and no error", rep, err)
+	}
+	if r.indexed(id) || r.row(id).PostSendPending {
+		t.Fatalf("row = %+v, want it out of the index", r.row(id))
+	}
+	if rep, err := r.svc.SweepSends(ctx); err != nil || rep.Examined != 0 {
+		t.Fatalf("second sweep = %+v %v, want nothing to do", rep, err)
+	}
+	if n := r.abandonAudits(id, "approval_gone"); n != 1 {
+		t.Fatalf("abandon audit entries = %d, want 1", n)
+	}
+}
+
+func TestPostSendWorkWithABadPayloadIsAbandoned(t *testing.T) {
+	r := newRig(t, true)
+	id := r.crashedSend("a@x.org")
+	r.clk.Advance(sendflow.TrustRecoveryGrace)
+	r.svc.Store = approvalAs{Store: r.st, id: id, bad: true}
+	rep, err := r.svc.SweepSends(ctx)
+	if err != nil || rep.Abandoned != 1 {
+		t.Fatalf("sweep = %+v %v, want one abandoned", rep, err)
+	}
+	if r.indexed(id) || r.abandonAudits(id, "bad_payload") != 1 {
+		t.Fatal("a bad payload was not abandoned once")
+	}
+	if len(r.approval(id).Snapshot) != 0 {
+		t.Fatal("abandoning kept the snapshot")
+	}
+}
+
+// A transient failure keeps the work pending and counts as a sweep error
+// until it clears; past PostSendMaxAge it is abandoned instead.
+func TestATransientPostSendFailureKeepsRetryingUntilItIsTooOld(t *testing.T) {
+	r := newRig(t, true)
+	id := r.crashedSend("a@x.org")
+	r.clk.Advance(sendflow.TrustRecoveryGrace)
+	r.svc.Store = approvalAs{Store: r.st, id: id, err: errors.New("store down")}
+	for range 2 {
+		rep, err := r.svc.SweepSends(ctx)
+		if err == nil || rep.Errors != 1 || rep.Abandoned != 0 {
+			t.Fatalf("sweep = %+v %v, want an error and a retry", rep, err)
+		}
+		if !r.indexed(id) || !r.row(id).PostSendPending {
+			t.Fatal("a transient failure dropped the work")
+		}
+	}
+	r.clk.Advance(sendflow.PostSendMaxAge)
+	rep, err := r.svc.SweepSends(ctx)
+	if err != nil || rep.Abandoned != 1 || r.indexed(id) || r.abandonAudits(id, "expired") != 1 {
+		t.Fatalf("sweep = %+v %v, want the old work abandoned", rep, err)
+	}
+}
+
+func TestATransientPostSendFailureFinishesOnceItClears(t *testing.T) {
+	r := newRig(t, true)
+	id := r.crashedSend("a@x.org")
+	r.clk.Advance(sendflow.TrustRecoveryGrace)
+	r.svc.Store = approvalAs{Store: r.st, id: id, err: errors.New("store down")}
+	if _, err := r.svc.SweepSends(ctx); err == nil {
+		t.Fatal("want a sweep error")
+	}
+	r.svc.Store = r.st
+	rep, err := r.svc.SweepSends(ctx)
+	if err != nil || rep.Recovered != 1 || r.indexed(id) || r.trustOf(r.acct.ID, "a@x.org") != store.TrustTrusted {
+		t.Fatalf("sweep = %+v %v, want the work finished", rep, err)
+	}
+}
