@@ -18,9 +18,10 @@ import (
 // takes far longer than this anyway.
 const StateRetryAfter = mcpkit.WatchIntervalSeconds
 
-// legacyWait bounds a ?wait hold from older watchers that loop without
-// sleeping: holding them keeps such a loop to about one call per 5 s, and
-// reading only at both ends keeps it to two reads.
+// legacyWait is the hold for any valid ?wait, whatever N is, from older
+// watchers that loop without sleeping: a full hold keeps such a loop to about
+// one call per 5 s even at wait=1, and reading only at both ends keeps it to
+// two reads.
 const legacyWait = StateRetryAfter * time.Second
 
 func stateJSON(w http.ResponseWriter, code int, v map[string]string) {
@@ -38,7 +39,7 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if n, err := strconv.Atoi(r.URL.Query().Get("wait")); err == nil && n > 0 && req.Status == store.StatusPending {
-		t := time.NewTimer(min(time.Duration(n)*time.Second, legacyWait))
+		t := time.NewTimer(legacyWait)
 		select {
 		case <-r.Context().Done():
 			t.Stop()

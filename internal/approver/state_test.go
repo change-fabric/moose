@@ -100,21 +100,25 @@ func TestStateAnswersAtOnceWithRetryAfter(t *testing.T) {
 // TestStateLegacyWaitHoldsFiveSecondsWithTwoReads bounds an older watcher
 // that loops ?wait=20 without sleeping: about one call per 5 s, two reads each.
 func TestStateLegacyWaitHoldsFiveSecondsWithTwoReads(t *testing.T) {
-	t.Parallel()
-	cb := &countingBackend{}
-	h := newHarnessOn(t, func(b estore.Backend) estore.Backend { cb.Backend = b; return cb })
-	created := h.create(sendBody(work, sendOpts{}))
-	cb.gets.Store(0)
-	start := time.Now()
-	r := h.wantState("/approve/r/"+created.RequestID+"/state?wait=60", "pending")
-	if el := time.Since(start); el < 4500*time.Millisecond || el > 6*time.Second {
-		t.Fatalf("wait=60 returned after %s, want about 5s", el)
-	}
-	if g := cb.gets.Load(); g != 2 {
-		t.Fatalf("wait=60 made %d reads, want 2", g)
-	}
-	if r.Header.Get("Retry-After") != strconv.Itoa(pages.StateRetryAfter) {
-		t.Fatalf("Retry-After = %q", r.Header.Get("Retry-After"))
+	for _, n := range []string{"1", "60"} {
+		t.Run("wait="+n, func(t *testing.T) {
+			t.Parallel()
+			cb := &countingBackend{}
+			h := newHarnessOn(t, func(b estore.Backend) estore.Backend { cb.Backend = b; return cb })
+			created := h.create(sendBody(work, sendOpts{}))
+			cb.gets.Store(0)
+			start := time.Now()
+			r := h.wantState("/approve/r/"+created.RequestID+"/state?wait="+n, "pending")
+			if el := time.Since(start); el < 4500*time.Millisecond || el > 6*time.Second {
+				t.Fatalf("wait=%s returned after %s, want about 5s", n, el)
+			}
+			if g := cb.gets.Load(); g != 2 {
+				t.Fatalf("wait=%s made %d reads, want 2", n, g)
+			}
+			if r.Header.Get("Retry-After") != strconv.Itoa(pages.StateRetryAfter) {
+				t.Fatalf("Retry-After = %q", r.Header.Get("Retry-After"))
+			}
+		})
 	}
 }
 
