@@ -88,6 +88,11 @@ export function ProviderPicker({ catalog, csrf, onClose }: { catalog: CatalogEnt
                     .map((s) => (
                       <p key={s.id}>
                         <strong>{s.title}.</strong> {s.help}
+                        {s.id === "unverified_app" && (
+                          <>
+                            {" "}This page's address: <strong className="addr-text">{window.location.host}</strong>
+                          </>
+                        )}
                       </p>
                     ))}
                 </div>

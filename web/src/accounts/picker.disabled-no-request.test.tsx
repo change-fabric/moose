@@ -89,4 +89,11 @@ describe("provider picker", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(connect);
   });
+
+  it("names this page's own address beside the unverified-app step, for the owner to compare", async () => {
+    const { dialog } = await openPicker();
+    const step = within(dialog).getByText(/Unverified app warning/).closest("p") as HTMLElement;
+    expect(step.textContent).toContain(`This page's address: ${window.location.host}`);
+    expect(window.location.host).not.toBe("");
+  });
 });
