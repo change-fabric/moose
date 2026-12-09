@@ -93,6 +93,10 @@ type Service struct {
 	AccountsURL string
 	Now         func() time.Time
 	Log         *slog.Logger
+	// SweepReserve is the time SweepSends leaves before the context deadline
+	// (DefaultSweepReserve when zero), so a backlog cannot starve the steps
+	// that run after it in the same invocation.
+	SweepReserve time.Duration
 	// DispatchTimeout bounds the provider call. A ledger row left in
 	// dispatching for StaleAfter is judged to belong to a crashed call and
 	// becomes unknown.

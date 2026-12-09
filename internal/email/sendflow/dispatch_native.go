@@ -371,6 +371,8 @@ type SweepReport struct {
 	Escalated  int `json:"escalated"`
 	Recovered  int `json:"recovered"`
 	Abandoned  int `json:"abandoned"`
+	// Deferred counts rows left for the next run because the time budget ran out.
+	Deferred int `json:"deferred"`
 	Skipped    int `json:"skipped"`
 	Errors     int `json:"errors"`
 }
@@ -396,7 +398,14 @@ func (s *Service) SweepSends(ctx context.Context) (SweepReport, error) {
 	if len(rows) > maxSweepRows {
 		rows = rows[:maxSweepRows]
 	}
-	for _, row := range rows {
+	for i, row := range rows {
+		if s.outOfBudget(ctx) {
+			// Leave the rest, still indexed, for the next run, so the steps
+			// after this one get their time.
+			rep.Deferred = len(rows) - i
+			s.logf("sweep deferred", "rows", rep.Deferred)
+			break
+		}
 		rep.Examined++
 		if err := s.sweepRow(ctx, row, &rep); err != nil {
 			rep.Errors++
@@ -407,6 +416,24 @@ func (s *Service) SweepSends(ctx context.Context) (SweepReport, error) {
 		return rep, errors.New("sendflow: sweep incomplete")
 	}
 	return rep, nil
+}
+
+// DefaultSweepReserve is how much of the context's time SweepSends leaves
+// unused: it starts no row once less than this remains before the deadline.
+const DefaultSweepReserve = 60 * time.Second
+
+// outOfBudget reports whether the sweep should start no more rows. A context
+// without a deadline has no budget.
+func (s *Service) outOfBudget(ctx context.Context) bool {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return false
+	}
+	reserve := s.SweepReserve
+	if reserve <= 0 {
+		reserve = DefaultSweepReserve
+	}
+	return deadline.Sub(s.now()) < reserve
 }
 
 func (s *Service) sweepRow(ctx context.Context, row store.SendRow, rep *SweepReport) error {
