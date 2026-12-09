@@ -33,7 +33,7 @@ Names and values come from the frozen handoff (section 4; the handoff is not com
 | Warning | `--warning`, `--warning-soft`, `--warning-border` | #795016, #FFF4E5, #D6AC70 | #F2CB8D, #3B3021, #8C693B [evidence: internal/webui/tokens.css#root] |
 
 The handoff's subtle `--border` is not enough for an actionable control, so `--control-edge` (not in the handoff) carries every button and input edge at 3:1 or better. [evidence: internal/webui/tokens.css#root]
-Scales: `--radius-sm/-/-lg/-sheet/-pill` (6, 8, 10, 16, 999px), `--space-1..8` on a 4px grid, `--text-xs..3xl` (12, 13, 14, 16, 20, 24, 28px), and the layout sizes `--rail`, `--content-max`, `--queue-width`, `--nav-height`, `--gutter`, `--target` (44px). [evidence: internal/webui/tokens.css#root]
+Scales: `--radius-sm/-/-lg/-sheet/-pill` (6, 8, 10, 16, 999px), `--space-1..8` on a 4px grid, `--text-xs..3xl` (12, 13, 14, 16, 20, 24, 28px), and the layout sizes `--rail`, `--content-max`, `--queue-width`, `--detail-max`, `--nav-height`, `--gutter`, `--target` (44px). [evidence: internal/webui/tokens.css#root]
 The `--*-text`, `--*-ink` and `--background` names exist only so `color_check.rb` can pair a foreground with its surface; pages use the role names above. [evidence: internal/webui/tokens.css#root]
 
 The account palette in internal/accounts/palette is data, not theme: it colours only the FROM banner and the account swatch. [evidence: internal/accounts/palette/palette.go#At]

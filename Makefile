@@ -253,7 +253,7 @@ e2e-install:
 e2e-web: webfixture e2e-install
 	MOOSE_FIXTURE_COMMIT=$(FIXTURE_COMMIT) $(PLAYWRIGHT) npx playwright test $(E2E_FLAGS)
 
-# The screenshot matrix: every screen at 320, 390, 768, 1280 and 1440 in light
+# The screenshot matrix: every screen at 320, 390, 768, 1280, 1440 and 2000 in light
 # and dark. Output: test/web/screenshots/<commit>/<project>-<width>-<scheme>-<state>.png
 # and a manifest naming environment, fixture and commit.
 screens: webfixture e2e-install

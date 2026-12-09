@@ -1,7 +1,7 @@
 /* Accounts workspace. Tokens come from internal/webui/tokens.css. Per-account
    colors arrive as custom properties set through the CSSOM (see Swatch.tsx). */
 
-.accounts { max-width: 760px; }
+.accounts { max-width: 760px; margin-inline: auto; }
 .acc-head { display: flex; flex-wrap: wrap; gap: var(--space-4); align-items: flex-start; justify-content: space-between; margin-bottom: var(--space-4); }
 .acc-head h1 { margin: 0; }
 .acc-head p { margin: var(--space-1) 0 0; }

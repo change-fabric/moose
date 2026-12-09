@@ -15,6 +15,7 @@ const wide = (page: Page) => (page.viewportSize()?.width ?? 0) >= 768;
 
 export const STATES: State[] = [
   { name: "signin-queue", signedIn: false, open: async (p) => { await p.goto("/approve/queue"); await expect(p.getByRole("button", { name: "Sign in with passkey" })).toBeVisible(); } },
+  { name: "signin-dashboard", signedIn: false, open: async (p) => { await p.goto("/connect/login"); await expect(p.getByRole("link", { name: "Sign in with passkey" })).toBeVisible(); } },
   { name: "signin-dashboard-qr", signedIn: false, open: async (p) => { await p.goto("/connect/login"); await p.getByRole("button", { name: "Show the code" }).click(); await expect(p.getByRole("img", { name: /QR code/ })).toBeVisible(); } },
   { name: "accounts", open: async (p) => { await openAccounts(p); } },
   {
@@ -158,6 +159,14 @@ export const STATES: State[] = [
     open: async (p) => {
       await p.goto("/approve/r/apr_does_not_exist");
       await expect(p.getByText(/not found|no longer exists|unknown/i).first()).toBeVisible();
+    },
+  },
+  {
+    name: "register-invalid",
+    signedIn: false,
+    open: async (p) => {
+      await p.goto("/approve/register/bogus");
+      await expect(p.getByText(/not valid/i).first()).toBeVisible();
     },
   },
 ];

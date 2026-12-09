@@ -1,6 +1,6 @@
 import { type APIRequestContext, type Page, test as base, expect } from "@playwright/test";
 
-export const WIDTHS = [320, 390, 768, 1280, 1440] as const;
+export const WIDTHS = [320, 390, 768, 1280, 1440, 2000] as const;
 export const SCHEMES = ["light", "dark"] as const;
 export const WIDE = 1280;
 export const NARROW = 390;
