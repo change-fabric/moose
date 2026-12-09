@@ -15,7 +15,7 @@ const wide = (page: Page) => (page.viewportSize()?.width ?? 0) >= 768;
 
 export const STATES: State[] = [
   { name: "signin-queue", signedIn: false, open: async (p) => { await p.goto("/approve/queue"); await expect(p.getByRole("button", { name: "Sign in with passkey" })).toBeVisible(); } },
-  { name: "signin-dashboard-qr", signedIn: false, open: async (p) => { await p.goto("/connect/login"); await expect(p.getByRole("img", { name: /QR code/ })).toBeVisible(); } },
+  { name: "signin-dashboard-qr", signedIn: false, open: async (p) => { await p.goto("/connect/login"); await p.getByRole("button", { name: "Show the code" }).click(); await expect(p.getByRole("img", { name: /QR code/ })).toBeVisible(); } },
   { name: "accounts", open: async (p) => { await openAccounts(p); } },
   {
     name: "accounts-expanded",

@@ -40,7 +40,7 @@ test("sign-in: the passkey button is the first focus stop and Enter signs in", a
 test("dashboard sign-in: the passkey button is the first focus stop and Enter continues to Accounts", async ({ page }) => {
   await page.goto("/connect/google");
   await page.keyboard.press("Tab");
-  expect(await focused(page)).toMatch(/Approve with passkey/);
+  expect(await focused(page)).toMatch(/Sign in with passkey/);
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { level: 1, name: "Accounts" })).toBeVisible({ timeout: 15_000 });
 });

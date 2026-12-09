@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -317,4 +318,39 @@ func TestStandaloneServesShellAssets(t *testing.T) {
 		t.Fatalf("asset = %v, %v", js, err)
 	}
 	js.Body.Close()
+}
+
+// A visit to the bare domain lands on the sign-in page by redirects and
+// reaches the approver not once: only the Sign in button creates an approval.
+func TestBareDomainVisitCreatesNoApproval(t *testing.T) {
+	var hits atomic.Int64
+	ap := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		http.Error(w, "unexpected", http.StatusTeapot)
+	}))
+	defer ap.Close()
+	cfg := oauthConfig(t)
+	cfg.Email.ApproverURL = ap.URL
+	w, err := buildConnect(context.Background(), cfg, quiet, noAWS)
+	if err != nil || w == nil || w.oauth == nil {
+		t.Fatalf("buildConnect = %v, %v", w, err)
+	}
+	defer w.store.Close()
+	mounts := append([]mount{{connect.Prefix, w.connect.Handler()}}, oauthMounts(w.oauth)...)
+	srv := httptest.NewServer(newHandlerAuth("t", w.oauth.Protect, registerTools(w, cfg), mounts...))
+	defer srv.Close()
+
+	for range 5 {
+		res, err := http.Get(srv.URL + "/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != 200 || res.Request.URL.Path != connect.LoginPath {
+			t.Fatalf("GET / ended at %s with %d, want the sign-in page", res.Request.URL.Path, res.StatusCode)
+		}
+	}
+	if n := hits.Load(); n != 0 {
+		t.Fatalf("GET / reached the approver %d times, want 0", n)
+	}
 }

@@ -59,6 +59,7 @@ type fakeApprover struct {
 	swap       map[string]string // request id -> request id whose receipt Status returns instead
 	creates    int
 	failCreate bool
+	createErr  error
 }
 
 func newFakeApprover(t *testing.T, now func() time.Time) *fakeApprover {
@@ -76,6 +77,9 @@ func (f *fakeApprover) Create(_ context.Context, in api.CreateBody) (api.CreateR
 	f.creates++
 	if f.failCreate {
 		return api.CreateResponse{}, false, &api.Error{Status: 503, Code: "down"}
+	}
+	if f.createErr != nil {
+		return api.CreateResponse{}, false, f.createErr
 	}
 	canon, err := api.Canonical(in.Payload)
 	if err != nil {
@@ -185,6 +189,23 @@ type env struct {
 	logMu sync.Mutex
 	// guard is the workspace session guard dashboard login mints through.
 	guard *session.Guard
+	// beforeTake, when set, runs once just before the server takes an
+	// authorize transaction, to stage a race.
+	beforeTake func(hash string)
+}
+
+// hookStore lets a test act between a poll's load and its take.
+type hookStore struct {
+	store.Store
+	e *env
+}
+
+func (h hookStore) TakeAuthTxn(ctx context.Context, hash string, now time.Time) (store.AuthTxn, error) {
+	if f := h.e.beforeTake; f != nil {
+		h.e.beforeTake = nil
+		f(hash)
+	}
+	return h.Store.TakeAuthTxn(ctx, hash, now)
 }
 
 type lockedWriter struct {
@@ -231,7 +252,7 @@ func newEnvWith(t *testing.T, resources []oauthas.Resource) *env {
 	mgr.Now = e.clock.Now
 	e.guard = &session.Guard{Manager: mgr, Revocations: session.StoreRevocations{Store: st}, Insecure: true}
 	e.as, err = oauthas.New(oauthas.Deps{
-		Store: st, Seal: seal, Approver: e.ap, ReceiptKey: pub, RPID: testRPID, Owner: "pat",
+		Store: hookStore{st, e}, Seal: seal, Approver: e.ap, ReceiptKey: pub, RPID: testRPID, Owner: "pat",
 		BaseURL: e.base, InsecureCookies: true, Now: e.clock.Now, Resources: resources, Guard: e.guard,
 		Log: slog.New(slog.NewTextHandler(lockedWriter{e}, nil)),
 	})

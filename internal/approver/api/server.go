@@ -185,8 +185,15 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 		AccountID: p.AccountID, FromAddress: p.From, PayloadSHA256: p.SHA256, Payload: p.Canonical,
 		Created: now.UTC(), Expires: now.Add(store.RequestLifetime).UTC(),
 	}
-	got, created, err := s.Store.CreateRequest(r.Context(), req, rawPreview)
+	create := s.Store.CreateRequest
+	if p.Dashboard != nil {
+		req.ClientID, create = p.Dashboard.ClientID, s.Store.CreateSignIn
+	}
+	got, created, err := create(r.Context(), req, rawPreview)
 	switch {
+	case errors.Is(err, store.ErrSignInsFull):
+		fail(w, http.StatusTooManyRequests, "too_many_sign_ins", "too many sign-ins are waiting for approval; approve one or wait for one to expire")
+		return
 	case errors.Is(err, store.ErrIdempotencyReuse):
 		fail(w, http.StatusConflict, "idempotency_conflict", "that idempotency_key was used with a different payload")
 		return

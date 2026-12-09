@@ -263,7 +263,7 @@ func TestQueueGroupsPendingApprovalsByAccount(t *testing.T) {
 	a2 := h.create(sendBody(work, sendOpts{Draft: "w2"}))
 	h.advance(time.Second)
 	dash, _ := json.Marshal(api.DashboardSessionPayload{Owner: owner, ClientID: "c", ClientName: "Claude", RedirectURIHost: "claude.ai", TxnHash: sum("x")})
-	h.create(api.CreateBody{IdempotencyKey: "dash", Kind: api.KindDashboardSession, Payload: dash})
+	signIn := h.create(api.CreateBody{IdempotencyKey: "dash", Kind: api.KindDashboardSession, Payload: dash})
 	decided := h.create(sendBody(work, sendOpts{Draft: "w3"}))
 	h.decide(decided.RequestID, "deny")
 
@@ -283,8 +283,13 @@ func TestQueueGroupsPendingApprovalsByAccount(t *testing.T) {
 	}
 	body := r.Body
 	iWork, iHome, iNone := strings.Index(body, ">Work"), strings.Index(body, ">Personal"), strings.Index(body, "Not tied to an account")
-	if iWork < 0 || iHome < 0 || iNone < 0 || !(iWork < iHome && iHome < iNone) {
-		t.Fatalf("groups out of order or missing (work %d, personal %d, none %d)", iWork, iHome, iNone)
+	if iWork < 0 || iHome < 0 || !(iWork < iHome) {
+		t.Fatalf("groups out of order or missing (work %d, personal %d)", iWork, iHome)
+	}
+	// A pending sign-in is never queued: the owner approves it from the page
+	// that started it.
+	if iNone >= 0 || strings.Contains(body, signIn.RequestID) {
+		t.Errorf("a pending sign-in is queued (none group at %d)", iNone)
 	}
 	for _, id := range []string{a1.RequestID, a2.RequestID} {
 		if !strings.Contains(body, `href="/approve/r/`+id+`"`) {

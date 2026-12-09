@@ -24,7 +24,7 @@ func TestSignInPageApprovesInPlaceWithoutANewTab(t *testing.T) {
 		if strings.Contains(page, "window.open") {
 			t.Errorf("%s: the sign-in page opens a window", name)
 		}
-		for _, want := range []string{`id="passkey"`, `/begin"`, `/finish"`, "navigator.credentials.get", "window.location.replace(j.redirect)",
+		for _, want := range []string{`id="passkey"`, "/begin", "/finish", "navigator.credentials.get", "window.location.replace(j.redirect)",
 			// begin names the request and the payload hash the page was made for.
 			`data-id="`, `data-sha="`, "items:[{id:pk.dataset.id,payload_sha256:pk.dataset.sha}]",
 			"@media (hover:hover) and (pointer:fine) and (min-width:40rem){.alt{display:flex}}"} {
@@ -91,7 +91,7 @@ func hasSession(e *env, b *http.Client) bool {
 func TestFallbackContinueIssuesTheSession(t *testing.T) {
 	e := newEnv(t)
 	b := e.browser()
-	e.get(b, e.base+oauthas.LoginPath)
+	e.startLogin(b)
 	e.ap.approve(t, e.ap.last().id)
 	res, _ := e.get(b, e.base+oauthas.LoginContinuePath)
 	wantStatus(t, "continue", res.StatusCode, 200)
@@ -111,6 +111,7 @@ func TestDeniedSignInCreatesNoSession(t *testing.T) {
 		e := newEnv(t)
 		b := e.browser()
 		_, page := e.get(b, e.base+oauthas.LoginPath)
+		e.postStart(b, e.base)
 		for _, want := range []string{"Sign-in denied. No session was created.", `id="restart"`, `href="/connect/login"`} {
 			if !strings.Contains(page, want) {
 				t.Fatalf("sign-in page lacks %q", want)

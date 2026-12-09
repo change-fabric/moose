@@ -24,8 +24,9 @@ test("the dashboard sign-in shows a QR code for the phone and one tap on this de
   await page.goto("/connect/google");
   await expect(page).toHaveURL(/\/connect\/login/);
   await expect(page.getByRole("heading", { name: "Sign in to moose" })).toBeVisible();
+  await page.getByRole("button", { name: "Show the code" }).click();
   await expect(page.getByRole("img", { name: "QR code that opens the approval page" })).toBeVisible();
-  await page.getByRole("link", { name: "Approve with passkey" }).click();
+  await page.getByRole("link", { name: "Sign in with passkey" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Accounts" })).toBeVisible({ timeout: 15_000 });
   await expect(page).toHaveURL(/\/connect\/google/);
 });

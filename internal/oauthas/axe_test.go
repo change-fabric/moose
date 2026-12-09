@@ -34,10 +34,11 @@ func TestDumpPagesForAxe(t *testing.T) {
 	write("login-approved", strings.NewReplacer(
 		`id="paste" class="card" hidden`, `id="paste" class="card"`,
 		`id="passkey" class="btn primary"`, `id="passkey" hidden class="btn primary"`, `class="card alt" id="alt"`, `class="card alt" id="alt" hidden`,
-		`aria-live="polite">Ready to approve. This page continues by itself once you do.`, `aria-live="polite">Approved. One step left.`,
+		`aria-live="polite">Ready to sign in.`, `aria-live="polite">Approved. One step left.`,
 	).Replace(wait))
 
 	e.ap.failCreate = true
-	_, failed := e.get(e.browser(), e.base+oauthas.LoginPath)
+	_, challenge := pkce()
+	_, failed := e.get(e.browser(), e.authorizeURL(authParams{clientID: e.register(), redirect: claudeRedir, challenge: challenge}))
 	write("login-error", failed)
 }

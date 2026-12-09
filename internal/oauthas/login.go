@@ -1,6 +1,7 @@
 package oauthas
 
 import (
+	"crypto/subtle"
 	"net/http"
 	"net/url"
 	"time"
@@ -34,16 +35,49 @@ const (
 	connectPath = "/connect/google"
 
 	loginCookie = "moose_login_txn"
+	// loginCSRFCookie and loginCSRFHeader carry the double-submit token that
+	// a sign-in start must present.
+	loginCSRFCookie = "moose_login_csrf"
+	loginCSRFHeader = "X-Moose-CSRF"
 )
 
-// login starts a dashboard login and renders the page that waits for the
-// owner's passkey approval on a phone.
-func (s *Server) login(w http.ResponseWriter, r *http.Request) {
-	host := ""
-	if u, err := url.Parse(s.issuer); err == nil {
-		host = u.Host
+// loginPage renders the dashboard sign-in page. It creates nothing: a visit,
+// a crawler or a link preview leaves no approval behind. The Sign in button
+// (or the phone code) POSTs to loginStart, which creates the approval and the
+// page goes straight on into the passkey ceremony, so it is still one tap.
+func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
+	token := ""
+	if c, err := r.Cookie(loginCSRFCookie); err == nil && len(c.Value) >= 32 {
+		token = c.Value
+	} else {
+		token = randomToken(32)
 	}
-	handle := randomToken(32)
+	http.SetCookie(w, &http.Cookie{
+		Name: loginCSRFCookie, Value: token, Path: LoginPath, MaxAge: int(TxnTTL / time.Second),
+		HttpOnly: true, Secure: !s.d.InsecureCookies, SameSite: http.SameSiteStrictMode,
+	})
+	s.startPage(w, "moose dashboard", s.host(), "You are signing in to the moose dashboard to connect email accounts.", token)
+}
+
+// loginStart creates the dashboard-session approval for an explicit Sign in.
+// It needs this origin's Origin header and the page's CSRF token, and is rate
+// limited per IP and in total. A browser that already has a pending sign-in
+// gets that one back instead of a new one.
+func (s *Server) loginStart(w http.ResponseWriter, r *http.Request) {
+	if !s.sameOriginPost(r) {
+		writeJSON(w, http.StatusForbidden, startError{Error: "forbidden", Message: "Reload the sign-in page and try again."})
+		return
+	}
+	handle, reused := s.reusableHandle(r, loginCookie, func(t store.AuthTxn) bool { return t.ClientID == DashboardClientID })
+	if !reused {
+		if !s.signIns.allow(clientIP(r), s.d.Now()) {
+			w.Header().Set("Retry-After", "600")
+			writeJSON(w, http.StatusTooManyRequests, startError{Error: "too_many_sign_ins", Message: tooManyDetail})
+			return
+		}
+		handle = randomToken(32)
+	}
+	host := s.host()
 	hash := store.HashSecret(handle)
 	payload, err := api.Canonical(mustJSON(api.DashboardSessionPayload{
 		Owner: s.d.Owner, ClientID: DashboardClientID, ClientName: "moose dashboard (connect email accounts)",
@@ -51,31 +85,82 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}))
 	if err != nil {
 		s.d.Log.Error("oauthas: canonical login payload", "err", err)
-		s.errorPage(w, http.StatusInternalServerError, "Something went wrong", "Try again in a moment.")
+		writeJSON(w, http.StatusInternalServerError, startError{Error: "internal", Message: "Something went wrong. Try again in a moment."})
 		return
 	}
 	wantSHA := api.SHA256(payload)
 	resp, _, err := s.d.Approver.Create(r.Context(), api.CreateBody{
 		IdempotencyKey: "dashboard-txn-" + hash, Kind: api.KindDashboardSession, Payload: payload,
 	})
+	if tooManySignIns(err) {
+		w.Header().Set("Retry-After", "600")
+		writeJSON(w, http.StatusTooManyRequests, startError{Error: "too_many_sign_ins", Message: tooManyDetail})
+		return
+	}
 	if err != nil || resp.PayloadSHA256 != wantSHA || resp.RequestID == "" || resp.ApprovalURL == "" {
 		s.d.Log.Error("oauthas: create login approval", "err", err, "hash_matches", resp.PayloadSHA256 == wantSHA)
-		s.errorPage(w, http.StatusBadGateway, "Approval is unavailable", "The approval service did not answer. Try again in a moment.")
+		writeJSON(w, http.StatusBadGateway, startError{Error: "approver_unavailable", Message: "The approval service did not answer. Try again in a moment."})
 		return
 	}
-	if err := s.d.Store.PutAuthTxn(r.Context(), store.AuthTxn{
-		Hash: hash, Owner: s.d.Owner, ClientID: DashboardClientID, RedirectURI: connectPath,
-		RequestID: resp.RequestID, PayloadSHA256: wantSHA, Expires: s.d.Now().Add(TxnTTL),
-	}); err != nil {
-		s.d.Log.Error("oauthas: store login txn", "err", err)
-		s.errorPage(w, http.StatusInternalServerError, "Something went wrong", "Try again in a moment.")
-		return
+	if !reused {
+		if err := s.d.Store.PutAuthTxn(r.Context(), store.AuthTxn{
+			Hash: hash, Owner: s.d.Owner, ClientID: DashboardClientID, RedirectURI: connectPath,
+			RequestID: resp.RequestID, PayloadSHA256: wantSHA, Expires: s.d.Now().Add(TxnTTL),
+		}); err != nil {
+			s.d.Log.Error("oauthas: store login txn", "err", err)
+			writeJSON(w, http.StatusInternalServerError, startError{Error: "internal", Message: "Something went wrong. Try again in a moment."})
+			return
+		}
+		http.SetCookie(w, &http.Cookie{
+			Name: loginCookie, Value: handle, Path: LoginPath, MaxAge: int(TxnTTL / time.Second),
+			HttpOnly: true, Secure: !s.d.InsecureCookies, SameSite: http.SameSiteLaxMode,
+		})
 	}
-	http.SetCookie(w, &http.Cookie{
-		Name: loginCookie, Value: handle, Path: LoginPath, MaxAge: int(TxnTTL / time.Second),
-		HttpOnly: true, Secure: !s.d.InsecureCookies, SameSite: http.SameSiteLaxMode,
+	qr, err := qrSVG(resp.ApprovalURL)
+	if err != nil {
+		s.d.Log.Error("oauthas: render qr", "err", err)
+		qr = ""
+	}
+	href, newTab := signInLink(s.issuer, resp.ApprovalURL, LoginContinuePath)
+	writeJSON(w, http.StatusOK, startResponse{
+		RequestID: resp.RequestID, PayloadSHA256: wantSHA, ApprovalURL: resp.ApprovalURL, Href: href, NewTab: newTab, QR: qr,
 	})
-	s.waitPage(w, "moose dashboard", host, resp.ApprovalURL, resp.RequestID, wantSHA, "You are signing in to the moose dashboard to connect email accounts.", LoginPollPath, LoginContinuePath)
+}
+
+type startResponse struct {
+	RequestID     string `json:"request_id"`
+	PayloadSHA256 string `json:"payload_sha256"`
+	ApprovalURL   string `json:"approval_url"`
+	Href          string `json:"href"`
+	NewTab        bool   `json:"new_tab"`
+	QR            string `json:"qr,omitempty"`
+}
+
+type startError struct {
+	Error   string `json:"error"`
+	Message string `json:"message"`
+}
+
+// sameOriginPost checks a sign-in start came from this origin's own page: the
+// Origin header must be the issuer, Sec-Fetch-Site (when sent) same-origin,
+// and the CSRF header must equal the cookie the page was served with.
+func (s *Server) sameOriginPost(r *http.Request) bool {
+	if r.Header.Get("Origin") != s.issuer {
+		return false
+	}
+	if sfs := r.Header.Get("Sec-Fetch-Site"); sfs != "" && sfs != "same-origin" {
+		return false
+	}
+	c, err := r.Cookie(loginCSRFCookie)
+	h := r.Header.Get(loginCSRFHeader)
+	return err == nil && len(c.Value) >= 32 && subtle.ConstantTimeCompare([]byte(c.Value), []byte(h)) == 1
+}
+
+func (s *Server) host() string {
+	if u, err := url.Parse(s.issuer); err == nil {
+		return u.Host
+	}
+	return ""
 }
 
 // loginPoll completes a dashboard login once the approver has approved it and
