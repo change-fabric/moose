@@ -81,7 +81,17 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ru, _ := url.Parse(redirect) // MatchRedirect parsed it
-	handle := randomToken(32)
+	handle, reused := s.reusableHandle(r, txnCookie, func(t store.AuthTxn) bool {
+		return t.ClientID == client.ID && t.RedirectURI == redirect && t.Resource == resource
+	})
+	if !reused {
+		if !s.signIns.allow(clientIP(r), s.d.Now()) {
+			w.Header().Set("Retry-After", "600")
+			s.errorPage(w, http.StatusTooManyRequests, "Too many sign-ins", tooManyDetail)
+			return
+		}
+		handle = randomToken(32)
+	}
 	hash := store.HashSecret(handle)
 	payload, err := api.Canonical(mustJSON(api.DashboardSessionPayload{
 		Owner: s.d.Owner, ClientID: client.ID, ClientName: client.Name, RedirectURIHost: ru.Host, TxnHash: hash,
@@ -95,12 +105,22 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	resp, _, err := s.d.Approver.Create(r.Context(), api.CreateBody{
 		IdempotencyKey: "oauth-txn-" + hash, Kind: api.KindDashboardSession, Payload: payload,
 	})
+	if tooManySignIns(err) {
+		w.Header().Set("Retry-After", "600")
+		s.errorPage(w, http.StatusTooManyRequests, "Too many sign-ins", tooManyDetail)
+		return
+	}
 	if err != nil || resp.PayloadSHA256 != wantSHA || resp.RequestID == "" || resp.ApprovalURL == "" {
 		s.d.Log.Error("oauthas: create approval", "err", err, "hash_matches", resp.PayloadSHA256 == wantSHA)
 		s.errorPage(w, http.StatusBadGateway, "Approval is unavailable", "The approval service did not answer. Try again in a moment.")
 		return
 	}
 	now := s.d.Now()
+	if reused {
+		// The same approval now completes this attempt: its PKCE challenge,
+		// state and scope replace the earlier one's.
+		_, _ = s.d.Store.TakeAuthTxn(r.Context(), hash, now)
+	}
 	if err := s.d.Store.PutAuthTxn(r.Context(), store.AuthTxn{
 		Hash: hash, Owner: s.d.Owner, ClientID: client.ID, RedirectURI: redirect, CodeChallenge: q.Get("code_challenge"),
 		Resource: resource, Scope: scope, State: state, RequestID: resp.RequestID, PayloadSHA256: wantSHA,
@@ -337,10 +357,10 @@ main{max-width:32rem}
 <p class="lead">{{.Lead}}{{if not .Resume}} Check the details, then approve with your passkey.{{end}}</p>
 {{if .Resume}}<p id="status" role="status" aria-live="polite">Finishing your sign-in</p>{{else}}<section class="card sign" id="sign" aria-label="Approve this sign-in">
 <dl><dt>Application</dt><dd>{{.Client}}</dd><dt>Signs in at</dt><dd>{{.Host}}</dd></dl>
-<div class="actions"><a id="passkey" class="btn primary" href="{{.Href}}" data-id="{{.ID}}" data-sha="{{.SHA}}" data-begin="{{.URL}}/begin" data-finish="{{.URL}}/finish"{{if .NewTab}} target="_blank" rel="noopener"{{end}}>Approve with passkey</a></div>
-<p id="status" role="status" aria-live="polite">Ready to approve. This page continues by itself once you do.</p>
+<div class="actions">{{if .Start}}<a id="passkey" class="btn primary" href="#" data-id="" data-sha="" data-start="{{.Start}}" data-csrf="{{.CSRF}}">Sign in with passkey</a>{{else}}<a id="passkey" class="btn primary" href="{{.Href}}" data-id="{{.ID}}" data-sha="{{.SHA}}" data-begin="{{.URL}}/begin" data-finish="{{.URL}}/finish"{{if .NewTab}} target="_blank" rel="noopener"{{end}}>Approve with passkey</a>{{end}}</div>
+<p id="status" role="status" aria-live="polite">{{if .Start}}Ready to sign in.{{else}}Ready to approve. This page continues by itself once you do.{{end}}</p>
 </section>
-<section class="card alt" id="alt"><div class="qr">{{.QR}}</div><div><h2>Passkey on your phone instead?</h2><p>Scan this code with your phone camera to approve there. This page continues by itself once you approve.</p></div></section>{{end}}
+<section class="card alt" id="alt"><div class="qr" id="qr"{{if .Start}} hidden{{end}}>{{.QR}}</div><div><h2>Passkey on your phone instead?</h2><p>Scan {{if .Start}}the{{else}}this{{end}} code with your phone camera to approve there. This page continues by itself once you approve.</p>{{if .Start}}<div class="actions"><button type="button" id="phone">Show the code</button></div>{{end}}</div></section>{{end}}
 <section id="paste" class="card" hidden><h2>Paste this into Claude Code</h2><p>Copy the sign-in code below and paste it at the <code>URL &gt;</code> prompt. It works once and expires in a few minutes.</p><label for="code" class="sr">Sign-in code</label><textarea id="code" readonly></textarea><div class="actions"><button type="button" id="copy" class="primary">Copy sign-in code</button><a id="here" class="btn" href="#">Claude Code is on this computer</a></div></section>
 {{if .Restart}}<p id="restart" hidden><a class="btn" href="{{.Restart}}">Start again</a></p>{{end}}
 <noscript><p>This page needs JavaScript to notice the approval. Enable it, then reload.</p></noscript>
@@ -352,26 +372,50 @@ main{max-width:32rem}
   function b2u(buf){var s='',b=new Uint8Array(buf);for(var i=0;i<b.length;i++)s+=String.fromCharCode(b[i]);return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}
   function u2b(s){s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';var r=atob(s),a=new Uint8Array(r.length);for(var i=0;i<r.length;i++)a[i]=r.charCodeAt(i);return a.buffer;}
   function post(u,body){return fetch(u,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(function(r){return r.json().catch(function(){return {};}).then(function(j){if(!r.ok)throw new Error(j.message||j.error||('HTTP '+r.status));return j;});});}
-  var inline=false;
-  if(pk)try{inline=new URL(pk.dataset.begin,location.href).origin===location.origin&&!!(window.PublicKeyCredential&&navigator.credentials);}catch(e){}
+  function isInline(){try{return !!pk.dataset.begin&&new URL(pk.dataset.begin,location.href).origin===location.origin&&!!(window.PublicKeyCredential&&navigator.credentials);}catch(e){return false;}}
+  var starting=null;
+  // start creates the sign-in approval on an explicit action; a page load creates nothing.
+  function start(){
+    if(!pk||!pk.dataset.start||pk.dataset.id)return Promise.resolve();
+    if(starting)return starting;
+    starting=fetch(pk.dataset.start,{method:'POST',credentials:'same-origin',headers:{'X-Moose-CSRF':pk.dataset.csrf}}).then(function(r){return r.json().catch(function(){return {};}).then(function(j){
+      if(!r.ok)throw new Error(j.message||('HTTP '+r.status));
+      pk.dataset.id=j.request_id;pk.dataset.sha=j.payload_sha256;pk.dataset.begin=j.approval_url+'/begin';pk.dataset.finish=j.approval_url+'/finish';pk.href=j.href;
+      if(j.new_tab){pk.target='_blank';pk.rel='noopener';}
+      var q=document.getElementById('qr');if(q&&j.qr){q.innerHTML=j.qr;}
+      later(1500);
+    });}).catch(function(e){starting=null;throw e;});
+    return starting;
+  }
+  var ph=document.getElementById('phone');
+  if(ph)ph.addEventListener('click',function(){ph.disabled=true;start().then(function(){var q=document.getElementById('qr');if(q)q.hidden=false;ph.hidden=true;}).catch(function(e){ph.disabled=false;stop((e&&e.message)||'That did not work.',true);});});
   if(pk)pk.addEventListener('click',function(ev){
-    if(!inline)return;
+    var needStart=!!pk.dataset.start&&!pk.dataset.id;
+    if(!needStart&&!isInline())return;
     ev.preventDefault();
     if(pk.getAttribute('aria-disabled')==='true')return;
     pk.setAttribute('aria-disabled','true');
-    stop('Complete the passkey prompt');
-    post(pk.dataset.begin,{action:'approve',drop:[],items:[{id:pk.dataset.id,payload_sha256:pk.dataset.sha}]}).then(function(j){
+    stop(needStart?'Starting your sign-in':'Complete the passkey prompt');
+    start().then(function(){
+      if(!isInline()){pk.removeAttribute('aria-disabled');pk.textContent='Open the approval page';stop('Open the approval page to approve. This page continues by itself once you do.');return null;}
+      stop('Complete the passkey prompt');
+      return ceremony();
+    }).catch(fail);
+  });
+  function ceremony(){
+    return post(pk.dataset.begin,{action:'approve',drop:[],items:[{id:pk.dataset.id,payload_sha256:pk.dataset.sha}]}).then(function(j){
       var o=j.publicKey;o.challenge=u2b(o.challenge);
       if(o.allowCredentials)o.allowCredentials.forEach(function(c){c.id=u2b(c.id);});
       return navigator.credentials.get({publicKey:o});
     }).then(function(c){
       var r=c.response;
       return post(pk.dataset.finish,{id:c.id,rawId:b2u(c.rawId),type:c.type,response:{clientDataJSON:b2u(r.clientDataJSON),authenticatorData:b2u(r.authenticatorData),signature:b2u(r.signature),userHandle:r.userHandle?b2u(r.userHandle):undefined},authenticatorAttachment:c.authenticatorAttachment||undefined,clientExtensionResults:c.getClientExtensionResults()});
-    }).then(function(){stop('Approved. Signing you in');tick();}).catch(function(e){
-      pk.removeAttribute('aria-disabled');
-      stop((e&&e.name==='NotAllowedError'?'The passkey prompt was closed.':(e&&e.message)||'That did not work.')+' Try again, or scan the code with your phone.',true);
-    });
-  });
+    }).then(function(){stop('Approved. Signing you in');tick();});
+  }
+  function fail(e){
+    pk.removeAttribute('aria-disabled');
+    stop((e&&e.name==='NotAllowedError'?'The passkey prompt was closed.':(e&&e.message)||'That did not work.')+' Try again, or scan the code with your phone.',true);
+  }
   function showPaste(u){
     finish('Approved. One step left.');
     var box=document.getElementById('paste'),ta=document.getElementById('code'),b=document.getElementById('copy');
@@ -401,7 +445,7 @@ main{max-width:32rem}
       later(again?0:2000);
     }).catch(function(){inflight=false;if(!done)later(again?0:4000);});
   }
-  timer=setTimeout(tick,{{if .Resume}}0{{else}}1500{{end}});
+  {{if not .Start}}timer=setTimeout(tick,{{if .Resume}}0{{else}}1500{{end}});{{end}}
 })();
 </script></main></body></html>`))
 
@@ -458,6 +502,23 @@ func signInLink(issuer, approvalURL, cont string) (href string, newTab bool) {
 	return approvalURL + "?continue=" + url.QueryEscape(cont), false
 }
 
+// startPage is the sign-in page before any approval exists: the button and the
+// phone code POST to start, which creates the approval, then carry on.
+func (s *Server) startPage(w http.ResponseWriter, client, host, lead, csrf string) {
+	nonce := randomToken(16)
+	var buf bytes.Buffer
+	if err := pageTmpl.Execute(&buf, map[string]any{
+		"Client": client, "Host": host, "Nonce": nonce, "Poll": LoginPollPath, "Lead": lead,
+		"Start": LoginPath, "CSRF": csrf, "Restart": LoginPath,
+	}); err != nil {
+		s.d.Log.Error("oauthas: render page", "err", err)
+		s.errorPage(w, http.StatusInternalServerError, "Something went wrong", "Try again in a moment.")
+		return
+	}
+	s.pageHeaders(w, nonce)
+	_, _ = w.Write(buf.Bytes())
+}
+
 // resumePage is the sign-in page without its approve and QR cards. The
 // approval page forwards here once a sign-in is approved in the same tab; it
 // polls at once and goes on to the application or the dashboard.
@@ -491,3 +552,32 @@ func restartPath(poll string) string {
 	}
 	return ""
 }
+
+// reusableHandle returns the polling handle in cookie when it names a live
+// transaction that match accepts and whose approval is still pending, so a
+// browser that starts the same sign-in again collapses onto the request it
+// already has instead of creating another.
+func (s *Server) reusableHandle(r *http.Request, cookie string, match func(store.AuthTxn) bool) (string, bool) {
+	c, err := r.Cookie(cookie)
+	if err != nil || c.Value == "" {
+		return "", false
+	}
+	txn, err := s.d.Store.GetAuthTxn(r.Context(), store.HashSecret(c.Value), s.d.Now())
+	if err != nil || !match(txn) {
+		return "", false
+	}
+	st, err := s.d.Approver.Status(r.Context(), txn.RequestID)
+	if err != nil || st.Status != "pending" {
+		return "", false
+	}
+	return c.Value, true
+}
+
+// tooManySignIns reports whether err is the approver refusing a sign-in
+// because too many are already waiting.
+func tooManySignIns(err error) bool {
+	var ae *api.Error
+	return errors.As(err, &ae) && ae.Status == http.StatusTooManyRequests
+}
+
+const tooManyDetail = "Too many sign-ins are waiting for approval. Approve one, or wait a few minutes for them to expire, then try again."

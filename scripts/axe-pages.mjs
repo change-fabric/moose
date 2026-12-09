@@ -58,7 +58,7 @@ const approvalsOpen = async (page, path = '/approve/queue') => {
 };
 const spaStates = [
   { name: 'sign-in (queue)', signedIn: false, open: async (page) => { await page.goto(spa + '/approve/queue'); await page.getByRole('button', { name: 'Sign in with passkey' }).waitFor(); } },
-  { name: 'sign-in (dashboard)', signedIn: false, open: async (page) => { await page.goto(spa + '/connect/login'); await page.getByRole('link', { name: 'Approve with passkey' }).waitFor(); } },
+  { name: 'sign-in (dashboard)', signedIn: false, open: async (page) => { await page.goto(spa + '/connect/login'); await page.getByRole('link', { name: 'Sign in with passkey' }).waitFor(); } },
   { name: 'accounts', open: accountsOpen },
   { name: 'accounts, row expanded', open: async (page) => { await accountsOpen(page); await page.getByRole('button', { name: /dana@gmail\.example/ }).click(); await page.getByRole('region', { name: 'dana@gmail.example details' }).waitFor(); } },
   { name: 'accounts, needs reconnect expanded', open: async (page) => { await accountsOpen(page); await page.getByRole('button', { name: /bookings@whitfield\.example/ }).click(); await page.getByRole('region', { name: 'bookings@whitfield.example details' }).waitFor(); } },

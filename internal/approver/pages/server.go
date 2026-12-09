@@ -706,7 +706,7 @@ func (s *Server) queue(w http.ResponseWriter, r *http.Request) {
 	groups := map[string]*queueGroup{}
 	var order []string
 	for _, req := range open {
-		if req.Status != store.StatusPending || !now.Before(req.Expires) {
+		if req.Status != store.StatusPending || !now.Before(req.Expires) || req.Kind == api.KindDashboardSession {
 			continue
 		}
 		key := req.AccountID

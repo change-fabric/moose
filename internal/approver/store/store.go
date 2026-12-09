@@ -83,6 +83,9 @@ type Request struct {
 	IdempotencyKey string `json:"idempotency_key"`
 	AccountID      string `json:"account_id,omitempty"`
 	FromAddress    string `json:"from_address,omitempty"`
+	// ClientID names the application a dashboard-session request signs in,
+	// so the API can cap open sign-ins per application.
+	ClientID string `json:"client_id,omitempty"`
 	// PayloadSHA256 covers Payload. A batch whose items were dropped at
 	// approval has its payload and hash rewritten to the approved list;
 	// OrigPayloadSHA256 keeps the hash it was created with.

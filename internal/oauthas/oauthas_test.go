@@ -59,6 +59,7 @@ type fakeApprover struct {
 	swap       map[string]string // request id -> request id whose receipt Status returns instead
 	creates    int
 	failCreate bool
+	createErr  error
 }
 
 func newFakeApprover(t *testing.T, now func() time.Time) *fakeApprover {
@@ -76,6 +77,9 @@ func (f *fakeApprover) Create(_ context.Context, in api.CreateBody) (api.CreateR
 	f.creates++
 	if f.failCreate {
 		return api.CreateResponse{}, false, &api.Error{Status: 503, Code: "down"}
+	}
+	if f.createErr != nil {
+		return api.CreateResponse{}, false, f.createErr
 	}
 	canon, err := api.Canonical(in.Payload)
 	if err != nil {

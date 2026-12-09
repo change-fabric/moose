@@ -2,6 +2,7 @@ package oauthas_test
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -21,6 +22,39 @@ func (e *env) loginPoll(c *http.Client) (int, pollResult) {
 	return res.StatusCode, p
 }
 
+// startLogin loads the sign-in page and presses Sign in: a same-origin POST
+// carrying the page's CSRF token.
+func (e *env) startLogin(c *http.Client) (*http.Response, string) {
+	e.t.Helper()
+	e.get(c, e.base+oauthas.LoginPath)
+	return e.postStart(c, e.base)
+}
+
+// postStart POSTs a sign-in start with the given Origin and the CSRF token
+// from c's cookie jar.
+func (e *env) postStart(c *http.Client, origin string) (*http.Response, string) {
+	e.t.Helper()
+	u, _ := url.Parse(e.base + oauthas.LoginPath)
+	token := ""
+	for _, k := range c.Jar.Cookies(u) {
+		if k.Name == "moose_login_csrf" {
+			token = k.Value
+		}
+	}
+	req, _ := http.NewRequest(http.MethodPost, u.String(), nil)
+	if origin != "" {
+		req.Header.Set("Origin", origin)
+	}
+	req.Header.Set("X-Moose-CSRF", token)
+	res, err := c.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	b, _ := io.ReadAll(res.Body)
+	return res, string(b)
+}
+
 func TestDashboardCookieNameMatchesTheConnectPage(t *testing.T) {
 	if oauthas.DashboardCookie != connect.SessionCookie {
 		t.Fatalf("login sets %q but the connect page reads %q", oauthas.DashboardCookie, connect.SessionCookie)
@@ -34,6 +68,9 @@ func TestDashboardLoginMintsASessionTheConnectPageAccepts(t *testing.T) {
 	wantStatus(t, "login page", res.StatusCode, 200)
 	if !strings.Contains(body, `\/connect\/login\/poll`) { // html/template escapes the JS string
 		t.Fatalf("the page does not poll %s: %s", oauthas.LoginPollPath, body)
+	}
+	if res, _ := e.postStart(b, e.base); res.StatusCode != 200 {
+		t.Fatalf("start = %d", res.StatusCode)
 	}
 	pl := e.ap.payload(t, e.ap.last().id)
 	if pl.ClientID != oauthas.DashboardClientID || pl.Owner != "pat" || pl.ClientName == "" || pl.RedirectURIHost == "" {
@@ -92,7 +129,7 @@ func TestDashboardLoginMintsASessionTheConnectPageAccepts(t *testing.T) {
 func TestDashboardLoginSessionCookieAttributes(t *testing.T) {
 	e := newEnv(t)
 	b := e.browser()
-	e.get(b, e.base+oauthas.LoginPath)
+	e.startLogin(b)
 	e.ap.approve(t, e.ap.last().id)
 	res, _ := e.get(b, e.base+oauthas.LoginPollPath)
 	var c *http.Cookie
@@ -109,7 +146,7 @@ func TestDashboardLoginSessionCookieAttributes(t *testing.T) {
 func TestDashboardLoginPollNeedsItsOwnCookie(t *testing.T) {
 	e := newEnv(t)
 	b := e.browser()
-	e.get(b, e.base+oauthas.LoginPath)
+	e.startLogin(b)
 	e.ap.approve(t, e.ap.last().id)
 	if res, body := e.get(e.browser(), e.base+oauthas.LoginPollPath); res.StatusCode != 404 || strings.Contains(body, "approved") {
 		t.Fatalf("poll with no cookie = %d %s", res.StatusCode, body)
@@ -120,7 +157,7 @@ func TestOAuthPollCannotCompleteADashboardLoginOrTheReverse(t *testing.T) {
 	e := newEnv(t)
 	// Take the dashboard handle and present it to the OAuth poll under that cookie's name.
 	b := e.browser()
-	e.get(b, e.base+oauthas.LoginPath)
+	e.startLogin(b)
 	e.ap.approve(t, e.ap.last().id)
 	u, _ := url.Parse(e.base + oauthas.LoginPath)
 	var handle string
@@ -168,8 +205,8 @@ func TestOAuthPollCannotCompleteADashboardLoginOrTheReverse(t *testing.T) {
 func TestDashboardLoginReceiptForAnotherTransactionIsRejected(t *testing.T) {
 	e := newEnv(t)
 	a, b := e.browser(), e.browser()
-	e.get(a, e.base+oauthas.LoginPath)
-	e.get(b, e.base+oauthas.LoginPath)
+	e.startLogin(a)
+	e.startLogin(b)
 	idB := e.ap.last().id
 	e.ap.approve(t, idB)
 	// A's browser is still pending: B's approval does not help it.
@@ -184,7 +221,7 @@ func TestDashboardLoginReceiptForAnotherTransactionIsRejected(t *testing.T) {
 func TestDashboardLoginFailsClosedWhenTheApproverIsDown(t *testing.T) {
 	e := newEnv(t)
 	e.ap.failCreate = true
-	res, _ := e.get(e.browser(), e.base+oauthas.LoginPath)
+	res, _ := e.startLogin(e.browser())
 	wantStatus(t, "login with the approver down", res.StatusCode, 502)
 }
 
@@ -192,7 +229,7 @@ func TestDashboardLoginDeniedAndExpired(t *testing.T) {
 	for _, st := range []string{"denied", "expired"} {
 		e := newEnv(t)
 		b := e.browser()
-		e.get(b, e.base+oauthas.LoginPath)
+		e.startLogin(b)
 		e.ap.setStatus(e.ap.last().id, st)
 		status, p := e.loginPoll(b)
 		if status != 200 || p.Status != st || p.Redirect != "" {

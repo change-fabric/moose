@@ -136,8 +136,11 @@ type Deps struct {
 	// Guard mints the shared workspace session at dashboard login. It is
 	// required for /connect/login to finish; nil answers with an error.
 	Guard *session.Guard
-	Now   func() time.Time
-	Log   *slog.Logger
+	// Limits bound anonymous sign-in starts and registrations; nil means
+	// DefaultLimits.
+	Limits *Limits
+	Now    func() time.Time
+	Log    *slog.Logger
 }
 
 // Server is the authorization server.
@@ -147,6 +150,8 @@ type Server struct {
 	// resources are the configured resources with audiences filled in; the
 	// first is the default.
 	resources []Resource
+	// signIns and registers count anonymous writes per IP and in total.
+	signIns, registers *window
 }
 
 // New validates d and returns the server.
@@ -172,7 +177,15 @@ func New(d Deps) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Server{d: d, issuer: issuer, resources: resources}, nil
+	lim := DefaultLimits
+	if d.Limits != nil {
+		lim = *d.Limits
+	}
+	return &Server{
+		d: d, issuer: issuer, resources: resources,
+		signIns:   newWindow(lim.Window, lim.SignInPerIP, lim.SignInTotal),
+		registers: newWindow(lim.RegisterWindow, lim.RegisterPerIP, lim.RegisterTotal),
+	}, nil
 }
 
 // resolveResources fills in audiences and validates the list: at least one,
@@ -250,7 +263,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle(TokenPath, cors(http.HandlerFunc(s.token)))
 	mux.HandleFunc("GET "+AuthorizePath, s.authorize)
 	mux.HandleFunc("GET "+PollPath, s.poll)
-	mux.HandleFunc("GET "+LoginPath, s.login)
+	mux.HandleFunc("GET "+LoginPath, s.loginPage)
+	mux.HandleFunc("POST "+LoginPath, s.loginStart)
 	mux.HandleFunc("GET "+LoginPollPath, s.loginPoll)
 	mux.HandleFunc("GET "+ContinuePath, func(w http.ResponseWriter, _ *http.Request) { s.resumePage(w, PollPath) })
 	mux.HandleFunc("GET "+LoginContinuePath, func(w http.ResponseWriter, _ *http.Request) { s.resumePage(w, LoginPollPath) })

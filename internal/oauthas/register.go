@@ -165,6 +165,11 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 		ID: "mc_" + randomToken(18), Name: cleanName(req.ClientName),
 		RedirectURIs: req.RedirectURIs, Created: s.d.Now().UTC(),
 	}
+	if !s.registers.allow(clientIP(r), s.d.Now()) {
+		w.Header().Set("Retry-After", "3600")
+		oauthError(w, http.StatusTooManyRequests, "invalid_request", "too many registrations; try again later")
+		return
+	}
 	if err := s.d.Store.CreateOAuthClient(r.Context(), c); err != nil {
 		s.d.Log.Error("oauthas: store client", "err", err)
 		oauthError(w, http.StatusInternalServerError, "server_error", "could not store the registration")
