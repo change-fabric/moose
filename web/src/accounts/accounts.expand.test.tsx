@@ -184,3 +184,21 @@ describe("accounts list", () => {
     await screen.findByText("No accounts yet");
   });
 });
+
+describe("account health in the collapsed row", () => {
+  it("shows a disconnected account muted, without the warning used for faults", async () => {
+    await renderAccounts(fix);
+    const s = row("hello@old-shop.example").querySelector(".status") as HTMLElement;
+    expect(s.className).toBe("status off");
+    expect(s.querySelector("svg")).toBeNull();
+    const bad = row("bookings@whitfield.example").querySelector(".status") as HTMLElement;
+    expect(bad.className).toBe("status bad");
+  });
+
+  it("says why a working account offers Reconnect", async () => {
+    await renderAccounts(fix);
+    const r = row("old@whitfield.example");
+    expect(within(r).getByText("Send email: Needs permission")).toBeTruthy();
+    expect(within(r).getByRole("button", { name: "Reconnect" })).toBeTruthy();
+  });
+});

@@ -45,6 +45,9 @@ export function AccountRow({ account, entry, presets, csrf, onChange }: Props) {
   const uid = useId();
   const panel = `${uid}-panel`;
   const healthy = !account.attention && account.status === "ok";
+  // A disconnected or turned-off account is a state the owner chose, not a
+  // fault: it reads muted, without the warning icon.
+  const tone = healthy ? "ok" : account.attention ? "bad" : "off";
   const label = entry?.label ?? account.provider;
 
   const run = async (key: string, fn: () => Promise<ActionResponse>): Promise<ActionResponse | null> => {
@@ -106,8 +109,8 @@ export function AccountRow({ account, entry, presets, csrf, onChange }: Props) {
             <span className="acct-sub">
               <ProviderMark name={entry?.mark ?? ""} />
               <span>{label}</span>
-              <span className={`status ${healthy ? "ok" : "bad"}`}>
-                {healthy ? <CheckIcon /> : <WarningIcon />}
+              <span className={`status ${tone}`}>
+                {tone === "ok" ? <CheckIcon /> : tone === "bad" ? <WarningIcon /> : null}
                 {account.status_label}
               </span>
             </span>

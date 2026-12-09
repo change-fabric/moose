@@ -196,7 +196,7 @@
           "id": "send",
           "note": "Reconnect to grant send permission",
           "state": "off",
-          "summary": "Off"
+          "summary": "Needs permission"
         },
         {
           "actions": [

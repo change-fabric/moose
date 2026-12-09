@@ -352,6 +352,10 @@ func sendCap(rv rowView, a store.Account, entry Entry, off bool) CapabilityView 
 	default:
 		c.State, c.Summary = "off", "Off"
 		c.Note = rv.SendScopeNote
+		if rv.SendScopeNote != "" {
+			// The row offers Reconnect while reading works; say why.
+			c.Summary = "Needs permission"
+		}
 		if rv.CanEnableSend {
 			c.Actions = append(c.Actions, Action{ActEnableSend, "Enable sending"})
 		}
