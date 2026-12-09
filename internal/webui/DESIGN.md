@@ -104,4 +104,4 @@ Do not restyle a module per page; if a page needs a new look, change the module 
 
 ## Open questions
 
-None open. The sign-in page is one page: "Approve with passkey" is always the primary and runs the passkey prompt in place (passkeys sync between laptop and phone); the QR code is a secondary card shown only under `(hover:hover) and (pointer:fine) and (min-width:40rem)`, so phones never see it. Its column is 32rem, the one exception to 40rem, because it holds one card and one button.
+None open. The sign-in page is one page: "Approve with passkey" is always the primary and runs the passkey prompt in place (passkeys sync between laptop and phone); the QR code is a secondary card shown only under `(hover:hover) and (pointer:fine) and (min-width:40rem)`, so phones never see it. Every sign-in (the queue sign-in, /connect/login and the dashboard-session approval) shares one layout, `webui.SignIn`: a 30rem column centered on both axes, the heading, a muted lead, then the card with a full-width passkey button. It is the one exception to 40rem, because it holds one card and one button.

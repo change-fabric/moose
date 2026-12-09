@@ -345,13 +345,10 @@ var pageTmpl = template.Must(template.New("wait").Parse(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Sign in to moose</title>
 <style>
-` + webui.Tokens + webui.Base + `
-main{max-width:32rem}
-.lead{color:var(--muted);margin:0 0 1rem}
+` + webui.Tokens + webui.Base + webui.SignIn + `
 .sign{padding:1.5rem}
 .sign dl{margin-bottom:1.5rem}
 .sign .actions{margin:0}
-.sign .actions .primary{width:100%;min-height:3.5rem;font-size:1.2rem}
 #status{margin:1rem 0 0;font-weight:600;min-height:1.5rem}
 #status.bad{color:var(--error)}
 .alt{display:none;gap:1.5rem;align-items:center}
@@ -361,7 +358,7 @@ main{max-width:32rem}
 @media (hover:hover) and (pointer:fine) and (min-width:40rem){.alt{display:flex}}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 #paste textarea{display:block;width:100%;min-height:6rem;margin:1rem 0 0;font:.833rem/1.5 var(--mono);padding:.5rem;border:1px solid var(--control-edge);border-radius:var(--radius);background:var(--canvas);color:var(--ink);resize:vertical}
-</style></head><body><main>
+</style></head><body><main class="signin">
 <h1>Sign in to moose</h1>
 <p class="lead">{{.Lead}}{{if not .Resume}} Check the details, then approve with your passkey.{{end}}</p>
 {{if .Resume}}<p id="status" role="status" aria-live="polite">Finishing your sign-in</p>{{else}}<section class="card sign" id="sign" aria-label="Approve this sign-in">

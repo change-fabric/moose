@@ -18,7 +18,7 @@ func css() string { return baseCSS }
 
 // baseCSS is the shared webui modules plus what only the approver has: the
 // FROM banner (R7), the look-alike warning and the message body.
-var baseCSS = webui.Tokens + webui.Base + `
+var baseCSS = webui.Tokens + webui.Base + webui.SignIn + `
 .banner{border-radius:var(--radius);overflow:hidden;margin:1rem 0;border:2px solid var(--ink)}
 .banner .strip{height:.75rem;background-color:var(--ink);color:var(--surface)}
 .acct{background:var(--acct);color:var(--acct-ink)}
@@ -46,10 +46,6 @@ pre.body{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--canvas);bo
 .chip{color:var(--warning);background:var(--warning-soft);margin:0 .25rem .25rem 0}
 .chip.neutral{color:var(--ink);background:var(--surface-subtle);border-color:var(--border)}
 .way-back a{display:inline-flex;align-items:center;min-height:var(--target,44px)}
-main.signin{max-width:24rem;min-height:100dvh;display:flex;flex-direction:column;justify-content:center;text-align:center}
-main.signin h1{font-size:var(--text-3xl);line-height:34px}
-main.signin.wide{max-width:30rem}
-main.signin.wide .card{text-align:left}
 .sha{font-family:var(--mono);font-size:.833rem;overflow-wrap:anywhere}
 .actions.confirm button,#decide #approve,#register,#login{width:100%;min-height:3.5rem;font-size:1.2rem}
 #decide{flex-direction:column;align-items:stretch;position:sticky;bottom:0;z-index:1;margin:1rem calc(-1*var(--gutter)) 0;padding:var(--space-3) var(--gutter) calc(var(--space-3) + env(safe-area-inset-bottom));background:var(--canvas);border-top:1px solid var(--border)}
@@ -225,7 +221,7 @@ var pageTmpl = template.Must(template.New("page").Funcs(funcs).Parse(`{{define "
 <style nonce="{{.Nonce}}">{{.CSS}}</style>
 </head>
 <body>
-<main id="main"{{if eq .Body "login"}} class="signin"{{else if eq .Kind "dashboard-session"}} class="signin wide"{{end}} data-kind="{{.Kind}}"{{if .Pending}} data-id="{{.V.ID}}" data-sha="{{.V.PayloadSHA256}}"{{if .V.NeedsFrom}} data-from="{{.V.From.AccountID}}"{{end}}{{end}}{{if .Continue}} data-continue="{{.Continue}}"{{end}}>
+<main id="main"{{if or (eq .Body "login") (eq .Kind "dashboard-session")}} class="signin"{{end}} data-kind="{{.Kind}}"{{if .Pending}} data-id="{{.V.ID}}" data-sha="{{.V.PayloadSHA256}}"{{if .V.NeedsFrom}} data-from="{{.V.From.AccountID}}"{{end}}{{end}}{{if .Continue}} data-continue="{{.Continue}}"{{end}}>
 <h1>{{.Heading}}</h1>
 {{if .Notice}}<p class="note">{{.Notice}}</p>{{end}}
 {{if .V}}{{if .Pending}}{{template "banner" .V}}{{end}}{{end}}
@@ -244,7 +240,7 @@ var pageTmpl = template.Must(template.New("page").Funcs(funcs).Parse(`{{define "
 {{if .V.Items}}<div class="card"><h2>Messages in this batch</h2><p class="note">Untick a message to leave it out. Each message is sent on its own, within the account's hourly limit.</p>
 {{range .V.Items}}<div class="batch-item" data-id="{{.ID}}" data-sha="{{.PayloadSHA256}}"><label class="item"><input type="checkbox" name="drop-item" value="{{.ID}}" checked><span>Include this message</span></label>{{template "send" .Mail}}</div>{{end}}</div>{{end}}{{end}}
 {{if eq .Body "register"}}<div class="card"><p>Create the passkey that approves requests for {{.Account}}. This link works once and expires soon.</p><div class="actions"><button id="register" type="button" class="primary">Create passkey</button></div><p id="status" class="status" role="status" aria-live="polite"></p></div>{{end}}
-{{if eq .Body "login"}}{{if .SignOutPending}}<div class="card"><h2>Sign-out not finished</h2><p role="alert">moose could not record your sign-out, so it is not complete. This browser is already treated as signed out, and moose will keep retrying. Press Retry to try now.</p><div class="actions"><button id="signout-retry" type="button">Retry sign out</button></div></div>{{end}}<div class="card"><p>Sign in with your passkey to see pending approvals.</p><div class="actions"><button id="login" type="button" class="primary">Sign in with passkey</button></div><p id="status" class="status" role="status" aria-live="polite"></p></div>{{end}}
+{{if eq .Body "login"}}{{if .SignOutPending}}<div class="card"><h2>Sign-out not finished</h2><p role="alert">moose could not record your sign-out, so it is not complete. This browser is already treated as signed out, and moose will keep retrying. Press Retry to try now.</p><div class="actions"><button id="signout-retry" type="button">Retry sign out</button></div></div>{{end}}<p class="lead">Sign in with your passkey to see pending approvals.</p><div class="card"><div class="actions"><button id="login" type="button" class="primary">Sign in with passkey</button></div><p id="status" class="status" role="status" aria-live="polite"></p></div>{{end}}
 {{if eq .Body "queue"}}{{range .Groups}}<section class="card group" aria-labelledby="g{{.N}}"><h2 id="g{{.N}}">{{if .HasAccount}}<span class="swatch acct {{.Class}} {{.PatternClass}}" aria-hidden="true"></span>{{end}}{{.Title}}</h2>{{if .Address}}<p class="note">{{.Address}} &middot; {{.ColorName}}</p>{{end}}<ul class="plain">{{range .Rows}}<li><a href="{{.URL}}">{{.Label}}</a> <span class="note">{{if .Detail}}{{.Detail}} &middot; {{end}}{{.Age}}</span></li>{{end}}</ul></section>{{else}}<div class="card"><p>Nothing is waiting for approval.</p></div>{{end}}<div class="actions"><button id="signout" type="button">Sign out</button></div><p id="status" class="status" role="status" aria-live="polite"></p>{{end}}
 {{if .Pending}}
 <p class="note">This request expires at {{.Expires}}.</p>

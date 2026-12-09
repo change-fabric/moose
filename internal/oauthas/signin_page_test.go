@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/change-fabric/moose/internal/oauthas"
+	"github.com/change-fabric/moose/internal/webui"
 )
 
 // The sign-in page approves in place: the passkey button stays in this tab
@@ -27,7 +28,9 @@ func TestSignInPageApprovesInPlaceWithoutANewTab(t *testing.T) {
 		for _, want := range []string{`id="passkey"`, "/begin", "/finish", "navigator.credentials.get", "window.location.replace(j.redirect)",
 			// begin names the request and the payload hash the page was made for.
 			`data-id="`, `data-sha="`, "items:[{id:pk.dataset.id,payload_sha256:pk.dataset.sha}]",
-			"@media (hover:hover) and (pointer:fine) and (min-width:40rem){.alt{display:flex}}"} {
+			"@media (hover:hover) and (pointer:fine) and (min-width:40rem){.alt{display:flex}}",
+			// The same sign-in layout as the queue sign-in (internal/approver).
+			webui.SignIn, `<main class="signin">`, `<p class="lead">`} {
 			if !strings.Contains(page, want) {
 				t.Errorf("%s: page lacks %q", name, want)
 			}
