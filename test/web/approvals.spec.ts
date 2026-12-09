@@ -223,4 +223,7 @@ test("a long mailbox address in the quick filters stays on one line, with the fu
   await expect(pill).toHaveAttribute("title", long);
   const box = (await pill.boundingBox())!;
   expect(box.height).toBeLessThanOrEqual(46);
+  // Clipped, not wrapped: the text overflows the pill and the overflow is an ellipsis.
+  const clip = await pill.evaluate((el) => ({ ws: getComputedStyle(el).whiteSpace, to: getComputedStyle(el).textOverflow, clipped: el.scrollWidth > el.clientWidth }));
+  expect(clip).toEqual({ ws: "nowrap", to: "ellipsis", clipped: true });
 });
