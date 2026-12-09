@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -179,6 +180,30 @@ func TestAReplayedStatusRecordsTrustResultsOnce(t *testing.T) {
 	}
 	if s := p.summary(); s != "executing/1 sent/2 sent/3" {
 		t.Fatalf("pushed %q", s)
+	}
+}
+
+// More trust changes than one batch holds can never apply, so they are
+// reported failed once instead of retried on every read.
+func TestABatchTooLargeIsReportedFailed(t *testing.T) {
+	r := newRig(t, true)
+	var to []string
+	for i := range store.MaxContactBatch + 1 {
+		to = append(to, fmt.Sprintf("u%d@x.org", i))
+	}
+	id := r.approved(r.draftTo(to...))
+	r.status(id)
+	row, _ := r.st.GetSend(ctx, id)
+	if len(row.TrustResults) != len(to) {
+		t.Fatalf("results = %d, want %d", len(row.TrustResults), len(to))
+	}
+	for _, res := range row.TrustResults {
+		if res.Result != store.TrustResultFailed {
+			t.Fatalf("result = %+v, want failed", res)
+		}
+	}
+	if got := r.trustOf(r.acct.ID, "u0@x.org"); got == store.TrustTrusted {
+		t.Fatal("part of an oversize batch was applied")
 	}
 }
 
