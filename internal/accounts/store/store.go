@@ -613,6 +613,13 @@ type Approvals interface {
 	// FindApprovals returns the approvals of one kind for one account, newest
 	// first. It reads a secondary index, which may lag a moment on DynamoDB.
 	FindApprovals(ctx context.Context, kind, accountID string) ([]Approval, error)
+	// ListApprovalSweep returns the ids of approvals of the swept kinds
+	// (SweptKind) still marked for the sweeper. It reads a secondary index,
+	// which may lag a moment on DynamoDB.
+	ListApprovalSweep(ctx context.Context) ([]string, error)
+	// DropApprovalSweep removes an approval's sweep marker once the approval
+	// is settled. A marker already gone is not an error.
+	DropApprovalSweep(ctx context.Context, id string) error
 }
 
 // SendLedger is the durable double-send guard.
