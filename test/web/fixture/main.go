@@ -47,6 +47,7 @@ import (
 // Server holds the current stack and swaps it on reset.
 type Server struct {
 	oauth  fakeProvider
+	smtp   string // MOOSE_FIXTURE_SMTP, checked by checkSMTP
 	origin string
 	commit string
 	mu     sync.RWMutex
@@ -64,6 +65,7 @@ func (f *Server) reset(o Options) error {
 	if err != nil {
 		return err
 	}
+	next.provs.relay = f.smtp
 	f.mu.Lock()
 	old := f.cur
 	f.cur = next
@@ -229,7 +231,13 @@ func main() {
 	if err := checkOrigin(origin); err != nil {
 		log.Fatal(err)
 	}
-	f := &Server{origin: origin, commit: os.Getenv("MOOSE_FIXTURE_COMMIT")}
+	smtpAddr := os.Getenv("MOOSE_FIXTURE_SMTP")
+	if smtpAddr != "" {
+		if err := checkSMTP(smtpAddr); err != nil {
+			log.Fatal(err)
+		}
+	}
+	f := &Server{origin: origin, commit: os.Getenv("MOOSE_FIXTURE_COMMIT"), smtp: smtpAddr}
 	if err := f.reset(Options{Providers: *providers, Corpus: *corpus, Enrolled: true}); err != nil {
 		log.Fatal(err)
 	}

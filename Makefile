@@ -20,7 +20,7 @@ OTHER_CMDS := $(filter-out $(addprefix cmd/,$(SERVER_CMDS) $(SPIKE_CMDS)),$(wild
 GOLANGCI_IMAGE ?= golangci/golangci-lint:v2.15.0
 ALLOWED_LICENSES := MIT,BSD-2-Clause,BSD-3-Clause,Apache-2.0,ISC,MPL-2.0
 
-.PHONY: docs-check build test vet lint license-check test-store clean link-secrets up down logs ps lambda-drive lambda-email lambda-calendar lambda-approver lambda-sweeper approver-enroll a11y-approver relay-proxy tf-validate tf-plan e2e web-install web-typecheck web-test web-test-matrix go-test-providers web-build web-prev web-drift web-size web-licenses webfixture e2e-install e2e-web screens a11y-web
+.PHONY: docs-check build test vet lint license-check test-store clean link-secrets up down logs ps lambda-drive lambda-email lambda-calendar lambda-approver lambda-sweeper approver-enroll a11y-approver relay-proxy tf-validate tf-plan e2e web-install web-typecheck web-test web-test-matrix go-test-providers web-build web-prev web-drift web-size web-licenses webfixture e2e-install e2e-web screens a11y-web sandbox sandbox-down
 
 build:
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o dist/ $(addprefix ./,$(OTHER_CMDS))
@@ -267,3 +267,11 @@ a11y-web: webfixture
 	  -v "$(CURDIR)/scripts/axe-pages.mjs:/axe-pages.mjs:ro" \
 	  -v "$(CURDIR)/scripts/axe-web.sh:/axe-web.sh:ro" \
 	  $(AXE_IMAGE) /axe-web.sh
+
+# The web fixture with a Mailpit outbox (deploy/sandbox/compose.yaml): the app
+# at http://localhost:8101, every approved mail at http://localhost:8025.
+sandbox: webfixture
+	docker compose -f deploy/sandbox/compose.yaml up -d --wait
+
+sandbox-down:
+	docker compose -f deploy/sandbox/compose.yaml down -v

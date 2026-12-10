@@ -304,7 +304,23 @@ func TestTheFakeProviderRejectsAVerifierThatDoesNotMatchTheChallenge(t *testing.
 // call, and listed as sent with its recipients and subject.
 func TestAnApprovedMailIsDeliveredToTheFakeMailbox(t *testing.T) {
 	f := newServer(t, Options{Providers: "google", Corpus: "empty", Enrolled: true})
-	r := call(t, f, http.MethodPost, "/__fixture/mail", mailIn{Account: "acct-sending", To: []string{"lee@elsewhere.example"}, Subject: "Fixture send", Body: "Hello."})
+	id := mailAndApprove(t, f, mailIn{Account: "acct-sending", To: []string{"lee@elsewhere.example"}, Subject: "Fixture send", Body: "Hello."})
+	if r := call(t, f, http.MethodPost, "/__fixture/send-status?id="+id, nil); r.Code != http.StatusOK || !strings.Contains(r.Body, `"sent"`) {
+		t.Fatalf("send-status = %d %s", r.Code, r.Body)
+	}
+	var sent []sentMail
+	_ = json.Unmarshal([]byte(call(t, f, http.MethodGet, "/__fixture/sent", nil).Body), &sent)
+	want := []sentMail{{AccountID: "acct-sending", From: "dana@gmail.example", To: []string{"lee@elsewhere.example"}, Subject: "Fixture send"}}
+	if len(sent) != 1 || sent[0].AccountID != want[0].AccountID || sent[0].Subject != want[0].Subject || strings.Join(sent[0].To, ",") != "lee@elsewhere.example" || !strings.Contains(sent[0].From, "dana@gmail.example") {
+		t.Fatalf("sent = %+v, want %+v", sent, want)
+	}
+}
+
+// mailAndApprove requests a send through /__fixture/mail, checks nothing is
+// delivered yet, and approves it. It returns the request id.
+func mailAndApprove(t *testing.T, f *Server, in mailIn) string {
+	t.Helper()
+	r := call(t, f, http.MethodPost, "/__fixture/mail", in)
 	if r.Code != http.StatusOK {
 		t.Fatalf("mail = %d %s", r.Code, r.Body)
 	}
@@ -319,13 +335,5 @@ func TestAnApprovedMailIsDeliveredToTheFakeMailbox(t *testing.T) {
 	if r := call(t, f, http.MethodPost, "/__fixture/decide?id="+id+"&action=approve", nil); r.Code != http.StatusNoContent {
 		t.Fatalf("decide = %d %s", r.Code, r.Body)
 	}
-	if r := call(t, f, http.MethodPost, "/__fixture/send-status?id="+id, nil); r.Code != http.StatusOK || !strings.Contains(r.Body, `"sent"`) {
-		t.Fatalf("send-status = %d %s", r.Code, r.Body)
-	}
-	var sent []sentMail
-	_ = json.Unmarshal([]byte(call(t, f, http.MethodGet, "/__fixture/sent", nil).Body), &sent)
-	want := []sentMail{{AccountID: "acct-sending", From: "dana@gmail.example", To: []string{"lee@elsewhere.example"}, Subject: "Fixture send"}}
-	if len(sent) != 1 || sent[0].AccountID != want[0].AccountID || sent[0].Subject != want[0].Subject || strings.Join(sent[0].To, ",") != "lee@elsewhere.example" || !strings.Contains(sent[0].From, "dana@gmail.example") {
-		t.Fatalf("sent = %+v, want %+v", sent, want)
-	}
+	return id
 }
