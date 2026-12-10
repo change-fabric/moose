@@ -189,6 +189,21 @@ func (f *Server) writeInfo(w http.ResponseWriter) {
 	_ = json.NewEncoder(w).Encode(f.stack().info(f.commit))
 }
 
+// checkOrigin refuses any origin but a local one. The fixture holds a
+// software passkey and unauthenticated control routes, so it must never be
+// served where a real browser or real account could reach it.
+func checkOrigin(origin string) error {
+	u, err := url.Parse(origin)
+	if err != nil {
+		return err
+	}
+	h := strings.ToLower(u.Hostname())
+	if h == "localhost" || h == "127.0.0.1" || h == "::1" || strings.HasSuffix(h, ".localhost") || strings.HasSuffix(h, ".test") {
+		return nil
+	}
+	return fmt.Errorf("fixture: origin %q is not local (localhost, a loopback address, *.localhost or *.test)", origin)
+}
+
 func main() {
 	listen := flag.String("listen", "127.0.0.1:8101", "address to serve on")
 	originFlag := flag.String("origin", "", "public origin; default http://localhost:<port>")
@@ -203,7 +218,7 @@ func main() {
 	if origin == "" {
 		origin = "http://localhost:" + port
 	}
-	if _, err := url.Parse(origin); err != nil {
+	if err := checkOrigin(origin); err != nil {
 		log.Fatal(err)
 	}
 	f := &Server{origin: origin, commit: os.Getenv("MOOSE_FIXTURE_COMMIT")}

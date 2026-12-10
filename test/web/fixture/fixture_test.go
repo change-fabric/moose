@@ -251,3 +251,16 @@ func TestLargeCorpusHolds600DecidedRequestsSpreadOverTime(t *testing.T) {
 		t.Fatalf("paged %d history items, want 600", seen)
 	}
 }
+
+func TestTheFixtureRefusesANonLocalOrigin(t *testing.T) {
+	for _, o := range []string{"http://localhost:8101", "http://127.0.0.1:8101", "http://[::1]:8101", "https://moose.sandbox.test", "http://app.localhost:9000"} {
+		if err := checkOrigin(o); err != nil {
+			t.Errorf("checkOrigin(%q) = %v, want nil", o, err)
+		}
+	}
+	for _, o := range []string{"https://moose.changefabric.org", "https://localhost.changefabric.org", "http://10.0.0.5:8101", "https://test.example.com", "http://evil.test.example"} {
+		if checkOrigin(o) == nil {
+			t.Errorf("checkOrigin(%q) = nil, want a refusal", o)
+		}
+	}
+}
