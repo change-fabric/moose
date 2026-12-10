@@ -187,3 +187,35 @@ func TestEnableIsRefusedAtApplyWhenTheCalendarGrantWasWithdrawn(t *testing.T) {
 		t.Fatalf("applied=%v err=%v", applied, err)
 	}
 }
+
+// Same race as sendflow's: two appliers that both passed the claim both finish,
+// and the audit says "enabled" once.
+func TestTwoAppliersOfOneEnableAuditOnce(t *testing.T) {
+	r := newRig(t, true)
+	a := r.disabledAccount()
+	res, _ := r.svc.RequestEnable(ctx, a, a.Address)
+	r.ap.Approve(res.RequestID)
+	if _, applied, err := r.svc.ApplyEnable(ctx, a); err != nil || !applied {
+		t.Fatalf("first apply: %v %v", err, applied)
+	}
+	if _, err := r.st.TransitionApproval(ctx, res.RequestID, []string{store.ApprovalConsumed}, store.ApprovalApproved, false); err != nil {
+		t.Fatal(err)
+	}
+	r.clk.Advance(time.Second) // a distinct audit time, so a second row would not overwrite the first
+	if _, applied, err := r.svc.ApplyEnable(ctx, a); err != nil || !applied {
+		t.Fatalf("second apply: %v %v", err, applied)
+	}
+	evs, err := r.st.ListAudit(ctx, a.Owner, time.Time{}, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, e := range evs {
+		if e.Tool == "calendar_account_enable_invites" && e.Detail == "enabled" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("%d enabled audit rows, want 1", n)
+	}
+}

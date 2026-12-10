@@ -253,3 +253,37 @@ func asErr(err error, target **sendflow.Error) bool {
 	}
 	return ok
 }
+
+// Two appliers that both passed the claim (a page load and a tool call) both
+// finish, because consume is idempotent for one claimant. The account ends on
+// either way; the audit must still say "enabled" once.
+func TestTwoAppliersOfOneEnableAuditOnce(t *testing.T) {
+	r := newRig(t, true)
+	a := r.offAccount()
+	res, _ := r.svc.RequestEnable(ctx, a, a.Address)
+	r.ap.Approve(res.RequestID)
+	if _, applied, err := r.svc.ApplyEnable(ctx, a); err != nil || !applied {
+		t.Fatalf("first apply: %v %v", err, applied)
+	}
+	// The second applier read the approval as claimed before the first marked it consumed.
+	if _, err := r.st.TransitionApproval(ctx, res.RequestID, []string{store.ApprovalConsumed}, store.ApprovalApproved, false); err != nil {
+		t.Fatal(err)
+	}
+	r.clk.Advance(time.Second) // a distinct audit time, so a second row would not overwrite the first
+	if _, applied, err := r.svc.ApplyEnable(ctx, a); err != nil || !applied {
+		t.Fatalf("second apply: %v %v", err, applied)
+	}
+	evs, err := r.st.ListAudit(ctx, a.Owner, time.Time{}, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, e := range evs {
+		if e.Tool == "email_account_enable_send" && e.Detail == "enabled" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("%d enabled audit rows, want 1", n)
+	}
+}
