@@ -19,6 +19,9 @@
 //	decide?id=&action=                   decide a request out of band
 //	outcome?id=&state=&seq=&trust=       report a ledger outcome; trust is addr:result pairs, comma separated
 //	oauth/next?provider=&address=&deny=  who the fake provider signs in as next, or that it declines
+//	mail                                 draft a message (JSON account, to, subject, body) and request its send
+//	send-status?id=                      run the status call that dispatches an approved send
+//	GET sent                             what the fake mailboxes delivered (JSON)
 //	GET oauth/{provider}/authorize, POST oauth/{provider}/token: the fake provider the connect flow uses
 package main
 
@@ -95,6 +98,7 @@ func (f *Server) Handler() http.Handler {
 		f.writeInfo(w)
 	})
 	f.oauth.routes(mux)
+	f.sendRoutes(mux)
 	mux.HandleFunc("GET /__fixture/info", func(w http.ResponseWriter, _ *http.Request) { f.writeInfo(w) })
 	mux.HandleFunc("GET /__fixture/session", func(w http.ResponseWriter, r *http.Request) {
 		s := f.stack()

@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"golang.org/x/oauth2"
+
+	"github.com/change-fabric/moose/internal/email/sendflow"
 )
 
 const testOrigin = "http://localhost:8199"
@@ -294,5 +296,36 @@ func TestTheFakeProviderRejectsAVerifierThatDoesNotMatchTheChallenge(t *testing.
 		if res.StatusCode != tc.want {
 			t.Errorf("token with verifier %q = %d, want %d", tc.verifier, res.StatusCode, tc.want)
 		}
+	}
+}
+
+// An approved mail goes through the real send engine to the account's fake
+// mailbox: requested, approved with a signed receipt, dispatched by the status
+// call, and listed as sent with its recipients and subject.
+func TestAnApprovedMailIsDeliveredToTheFakeMailbox(t *testing.T) {
+	f := newServer(t, Options{Providers: "google", Corpus: "empty", Enrolled: true})
+	r := call(t, f, http.MethodPost, "/__fixture/mail", mailIn{Account: "acct-sending", To: []string{"lee@elsewhere.example"}, Subject: "Fixture send", Body: "Hello."})
+	if r.Code != http.StatusOK {
+		t.Fatalf("mail = %d %s", r.Code, r.Body)
+	}
+	var out sendflow.RequestOut
+	if err := json.Unmarshal([]byte(r.Body), &out); err != nil || len(out.Items) != 1 {
+		t.Fatalf("mail answered %s", r.Body)
+	}
+	id := out.Items[0].RequestID
+	if got := call(t, f, http.MethodGet, "/__fixture/sent", nil).Body; strings.TrimSpace(got) != "[]" {
+		t.Fatalf("sent before approval: %s", got)
+	}
+	if r := call(t, f, http.MethodPost, "/__fixture/decide?id="+id+"&action=approve", nil); r.Code != http.StatusNoContent {
+		t.Fatalf("decide = %d %s", r.Code, r.Body)
+	}
+	if r := call(t, f, http.MethodPost, "/__fixture/send-status?id="+id, nil); r.Code != http.StatusOK || !strings.Contains(r.Body, `"sent"`) {
+		t.Fatalf("send-status = %d %s", r.Code, r.Body)
+	}
+	var sent []sentMail
+	_ = json.Unmarshal([]byte(call(t, f, http.MethodGet, "/__fixture/sent", nil).Body), &sent)
+	want := []sentMail{{AccountID: "acct-sending", From: "dana@gmail.example", To: []string{"lee@elsewhere.example"}, Subject: "Fixture send"}}
+	if len(sent) != 1 || sent[0].AccountID != want[0].AccountID || sent[0].Subject != want[0].Subject || strings.Join(sent[0].To, ",") != "lee@elsewhere.example" || !strings.Contains(sent[0].From, "dana@gmail.example") {
+		t.Fatalf("sent = %+v, want %+v", sent, want)
 	}
 }
