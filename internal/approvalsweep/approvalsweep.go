@@ -1,0 +1,153 @@
+// Package approvalsweep applies approved invite enables and contact trust
+// batches without the agent. Both used to take effect only when an agent
+// called back (a calendar tool, contacts_status), so an owner who approved
+// after the agent had gone saw Approved and no change (#125, #126).
+//
+// The sweeper Lambda runs Sweep on its tick. It lists the approvals marked at
+// creation (store.SweptKind), applies each through the same code the agent's
+// call uses, and drops the marker once the approval is settled.
+package approvalsweep
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"time"
+
+	"github.com/change-fabric/moose/internal/accounts/store"
+	"github.com/change-fabric/moose/internal/email/sendflow"
+)
+
+// InviteEnabler is inviteflow.Service's apply of an approved invite enable.
+type InviteEnabler interface {
+	ApplyEnable(ctx context.Context, a store.Account) (store.Account, bool, error)
+}
+
+// TrustApplier is sendflow.Service's apply of an approved contact trust
+// batch, the same call contacts_status makes.
+type TrustApplier interface {
+	ContactsStatus(ctx context.Context, owner, requestID string) (sendflow.ContactsStatusOut, error)
+}
+
+// Sweeper applies the marked approvals.
+type Sweeper struct {
+	store   store.Store
+	invites InviteEnabler
+	trust   TrustApplier
+	log     *slog.Logger
+}
+
+func New(st store.Store, invites InviteEnabler, trust TrustApplier, log *slog.Logger) *Sweeper {
+	return &Sweeper{store: st, invites: invites, trust: trust, log: log}
+}
+
+// Report counts what one Sweep did.
+type Report struct {
+	Examined int `json:"examined"`
+	Applied  int `json:"applied"`
+	Settled  int `json:"settled"` // markers dropped: applied, denied, expired or gone
+	Waiting  int `json:"waiting"` // still pending at the approver
+	Errors   int `json:"errors"`
+}
+
+// Reserve is how much of the context's time Sweep leaves for the steps after
+// it (the outbox push): it starts no approval once less than this remains.
+// It matches sendflow.DefaultSweepReserve.
+const Reserve = 60 * time.Second
+
+// Sweep makes one pass. A failed item is logged and counted, and its marker
+// stays for the next tick; only a failed listing fails the pass. It stops
+// early inside the reserve, leaving the rest for the next tick.
+func (s *Sweeper) Sweep(ctx context.Context) (Report, error) {
+	var rep Report
+	ids, err := s.store.ListApprovalSweep(ctx)
+	if err != nil {
+		return rep, err
+	}
+	for _, id := range ids {
+		if d, ok := ctx.Deadline(); ctx.Err() != nil || ok && time.Until(d) < Reserve {
+			break
+		}
+		rep.Examined++
+		applied, err := s.one(ctx, id)
+		if err != nil {
+			rep.Errors++
+			s.log.Warn("approval sweep", "request", id, "err", err.Error())
+			continue
+		}
+		if applied {
+			rep.Applied++
+		}
+		settled, err := s.settled(ctx, id)
+		if err != nil {
+			rep.Errors++
+			s.log.Warn("approval sweep: reread", "request", id, "err", err.Error())
+			continue
+		}
+		if !settled {
+			rep.Waiting++
+			continue
+		}
+		if err := s.store.DropApprovalSweep(ctx, id); err != nil {
+			rep.Errors++
+			s.log.Warn("approval sweep: drop marker", "request", id, "err", err.Error())
+			continue
+		}
+		rep.Settled++
+	}
+	return rep, nil
+}
+
+// one applies the approval if it is approved, and reports whether this call
+// applied it. An approval already settled, or gone, is left to settled.
+func (s *Sweeper) one(ctx context.Context, id string) (bool, error) {
+	ap, err := s.store.GetApproval(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if done(ap.Status) {
+		return false, nil
+	}
+	switch ap.Kind {
+	case store.KindAccountInviteEnable:
+		a, err := s.store.GetAccount(ctx, ap.Owner, ap.AccountID)
+		if err != nil {
+			return false, err
+		}
+		if a.InviteEnabled {
+			// Already on: the owner has what was asked. Close the request so
+			// the marker can go; the approval itself expires unused.
+			_, err := s.store.TransitionApproval(ctx, ap.ID, []string{store.ApprovalPending}, store.ApprovalExpired, true)
+			if errors.Is(err, store.ErrInvalidTransition) {
+				err = nil
+			}
+			return false, err
+		}
+		_, applied, err := s.invites.ApplyEnable(ctx, a)
+		return applied, err
+	case store.KindContactTrustBatch:
+		out, err := s.trust.ContactsStatus(ctx, ap.Owner, ap.ID)
+		return err == nil && out.Status == sendflow.ContactsApplied, err
+	default:
+		return false, nil // not a swept kind: settled drops the marker
+	}
+}
+
+// settled reports whether the approval needs no more sweeping.
+func (s *Sweeper) settled(ctx context.Context, id string) (bool, error) {
+	ap, err := s.store.GetApproval(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return done(ap.Status) || !store.SweptKind(ap.Kind), nil
+}
+
+func done(status string) bool {
+	return status == store.ApprovalConsumed || status == store.ApprovalDenied || status == store.ApprovalExpired
+}

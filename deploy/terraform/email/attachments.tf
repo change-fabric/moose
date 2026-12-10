@@ -194,6 +194,10 @@ module "sweeper" {
     MOOSE_DYNAMO_TABLE              = aws_dynamodb_table.email.name
     MOOSE_EMAIL_BASE_URL            = local.origin
     MOOSE_EMAIL_APPROVER_SECRET_ARN = aws_secretsmanager_secret.service_hmac.arn
+    # The approval step verifies receipts as moose-email does: same rp id,
+    # same public key. The sweeper gets no kms:Sign or kms:Decrypt.
+    MOOSE_EMAIL_RP_ID              = var.domain_name
+    MOOSE_EMAIL_RECEIPT_PUBLIC_KEY = data.aws_kms_public_key.receipt.public_key_pem
   }
 }
 

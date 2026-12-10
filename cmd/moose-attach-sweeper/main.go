@@ -15,6 +15,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/change-fabric/moose/internal/approvalsweep"
+	"github.com/change-fabric/moose/internal/calendar/inviteflow"
 	"log/slog"
 	"os"
 	"time"
@@ -57,9 +59,11 @@ func main() {
 		if err != nil {
 			return err
 		}
-		ob, oerr := openOutboxSweeper(ctx, log)
+		svc, verr := openService(ctx)
+		ob, oerr := openOutboxSweeper(svc, verr, log)
+		as, aerr := openApprovalSweeper(svc, verr, log)
 		ss, serr := openSendSweeper(ctx, log, loadDefaultAWS)
-		return invoke(ctx, log, st, steps{send: ss, sendErr: serr, outbox: ob, outboxErr: oerr})
+		return invoke(ctx, log, st, steps{send: ss, sendErr: serr, approvals: as, approvalsErr: aerr, outbox: ob, outboxErr: oerr})
 	}
 	if os.Getenv("AWS_LAMBDA_RUNTIME_API") != "" {
 		lambda.Start(handler)
@@ -74,17 +78,20 @@ func main() {
 // steps are the optional sweeps of one invocation, with the errors met
 // building them.
 type steps struct {
-	send      sendSweeper
-	sendErr   error
-	outbox    outboxSweeper
-	outboxErr error
+	send         sendSweeper
+	sendErr      error
+	approvals    approvalSweeper
+	approvalsErr error
+	outbox       outboxSweeper
+	outboxErr    error
 }
 
-// invoke is one Lambda invocation once its dependencies are built. Sends run
-// before the outbox, so trust results that recovery records are pushed in the
-// same run. Every step runs even when an earlier one failed.
+// invoke is one Lambda invocation once its dependencies are built. Sends and
+// approvals run before the outbox, so the outcomes they record are pushed in
+// the same run. Every step runs even when an earlier one failed.
 func invoke(ctx context.Context, log *slog.Logger, st attach.Store, s steps) error {
-	return errors.Join(run(ctx, log, st, time.Now), s.sendErr, runSends(ctx, log, s.send), s.outboxErr, runOutbox(ctx, log, s.outbox))
+	return errors.Join(run(ctx, log, st, time.Now), s.sendErr, runSends(ctx, log, s.send),
+		s.approvalsErr, runApprovals(ctx, log, s.approvals), s.outboxErr, runOutbox(ctx, log, s.outbox))
 }
 
 func openStore(ctx context.Context, bucket string) (attach.Store, error) {
@@ -168,17 +175,24 @@ type outboxSweeper interface {
 	Sweep(ctx context.Context) (outbox.Report, error)
 }
 
-// openOutboxSweeper builds the outbox step from the environment moose-email
-// uses: the email table, the public base URL and the approver secret. It
-// returns nil without error when none is set, as in a local run; a partial
-// setting is an error so a misconfigured sweeper is not silent.
-func openOutboxSweeper(ctx context.Context, log *slog.Logger) (outboxSweeper, error) {
+// service is what the outbox and approval steps share: the email table and
+// the approver client.
+type service struct {
+	store    store.Store
+	approver *api.Client
+}
+
+// openService builds it from the environment moose-email uses: the email
+// table, the public base URL and the approver secret. It returns nil without
+// error when none is set, as in a local run; a partial setting is an error so
+// a misconfigured sweeper is not silent.
+func openService(ctx context.Context) (*service, error) {
 	table, base, arn := os.Getenv("MOOSE_DYNAMO_TABLE"), os.Getenv("MOOSE_EMAIL_BASE_URL"), os.Getenv("MOOSE_EMAIL_APPROVER_SECRET_ARN")
 	if table == "" && base == "" && arn == "" {
 		return nil, nil
 	}
 	if table == "" || base == "" || arn == "" {
-		return nil, errors.New("the outbox step needs MOOSE_DYNAMO_TABLE, MOOSE_EMAIL_BASE_URL and MOOSE_EMAIL_APPROVER_SECRET_ARN together")
+		return nil, errors.New("the outbox and approval steps need MOOSE_DYNAMO_TABLE, MOOSE_EMAIL_BASE_URL and MOOSE_EMAIL_APPROVER_SECRET_ARN together")
 	}
 	cfg, err := awsconfig.LoadDefaultConfig(ctx)
 	if err != nil {
@@ -197,8 +211,60 @@ func openOutboxSweeper(ctx context.Context, log *slog.Logger) (outboxSweeper, er
 	default:
 		return nil, errors.New("approver secret has no value")
 	}
-	st := emaildynamo.NewStore(dynamodb.NewFromConfig(cfg), table)
-	return &outbox.Runner{Store: st, Push: &api.Client{BaseURL: base, Secret: secret}, Log: log}, nil
+	return &service{store: emaildynamo.NewStore(dynamodb.NewFromConfig(cfg), table), approver: &api.Client{BaseURL: base, Secret: secret}}, nil
+}
+
+// openOutboxSweeper builds the outcome push step over svc.
+func openOutboxSweeper(svc *service, err error, log *slog.Logger) (outboxSweeper, error) {
+	if err != nil || svc == nil {
+		return nil, err
+	}
+	return &outbox.Runner{Store: svc.store, Push: svc.approver, Log: log}, nil
+}
+
+// approvalSweeper applies approved invite enables and contact trust batches
+// that no agent came back for (approvalsweep.Sweeper implements it).
+type approvalSweeper interface {
+	Sweep(ctx context.Context) (approvalsweep.Report, error)
+}
+
+// openApprovalSweeper builds the approval step over svc. It verifies receipts
+// as moose-email does, so it needs the same MOOSE_EMAIL_RP_ID and
+// MOOSE_EMAIL_RECEIPT_PUBLIC_KEY; with neither set the step is off, and with
+// one alone it is an error. Its error is reported once, by the outbox step,
+// when svc itself failed.
+func openApprovalSweeper(svc *service, err error, log *slog.Logger) (approvalSweeper, error) {
+	rpID, key := os.Getenv("MOOSE_EMAIL_RP_ID"), os.Getenv("MOOSE_EMAIL_RECEIPT_PUBLIC_KEY")
+	if err != nil || svc == nil || (rpID == "" && key == "") {
+		return nil, nil
+	}
+	if rpID == "" || key == "" {
+		return nil, errors.New("the approval step needs MOOSE_EMAIL_RP_ID and MOOSE_EMAIL_RECEIPT_PUBLIC_KEY together")
+	}
+	return newApprovalSweeper(svc.store, svc.approver, []byte(key), rpID, log), nil
+}
+
+// newApprovalSweeper wires the invite and contact services the agent's calls
+// use, over st and the approver alone: no provider, no sealer.
+func newApprovalSweeper(st store.Store, ap inviteflow.Approver, receiptKey []byte, rpID string, log *slog.Logger) approvalSweeper {
+	return approvalsweep.New(st,
+		&inviteflow.Service{Store: st, Approver: ap, ReceiptKey: receiptKey, RPID: rpID, Log: log},
+		&sendflow.Service{Store: st, Approver: ap, ReceiptKey: receiptKey, RPID: rpID, Log: log},
+		log)
+}
+
+// runApprovals runs the approval step once. A nil sweeper is not an error.
+func runApprovals(ctx context.Context, log *slog.Logger, sw approvalSweeper) error {
+	if sw == nil {
+		return nil
+	}
+	rep, err := sw.Sweep(ctx)
+	log.Info(name+" swept approvals", "examined", rep.Examined, "applied", rep.Applied, "settled", rep.Settled,
+		"waiting", rep.Waiting, "errors", rep.Errors)
+	if err != nil {
+		return errors.Join(errors.New("approval sweep incomplete"), err)
+	}
+	return nil
 }
 
 // runOutbox runs the outbox step once. A nil sweeper is not an error.
