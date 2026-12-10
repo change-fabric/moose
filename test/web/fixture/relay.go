@@ -50,9 +50,14 @@ func (p relayProvider) SendDraft(ctx context.Context, raw []byte, threadID strin
 	if err != nil {
 		return res, err
 	}
-	sent := p.SentMessages()
-	if err := relay(p.addr, sent[len(sent)-1].Raw); err != nil {
-		p.log.Warn("fixture: smtp relay", "err", err.Error())
+	// Another send may have landed since; relay this call's own message.
+	for _, m := range p.SentMessages() {
+		if m.Result.MessageID == res.MessageID {
+			if err := relay(p.addr, m.Raw); err != nil {
+				p.log.Warn("fixture: smtp relay", "err", err.Error())
+			}
+			break
+		}
 	}
 	return res, nil
 }

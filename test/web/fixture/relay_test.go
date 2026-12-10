@@ -2,11 +2,16 @@ package main
 
 import (
 	"bufio"
+	"context"
+	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/change-fabric/moose/internal/email/fake"
 )
 
 func TestTheRelayRefusesANonLocalSMTPHost(t *testing.T) {
@@ -118,5 +123,30 @@ func TestAnApprovedMailIsRelayedToTheLocalSMTPServer(t *testing.T) {
 	defer sink.mu.Unlock()
 	if strings.Join(sink.rcpt, ",") != "lee@elsewhere.example" || !strings.Contains(sink.data, "Subject: Relayed") {
 		t.Fatalf("relayed rcpt %v, data %.200q", sink.rcpt, sink.data)
+	}
+}
+
+// Two sends on one account, the second landing between the first's delivery
+// and its relay: each message is relayed once.
+func TestEachSendRelaysItsOwnMessage(t *testing.T) {
+	addr, sink := startSink(t)
+	fp := fake.New()
+	p := relayProvider{Provider: fp, addr: addr, log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	msg := func(subject string) []byte {
+		return []byte("From: a@b.example\r\nTo: c@d.example\r\nSubject: " + subject + "\r\n\r\nx\r\n")
+	}
+	fp.SendHook = func() {
+		fp.SendHook = nil
+		if _, err := fp.SendDraft(context.Background(), msg("second"), ""); err != nil {
+			t.Error(err)
+		}
+	}
+	if _, err := p.SendDraft(context.Background(), msg("first"), ""); err != nil {
+		t.Fatal(err)
+	}
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	if !strings.Contains(sink.data, "Subject: first") {
+		t.Fatalf("relayed %.120q, want the first send's own message", sink.data)
 	}
 }
