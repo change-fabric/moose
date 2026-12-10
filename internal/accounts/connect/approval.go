@@ -111,22 +111,14 @@ func sendEnablePreview(ctx context.Context, st store.Store, a store.Account) map
 func isDuplicate(err error) bool { return errors.Is(err, store.ErrConflict) }
 
 // applyEnables applies any approved Enable sending request before the accounts
-// render. Only an account with sending off and a pending or approved request in
-// the store costs an approver call. An error leaves the row as it was.
+// render. ApplyEnable reads the account's requests once and calls the approver
+// only for one still open. An error leaves the row as it was.
 func (s *Server) applyEnables(ctx context.Context, accts []store.Account) {
 	if s.d.Enables == nil {
 		return
 	}
 	for i, a := range accts {
 		if a.SendEnabled {
-			continue
-		}
-		open, err := hasOpenEnable(ctx, s.d.Store, a)
-		if err != nil {
-			s.d.Log.Warn("connect: find send enable requests", "account", a.ID, "err", err.Error())
-			continue
-		}
-		if !open {
 			continue
 		}
 		got, _, err := s.d.Enables.ApplyEnable(ctx, a)
@@ -136,17 +128,4 @@ func (s *Server) applyEnables(ctx context.Context, accts []store.Account) {
 		}
 		accts[i] = got
 	}
-}
-
-func hasOpenEnable(ctx context.Context, st store.Store, a store.Account) (bool, error) {
-	aps, err := st.FindApprovals(ctx, store.KindAccountSendEnable, a.ID)
-	if err != nil {
-		return false, err
-	}
-	for _, ap := range aps {
-		if ap.Owner == a.Owner && (ap.Status == store.ApprovalPending || ap.Status == store.ApprovalApproved) {
-			return true, nil
-		}
-	}
-	return false, nil
 }

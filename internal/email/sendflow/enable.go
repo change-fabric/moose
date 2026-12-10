@@ -161,7 +161,12 @@ func (s *Service) finishEnable(ctx context.Context, ap store.Approval, a store.A
 	if _, err := s.Store.TransitionApproval(ctx, ap.ID, []string{store.ApprovalApproved, store.ApprovalPending}, store.ApprovalConsumed, false); err != nil {
 		s.logf("mark enable consumed", "err", err.Error())
 	}
-	s.audit(ctx, fresh, "email_account_enable_send", ap.ID, nil, "", "enabled")
+	// Two appliers can both finish (the consume is idempotent for one
+	// claimant), so the audit is keyed on the approval to log it once.
+	ev := store.AuditEvent{At: s.now(), Owner: fresh.Owner, RequestID: ap.ID, AccountID: fresh.ID, Tool: "email_account_enable_send", ApprovalID: ap.ID, Detail: "enabled"}
+	if err := s.Store.AppendAuditOnce(ctx, ev, ap.ID+"#enabled"); err != nil && !errors.Is(err, store.ErrConflict) {
+		s.logf("audit", "err", err.Error())
+	}
 	return fresh, true, nil
 }
 
