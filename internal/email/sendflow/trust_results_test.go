@@ -812,6 +812,31 @@ func TestATransientPostSendFailureKeepsRetryingUntilItIsTooOld(t *testing.T) {
 	}
 }
 
+// The expiry window is exactly seven days from the send: a transient failure
+// one second short of it is retried, and at it the work is abandoned. The
+// literal pins the window, so changing PostSendMaxAge fails here.
+func TestPostSendWorkExpiresSevenDaysAfterTheSend(t *testing.T) {
+	r := newRig(t, true)
+	id := r.crashedSend("a@x.org")
+	row := r.row(id)
+	sent := row.SentAt
+	if sent.IsZero() {
+		sent = row.Updated
+	}
+	deadline := sent.Add(7 * 24 * time.Hour)
+	r.svc.Store = approvalAs{Store: r.st, id: id, err: errors.New("store down")}
+	r.clk.Advance(deadline.Add(-time.Second).Sub(r.clk.Now()))
+	rep, err := r.svc.SweepSends(ctx)
+	if err == nil || rep.Abandoned != 0 || !r.indexed(id) || !r.row(id).PostSendPending {
+		t.Fatalf("sweep a second before seven days = %+v %v, want a retry", rep, err)
+	}
+	r.clk.Advance(time.Second)
+	rep, err = r.svc.SweepSends(ctx)
+	if err != nil || rep.Abandoned != 1 || r.indexed(id) || r.abandonAudits(id, "expired") != 1 {
+		t.Fatalf("sweep at seven days = %+v %v, want the work abandoned as expired", rep, err)
+	}
+}
+
 func TestATransientPostSendFailureFinishesOnceItClears(t *testing.T) {
 	r := newRig(t, true)
 	id := r.crashedSend("a@x.org")
