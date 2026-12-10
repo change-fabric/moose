@@ -226,3 +226,55 @@ resource "aws_lambda_permission" "approver_sweep" {
   principal     = "events.amazonaws.com"
   source_arn    = aws_cloudwatch_event_rule.approver_sweep.arn
 }
+
+# ---- staged Microsoft sends (only when microsoft_enabled) ----
+#
+# Reconciling a staged Microsoft send needs a provider: the data key that opens
+# stored tokens and the Microsoft secret. moose-email already holds both, so
+# this schedule invokes it (a scheduled event runs the staged-send sweep, not
+# HTTP) and no role gains a grant. The sweeper Lambda still skips these rows.
+# cmd/moose-email/schedule_tf_test.go checks every resource here is counted on
+# var.microsoft_enabled.
+resource "aws_cloudwatch_event_rule" "email_staged_sweep" {
+  count = var.microsoft_enabled ? 1 : 0
+
+  name                = "${local.email_name}-staged-sweep"
+  description         = "Reconcile staged Microsoft sends"
+  schedule_expression = "rate(15 minutes)"
+}
+
+resource "aws_cloudwatch_event_target" "email_staged_sweep" {
+  count = var.microsoft_enabled ? 1 : 0
+
+  rule = aws_cloudwatch_event_rule.email_staged_sweep[0].name
+  arn  = module.email.function_arn
+}
+
+resource "aws_lambda_permission" "email_staged_sweep" {
+  count = var.microsoft_enabled ? 1 : 0
+
+  statement_id  = "AllowStagedSweepSchedule"
+  action        = "lambda:InvokeFunction"
+  function_name = module.email.function_name
+  principal     = "events.amazonaws.com"
+  source_arn    = aws_cloudwatch_event_rule.email_staged_sweep[0].arn
+}
+
+# A staged row the scheduled sweep skipped (account missing or disabled) stays
+# staged until someone looks. A failed run shows in the email Errors alarm.
+resource "aws_cloudwatch_metric_alarm" "staged_sends_skipped" {
+  count = var.microsoft_enabled ? 1 : 0
+
+  alarm_name          = "${local.email_name}-staged-sends-skipped"
+  alarm_description   = "The scheduled staged-send sweep skipped a row: its account is missing or disabled. Check the account, then run moose-email sweep-sends."
+  namespace           = "Moose/Sends"
+  metric_name         = "StagedSendsSkipped"
+  statistic           = "Maximum"
+  period              = 900
+  evaluation_periods  = 1
+  threshold           = 0
+  comparison_operator = "GreaterThanThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
+}
