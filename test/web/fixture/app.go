@@ -21,7 +21,6 @@ import (
 	"github.com/go-webauthn/webauthn/protocol"
 
 	"github.com/change-fabric/moose/internal/accounts/connect"
-	"github.com/change-fabric/moose/internal/accounts/connect/connecttest"
 	"github.com/change-fabric/moose/internal/accounts/envelope"
 	estore "github.com/change-fabric/moose/internal/accounts/store"
 	"github.com/change-fabric/moose/internal/accounts/store/sqlite"
@@ -173,9 +172,9 @@ func newStack(opts Options, origin string) (*stack, error) {
 	apiSrv := (&api.Server{Store: s.apprSt, Owner: owner, BaseURL: origin, Secret: s.secret, Now: s.clk.Now}).Handler()
 	s.client = &api.Client{BaseURL: origin, Secret: s.secret, Now: s.clk.Now, HTTP: &http.Client{Transport: handlerTransport{apiSrv}}}
 
-	adapters := []connect.Adapter{connecttest.Google("pat@example.com")}
+	adapters := []connect.Adapter{fakeGoogle(origin)}
 	if opts.Providers == "google,microsoft" {
-		adapters = append(adapters, connecttest.NewMicrosoft(connect.Profile{Address: "pat@contoso.example", ProviderUID: msWorkUID}))
+		adapters = append(adapters, newFakeMicrosoft(origin))
 	}
 	cs, err := connect.New(connect.Deps{
 		Store: s.emailSt, Seal: seal, Adapters: adapters, BaseURL: origin, InsecureCookies: true,

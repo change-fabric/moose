@@ -18,6 +18,8 @@
 //	request                              create a pending request now; "to" lists recipients, each a trust change
 //	decide?id=&action=                   decide a request out of band
 //	outcome?id=&state=&seq=&trust=       report a ledger outcome; trust is addr:result pairs, comma separated
+//	oauth/next?provider=&address=&deny=  who the fake provider signs in as next, or that it declines
+//	GET oauth/{provider}/authorize, POST oauth/{provider}/token: the fake provider the connect flow uses
 package main
 
 import (
@@ -41,6 +43,7 @@ import (
 
 // Server holds the current stack and swaps it on reset.
 type Server struct {
+	oauth  fakeProvider
 	origin string
 	commit string
 	mu     sync.RWMutex
@@ -91,6 +94,7 @@ func (f *Server) Handler() http.Handler {
 		}
 		f.writeInfo(w)
 	})
+	f.oauth.routes(mux)
 	mux.HandleFunc("GET /__fixture/info", func(w http.ResponseWriter, _ *http.Request) { f.writeInfo(w) })
 	mux.HandleFunc("GET /__fixture/session", func(w http.ResponseWriter, r *http.Request) {
 		s := f.stack()
