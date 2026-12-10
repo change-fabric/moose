@@ -1,0 +1,44 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "TableGetItem",
+      "Effect": "Allow",
+      "Action": "dynamodb:GetItem",
+      "Resource": "${table_arn}",
+      "Condition": {
+        "ForAllValues:StringLike": {
+          "dynamodb:LeadingKeys": ["ACCT#*", "APPR#*", "CBATCH#*", "OUTBOX#*", "OWNER#*", "SEND#*"]
+        }
+      }
+    },
+    {
+      "Sid": "TablePutItem",
+      "Effect": "Allow",
+      "Action": "dynamodb:PutItem",
+      "Resource": "${table_arn}",
+      "Condition": {
+        "ForAllValues:StringLike": {
+          "dynamodb:LeadingKeys": ["ACCT#*", "APPR#*", "AUDIT#*", "AUDITONCE#*", "CBATCH#*", "OUTBOX#*", "SEND#*"]
+        }
+      }
+    },
+    {
+      "Sid": "TableDeleteItem",
+      "Effect": "Allow",
+      "Action": "dynamodb:DeleteItem",
+      "Resource": "${table_arn}",
+      "Condition": {
+        "ForAllValues:StringLike": {
+          "dynamodb:LeadingKeys": ["OUTBOX#*"]
+        }
+      }
+    },
+    {
+      "Sid": "IndexQuery",
+      "Effect": "Allow",
+      "Action": "dynamodb:Query",
+      "Resource": "${table_arn}/index/g1-index"
+    }
+  ]
+}

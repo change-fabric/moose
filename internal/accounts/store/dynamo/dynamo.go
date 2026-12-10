@@ -263,7 +263,33 @@ func (b *Backend) Transact(ctx context.Context, ops []store.Op) error {
 	}
 }
 
+// IAM actions DynamoDB checks for each item of a TransactWriteItems.
+const (
+	ActionPut    = "dynamodb:PutItem"
+	ActionDelete = "dynamodb:DeleteItem"
+	ActionUpdate = "dynamodb:UpdateItem"
+)
+
+// ActionFor is the IAM action DynamoDB checks for an op of kind k inside a
+// transaction. writeItem builds each item from it, so an IAM policy check
+// that uses it sees the same action the backend sends.
+func ActionFor(k store.OpKind) (string, error) {
+	switch k {
+	case store.OpPut:
+		return ActionPut, nil
+	case store.OpDelete:
+		return ActionDelete, nil
+	case store.OpIncr:
+		return ActionUpdate, nil
+	}
+	return "", fmt.Errorf("emailstore dynamo: unknown op kind %d", k)
+}
+
 func (b *Backend) writeItem(op store.Op) (types.TransactWriteItem, error) {
+	action, err := ActionFor(op.Kind)
+	if err != nil {
+		return types.TransactWriteItem{}, err
+	}
 	table := aws.String(b.table)
 	names := map[string]string{}
 	vals := attrs{}
@@ -288,20 +314,20 @@ func (b *Backend) writeItem(op store.Op) (types.TransactWriteItem, error) {
 		}
 		return m, v
 	}
-	switch op.Kind {
-	case store.OpPut:
+	switch action {
+	case ActionPut:
 		nm, vv := opt(names, vals)
 		return types.TransactWriteItem{Put: &types.Put{
 			TableName: table, Item: toAttrs(op.Item), ConditionExpression: cond,
 			ExpressionAttributeNames: nm, ExpressionAttributeValues: vv,
 		}}, nil
-	case store.OpDelete:
+	case ActionDelete:
 		nm, vv := opt(names, vals)
 		return types.TransactWriteItem{Delete: &types.Delete{
 			TableName: table, Key: key, ConditionExpression: cond,
 			ExpressionAttributeNames: nm, ExpressionAttributeValues: vv,
 		}}, nil
-	case store.OpIncr:
+	case ActionUpdate:
 		names = map[string]string{"#n": "n"}
 		vals = attrs{":d": n(op.Delta)}
 		update := "ADD #n :d"

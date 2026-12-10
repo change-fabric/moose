@@ -126,7 +126,23 @@ resource "aws_sqs_queue" "sweeper_dlq" {
   sqs_managed_sse_enabled   = true
 }
 
+# Every grant the sweeper has on the email table lives in
+# sweeper-dynamo-policy.json, merged here whole and unchanged. The outbox step
+# and the send step (post-send recovery only) get one statement per action on
+# the table, each held by a LeadingKeys condition to the partition key
+# prefixes they use. LeadingKeys is checked for each item of a transaction,
+# and cannot see sort keys, so ACCT#* also covers the hourly cap and draft
+# rows in an account's partition. Query on g1-index has no condition: how
+# that key applies to a global secondary index is not verified, and a wrong
+# guess would stop the outbox and recovery. The index projects every
+# attribute, so that statement can still read rows the table statements do
+# not grant. cmd/moose-attach-sweeper/iam_test.go checks the file against the
+# keys the sweeper uses, and fails if any other line of this document names
+# the table. The sweeper decrypts nothing, so it has no key on the data or
+# the preview, and no provider secret.
 data "aws_iam_policy_document" "sweeper" {
+  source_policy_documents = [jsonencode(jsondecode(templatefile("${path.module}/sweeper-dynamo-policy.json", { table_arn = aws_dynamodb_table.email.arn })))]
+
   statement {
     sid       = "List"
     actions   = ["s3:ListBucket"]
@@ -149,27 +165,6 @@ data "aws_iam_policy_document" "sweeper" {
     sid       = "DeadLetter"
     actions   = ["sqs:SendMessage"]
     resources = [aws_sqs_queue.sweeper_dlq.arn]
-  }
-
-  # The outcome outbox step (cmd/moose-attach-sweeper, internal/email/outbox)
-  # reads the OUTBOX rows of the email table through the g1 index, deletes the
-  # ones it pushes and rewrites the retry state of the ones it does not, and
-  # signs its calls to the approver with the service secret. The send step
-  # (sendflow.SweepSends, post-send recovery only) uses the same actions: it
-  # lists sent rows through the g1 index and reads and writes the ledger,
-  # approval, account, contact, contact batch, audit and outbox rows. It
-  # decrypts nothing, so it has no key on the data or the preview, and no
-  # provider secret.
-  statement {
-    sid = "OutcomeOutbox"
-    actions = [
-      "dynamodb:GetItem",
-      "dynamodb:PutItem",
-      "dynamodb:UpdateItem",
-      "dynamodb:DeleteItem",
-      "dynamodb:Query",
-    ]
-    resources = [aws_dynamodb_table.email.arn, "${aws_dynamodb_table.email.arn}/index/*"]
   }
 
   statement {
