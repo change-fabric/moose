@@ -184,12 +184,8 @@ func buildConnect(ctx context.Context, cfg config.Config, log *slog.Logger, load
 	if deps.Bundle, err = webui.Embedded(); err != nil {
 		return fail(err)
 	}
-	srv, err := connect.New(deps)
-	if err != nil {
-		return fail(err)
-	}
 	gated := store.GateProviders(st, enabledProviders(*e))
-	w := &wiring{store: st, tools: gated, connect: srv, guard: guard, bundle: deps.Bundle,
+	w := &wiring{store: st, tools: gated, guard: guard, bundle: deps.Bundle,
 		providers: &accountprov.Source{Store: st, Seal: seal, OAuth: google, Configs: configs, Log: log}}
 	var cursorBase []byte
 	if e.OAuthEnabled() {
@@ -206,6 +202,14 @@ func buildConnect(ctx context.Context, cfg config.Config, log *slog.Logger, load
 		cursorBase = key
 	} else {
 		cursorBase = []byte(e.DevKey)
+	}
+	// The accounts page applies an approved Enable sending before it renders,
+	// so the owner sees On after the passkey without asking an agent.
+	if w.send != nil {
+		deps.Enables = w.send
+	}
+	if w.connect, err = connect.New(deps); err != nil {
+		return fail(err)
 	}
 	if e.AttachBucket != "" {
 		ac, err := needAWS()

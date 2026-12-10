@@ -8,6 +8,19 @@ import (
 	"time"
 )
 
+// Wherever the send engine is built, the accounts page applies approved
+// Enable sending requests; without it a passkey approval never turns send on.
+func TestAccountsPageAppliesEnablesWithTheSendEngine(t *testing.T) {
+	w, err := buildConnect(context.Background(), oauthConfig(t), quiet, noAWS)
+	if err != nil || w == nil || w.send == nil || w.connect == nil {
+		t.Fatalf("buildConnect = %v, %v", w, err)
+	}
+	defer w.store.Close()
+	if !w.connect.AppliesEnables() {
+		t.Fatal("the accounts page does not apply approved Enable sending requests")
+	}
+}
+
 func TestTheAccountsURLComesFromTheBaseURL(t *testing.T) {
 	cfg := oauthConfig(t)
 	w, err := buildConnect(context.Background(), cfg, quiet, noAWS)

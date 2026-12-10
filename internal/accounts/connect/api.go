@@ -240,6 +240,7 @@ func (s *Server) apiList(w http.ResponseWriter, r *http.Request) {
 		s.apiOpFail(w, internalErr("list accounts", err))
 		return
 	}
+	s.applyEnables(r.Context(), accts)
 	csrf := s.csrfToken(w, r)
 	rs := rows(accts, s.d.Approver != nil, s.d.CalendarEnabled, s.adapters)
 	resp := AccountsResponse{

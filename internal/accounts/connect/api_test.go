@@ -88,7 +88,7 @@ func newAPIRig(t *testing.T, set string, bundle bool) *apiRig {
 	}
 	deps := connect.Deps{
 		Store: r.st, Seal: r.seal, Adapters: adapters, BaseURL: r.app.URL, InsecureCookies: true,
-		Approver: r.approver, Auth: connect.SessionAuth{Guard: r.guard}, Guard: r.guard, ServiceSecret: r.secret, CalendarEnabled: true,
+		Approver: r.approver, Auth: connect.SessionAuth{Guard: r.guard}, Guard: r.guard, ServiceSecret: r.secret, CalendarEnabled: true, Enables: nopEnables{},
 	}
 	if bundle {
 		if deps.Bundle, err = webui.Embedded(); err != nil {

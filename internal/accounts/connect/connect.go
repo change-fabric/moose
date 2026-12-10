@@ -149,6 +149,10 @@ type Deps struct {
 	Guard         *session.Guard
 	ServiceSecret []byte
 	Approver      Approver // nil leaves Enable send unavailable
+	// Enables applies an approved Enable sending request (sendflow.Service).
+	// The page and the JSON API call it before rendering, for each account
+	// with sending off and an open request in the store. Nil skips it.
+	Enables EnableApplier
 	// CalendarEnabled offers Grant calendar on each account (email.calendar.enabled).
 	CalendarEnabled bool
 	// BaseURL is the public origin, used for origin checks and to confine approval redirects.
@@ -163,6 +167,16 @@ type Deps struct {
 	// the shell and the page is driven by the JSON API; without it (tests, dev)
 	// the server-rendered page answers.
 	Bundle *webui.Bundle
+}
+
+// EnableApplier turns sending on for a once its account-send-enable approval
+// verifies, and returns the account as it now stands. It also turns sending
+// off.
+type EnableApplier interface {
+	ApplyEnable(ctx context.Context, a store.Account) (store.Account, bool, error)
+	// Disable turns sending off and cancels the account's open enable
+	// requests, so none can be applied later.
+	Disable(ctx context.Context, a store.Account) error
 }
 
 // GoogleConfig builds the OAuth web client for a tenant's Google credentials.
@@ -188,6 +202,10 @@ type Server struct {
 	shell http.Handler
 }
 
+// AppliesEnables reports whether the page applies approved Enable sending
+// requests before it renders.
+func (s *Server) AppliesEnables() bool { return s.d.Enables != nil }
+
 // New validates deps and returns the server.
 func New(d Deps) (*Server, error) {
 	switch {
@@ -195,6 +213,9 @@ func New(d Deps) (*Server, error) {
 		return nil, errors.New("connect: Store, Seal, OAuth, Profile and Auth are required")
 	case (d.OAuth == nil) != (d.Profile == nil):
 		return nil, errors.New("connect: Store, Seal, OAuth, Profile and Auth are required")
+	case d.Approver != nil && d.Enables == nil:
+		// Without it an approved Enable sending never turns sending on.
+		return nil, errors.New("connect: Enables is required when Approver is set")
 	case d.OAuth == nil && len(d.Adapters) == 0:
 		return nil, errors.New("connect: at least one provider is required: OAuth and Profile, or Adapters")
 	}
