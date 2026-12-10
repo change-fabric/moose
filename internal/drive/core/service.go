@@ -4,10 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/change-fabric/moose/internal/redact"
 )
 
 // Connector is the contract a data source implements. Package connectors
@@ -36,7 +37,6 @@ const (
 	MaxLimit        = 100
 	MaxQueryLen     = 256
 	DefaultMaxBytes = 2 << 20
-	redactedMarker  = "[REDACTED]"
 )
 
 // Describer is optionally implemented by connectors to name themselves and
@@ -52,18 +52,20 @@ type Describer interface {
 type Service struct {
 	connectors map[string]Connector
 	order      []string
-	redact     []*regexp.Regexp
+	redact     *redact.Redactor
 	maxBytes   int64
 }
 
 // Options configure a Service.
 type Options struct {
 	RedactPatterns []string
+	// RedactPresets names redact presets applied before RedactPatterns.
+	RedactPresets []string
 	MaxBytes       int64
 }
 
 // NewService builds a Service. Invalid redaction patterns are an error that
-// names the offending pattern.
+// names the offending pattern or preset.
 func NewService(conns []Connector, opts Options) (*Service, error) {
 	s := &Service{connectors: map[string]Connector{}, maxBytes: opts.MaxBytes}
 	if s.maxBytes <= 0 {
@@ -78,13 +80,11 @@ func NewService(conns []Connector, opts Options) (*Service, error) {
 		s.order = append(s.order, id)
 	}
 	sort.Strings(s.order)
-	for _, p := range opts.RedactPatterns {
-		re, err := regexp.Compile(p)
-		if err != nil {
-			return nil, fmt.Errorf("core: invalid redaction pattern %q: %w", p, err)
-		}
-		s.redact = append(s.redact, re)
+	r, err := redact.New(opts.RedactPatterns, opts.RedactPresets)
+	if err != nil {
+		return nil, fmt.Errorf("core: %w", err)
 	}
+	s.redact = r
 	return s, nil
 }
 
@@ -216,10 +216,7 @@ func (s *Service) redactRefs(items []DocRef) {
 }
 
 func (s *Service) redactString(in string) string {
-	for _, re := range s.redact {
-		in = re.ReplaceAllString(in, redactedMarker)
-	}
-	return in
+	return s.redact.Apply(in)
 }
 
 func clampLimit(n int) int {

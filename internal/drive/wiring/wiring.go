@@ -28,7 +28,7 @@ func Handler(ctx context.Context, rt *bootstrap.Runtime, version string) (http.H
 	if err != nil {
 		return nil, err
 	}
-	svc, err := core.NewService(conns, core.Options{RedactPatterns: d.Redaction.Patterns, MaxBytes: maxBytes})
+	svc, err := core.NewService(conns, core.Options{RedactPatterns: d.Redaction.Patterns, RedactPresets: d.Redaction.Presets, MaxBytes: maxBytes})
 	if err != nil {
 		return nil, err
 	}

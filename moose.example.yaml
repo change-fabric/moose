@@ -25,6 +25,7 @@ drive:
       max_document_bytes: 2097152
   redaction:
     patterns: []             # Go regexps applied to returned content, e.g. "AKIA[0-9A-Z]{16}"
+    presets: []              # opt-in: email, phone, us_ssn, credit_card (see README, Redaction presets)
 
 # moose-email (not deployed yet; uncomment when running it)
 # email:

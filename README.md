@@ -23,6 +23,23 @@ moose is a Go service with three surfaces over one core:
 
 Content is pass-through: every search and fetch goes live to the source, and moose can see exactly what has been shared with its Google service account. Nothing is cached or indexed.
 
+### Redaction presets
+
+moose-drive rewrites document content and snippets before returning them. `drive.redaction.patterns` takes Go regexps; `drive.redaction.presets` adds vetted sets, applied before the patterns. Every match becomes `[REDACTED]`, the same marker the patterns use. The default is no presets. An unknown preset name fails startup.
+
+```yaml
+drive:
+  redaction:
+    presets: [email, phone, us_ssn, credit_card]
+```
+
+- `email`: `name@domain.tld`. Misses obfuscated forms (`name at domain`).
+- `phone`: NANP with separators (`(212) 555-0123`, `212.555.0123`, `+1 212 555 0123`) and contiguous E.164 (`+442079460958`). Tuned for precision: it misses bare 10-digit runs, spaced international numbers, extensions and vanity letters.
+- `us_ssn`: dashed `123-45-6789` only, skipping never-issued ranges (000, 666, 9xx). Undashed SSNs are missed.
+- `credit_card`: one contiguous run of 13 to 19 digits, or the grouped shapes 4-4-4-4 (plus an optional group of 1 to 3), 4-6-5 and 4-6-4 joined by single spaces or dashes, redacted only when they pass Luhn, so most order numbers stay readable. Overlapping matches are redacted as one span. A digit group with a letter glued to it is never part of a match. Other groupings are missed.
+
+Presets are pattern matching, not detection. They miss PII in forms they do not expect and can redact a look-alike number; treat them as reducing exposure, not as a guarantee. Email and calendar content is not redacted.
+
 ## Development
 
 Go runs only through `./scripts/go` (the `golang` Docker image); see [`AGENTS.md`](AGENTS.md).
@@ -93,6 +110,7 @@ Drive-specific code lives under `internal/drive`; shared packages stay at the to
 | `internal/bootstrap`, `internal/config` | Startup wiring, configuration |
 | `internal/auth`, `internal/store`, `internal/audit` | Identity and tokens, storage backends, audit log |
 | `internal/cli` | The `moose` CLI |
+| `internal/redact` | Redaction of returned Drive content: `redaction.patterns` and opt-in presets |
 
 ## Mac Mini
 
