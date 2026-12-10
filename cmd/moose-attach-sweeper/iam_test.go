@@ -259,6 +259,11 @@ var (
 	// a condition key.
 	dynamoString = regexp.MustCompile(`"dynamodb:[A-Za-z*]*"`)
 	resourceList = regexp.MustCompile(`resources = \[([^\]]*)\]`)
+	actionList   = regexp.MustCompile(`actions = \[([^\]]*)\]`)
+	// exactAction is one named action of one service: no wildcard anywhere.
+	// The only other entry allowed is statement.key, which takes its action
+	// from the keys file.
+	exactAction = regexp.MustCompile(`^"[a-z0-9-]+:[A-Za-z]+"$`)
 	// allowedDynamoResources are the only resource lists a DynamoDB statement
 	// may have: the table ARN alone, or g1-index alone.
 	allowedDynamoResources = map[string]bool{
@@ -312,6 +317,13 @@ func policyProblems(src string) []string {
 	if len(actions) != 1 || actions[0] != `"dynamodb:Query"` {
 		out = append(out, fmt.Sprintf("the sweeper policy writes DynamoDB actions by hand: %v, want only the index Query", actions))
 	}
+	for _, m := range actionList.FindAllStringSubmatch(doc, -1) {
+		for _, a := range strings.Split(m[1], ",") {
+			if a = strings.TrimSpace(a); a != "statement.key" && !exactAction.MatchString(a) {
+				out = append(out, fmt.Sprintf("the sweeper policy grants %s, which is not one named action: %s", a, m[0]))
+			}
+		}
+	}
 	for _, m := range resourceList.FindAllStringSubmatch(doc, -1) {
 		list := strings.TrimSpace(m[1])
 		for _, r := range strings.Split(list, ",") {
@@ -353,6 +365,10 @@ func TestSweeperPolicyRejectsWildcards(t *testing.T) {
 	for name, bad := range map[string]string{
 		"dynamodb:* action":        extra(`"dynamodb:*"`, `aws_dynamodb_table.email.arn`),
 		"dynamodb:Get* action":     extra(`"dynamodb:Get*"`, `aws_dynamodb_table.email.arn`),
+		"* action on the table":    extra(`"*"`, `aws_dynamodb_table.email.arn`),
+		"* among other actions":    strings.Replace(src, `actions   = ["dynamodb:Query"]`, `actions   = ["dynamodb:Query", "*"]`, 1),
+		"s3:* action":              strings.Replace(src, `actions   = ["s3:DeleteObject"]`, `actions   = ["s3:*"]`, 1),
+		"local action list":        extra(`local.everything`, `aws_dynamodb_table.email.arn`),
 		"bare * resource":          strings.Replace(src, index, `resources = ["*"]`, 1),
 		"index/* resource":         strings.Replace(src, index, `resources = ["${aws_dynamodb_table.email.arn}/index/*"]`, 1),
 		"table and index together": strings.Replace(src, index, `resources = [aws_dynamodb_table.email.arn, "${aws_dynamodb_table.email.arn}/index/g1-index"]`, 1),
