@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"github.com/aws/aws-lambda-go/lambda"
-	"github.com/awslabs/aws-lambda-go-api-proxy/httpadapter"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/change-fabric/moose/internal/accounts/connect"
@@ -98,7 +97,7 @@ func run(log *slog.Logger) error {
 		h = w.guard.Middleware(h)
 	}
 	if os.Getenv("AWS_LAMBDA_RUNTIME_API") != "" {
-		lambda.Start(httpadapter.NewV2(h).ProxyWithContext)
+		lambda.Start(lambdaHandler(h, scheduledSender(w), log, os.Stdout))
 		return nil
 	}
 	if cfg.Listen == "" {

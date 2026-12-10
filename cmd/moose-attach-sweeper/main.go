@@ -125,7 +125,8 @@ type sendSweeper interface {
 // contact batches, audit, outbox) and decrypts nothing, so it needs no KMS key
 // and no provider. The native draft-send steps need a provider, so this
 // sweeper skips staged rows; with email.microsoft.enabled off none exist, and
-// `moose-email sweep-sends` covers them once Microsoft is on.
+// moose-email's scheduled sweep (Terraform's microsoft_enabled) covers them
+// once Microsoft is on.
 //
 // loadAWS loads the AWS config; tests pass one that points at a fake.
 func openSendSweeper(ctx context.Context, log *slog.Logger, loadAWS func(context.Context) (aws.Config, error)) (sendSweeper, error) {

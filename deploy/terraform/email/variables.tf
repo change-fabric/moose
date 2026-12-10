@@ -136,3 +136,9 @@ variable "microsoft_client_secret_expires_on" {
     error_message = "microsoft_client_secret_expires_on must be YYYY-MM-DD or null."
   }
 }
+
+variable "microsoft_enabled" {
+  description = "Mirror of email.microsoft.enabled in the bundled moose-email.yaml. True schedules moose-email's staged-send sweep every 15 minutes and adds its alarm. False (the default) adds nothing."
+  type        = bool
+  default     = false
+}

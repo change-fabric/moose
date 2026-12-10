@@ -25,7 +25,7 @@ resource "aws_cloudwatch_metric_alarm" "function_errors" {
   for_each = local.alarm_functions
 
   alarm_name          = "${each.value}-errors"
-  alarm_description   = "${each.value} had failed invocations (panic, timeout or init failure). Check its log group."
+  alarm_description   = "${each.value} had failed invocations (panic, timeout or init failure). Check its log group.${each.key == "email" && var.microsoft_enabled ? " Includes failed scheduled staged-send sweeps." : ""}"
   namespace           = "AWS/Lambda"
   metric_name         = "Errors"
   dimensions          = { FunctionName = each.value }
