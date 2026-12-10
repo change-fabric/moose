@@ -1,9 +1,11 @@
 package connect_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -44,7 +46,7 @@ func newEnableRig(t *testing.T) *enableRig {
 	t.Helper()
 	ap := &countingApprover{Approver: flowtest.New()}
 	svc := &sendflow.Service{ReceiptKey: ap.PublicKeyPEM(), RPID: flowtest.RPID, Approver: ap}
-	r := newRigWith(t, true, svc)
+	r := newRigWith(t, true, func(d *connect.Deps) { d.Enables = svc })
 	svc.Store = r.st
 	return &enableRig{rig: r, ap: ap, acct: r.seed("Work", "w@x.example", 0, store.StatusOK)}
 }
@@ -133,9 +135,58 @@ func TestApproverErrorStillRendersOff(t *testing.T) {
 	if got := e.sendState(); got != "off" {
 		t.Fatalf("send state = %q, want off", got)
 	}
-	res, _ := e.get(connect.PagePath)
+	res, body := e.get(connect.PagePath)
 	e.wantStatus(res, http.StatusOK)
+	wantSendOff(t, body)
 	if e.account(e.acct.ID).SendEnabled {
 		t.Fatal("account turned on despite the approver error")
+	}
+}
+
+// wantSendOff checks the page row reads Sending Off.
+func wantSendOff(t *testing.T, body string) {
+	t.Helper()
+	if !strings.Contains(body, `<dt>Sending</dt><dd class="off">Off</dd>`) || strings.Contains(body, "Turn off sending") {
+		t.Fatal("page does not show sending Off")
+	}
+}
+
+// failingFinds is a store whose FindApprovals fails.
+type failingFinds struct{ store.Store }
+
+func (failingFinds) FindApprovals(context.Context, string, string) ([]store.Approval, error) {
+	return nil, errors.New("dynamodb unreachable")
+}
+
+func TestFindApprovalsErrorIsLoggedAndThePageRenders(t *testing.T) {
+	var logs bytes.Buffer
+	ap := &countingApprover{Approver: flowtest.New()}
+	r := newRigWith(t, true, func(d *connect.Deps) {
+		d.Store = failingFinds{d.Store}
+		d.Enables = &sendflow.Service{Store: d.Store, ReceiptKey: ap.PublicKeyPEM(), RPID: flowtest.RPID, Approver: ap}
+		d.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	})
+	acct := r.seed("Work", "w@x.example", 0, store.StatusOK)
+	res, body := r.get(connect.PagePath)
+	r.wantStatus(res, http.StatusOK)
+	wantSendOff(t, body)
+	if n := ap.statuses.Load(); n != 0 {
+		t.Fatalf("Status calls = %d, want 0", n)
+	}
+	if !strings.Contains(logs.String(), "level=WARN") || !strings.Contains(logs.String(), "account="+acct.ID) {
+		t.Fatalf("no warning naming the account in the log:\n%s", logs.String())
+	}
+}
+
+func TestNewRefusesAnApproverWithoutEnables(t *testing.T) {
+	newRigWith(t, true, nil) // the default rig carries an applier
+	var err error
+	newRigWith(t, true, func(d *connect.Deps) {
+		bad := *d
+		bad.Enables = nil
+		_, err = connect.New(bad)
+	})
+	if err == nil || !strings.Contains(err.Error(), "Enables") {
+		t.Fatalf("New without Enables = %v, want an error naming Enables", err)
 	}
 }

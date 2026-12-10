@@ -88,8 +88,15 @@ func newRig(t *testing.T) *rig { return newRigCalendar(t, true) }
 // newRigCalendar is newRig with the calendar service switched on or off.
 func newRigCalendar(t *testing.T, calendar bool) *rig { return newRigWith(t, calendar, nil) }
 
-// newRigWith is newRigCalendar with an EnableApplier wired into the server.
-func newRigWith(t *testing.T, calendar bool, enables connect.EnableApplier) *rig {
+// nopEnables applies nothing; it is the rig's default EnableApplier.
+type nopEnables struct{}
+
+func (nopEnables) ApplyEnable(_ context.Context, a store.Account) (store.Account, bool, error) {
+	return a, false, nil
+}
+
+// newRigWith is newRigCalendar with edit applied to the server's deps.
+func newRigWith(t *testing.T, calendar bool, edit func(*connect.Deps)) *rig {
 	t.Helper()
 	r := &rig{t: t, codes: map[string]string{}, scope: connect.ScopeReadonly + " " + connect.ScopeCompose}
 	r.google = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -134,9 +141,9 @@ func newRigWith(t *testing.T, calendar bool, enables connect.EnableApplier) *rig
 
 	cfg := connect.GoogleConfig("client-id", "client-secret", r.app.URL)
 	cfg.Endpoint = oauth2.Endpoint{AuthURL: "https://accounts.example/auth", TokenURL: r.google.URL + "/token", AuthStyle: oauth2.AuthStyleInParams}
-	srv, err := connect.New(connect.Deps{
+	deps := connect.Deps{
 		Store: r.st, Seal: r.seal, OAuth: cfg, BaseURL: r.app.URL, InsecureCookies: true,
-		Approver: r.approver, Auth: connect.SessionAuth{Guard: r.guard}, Guard: r.guard, ServiceSecret: r.secret, CalendarEnabled: calendar, Enables: enables,
+		Approver: r.approver, Auth: connect.SessionAuth{Guard: r.guard}, Guard: r.guard, ServiceSecret: r.secret, CalendarEnabled: calendar, Enables: nopEnables{},
 		Profile: func(ctx context.Context, ts oauth2.TokenSource) (connect.Profile, error) {
 			tok, err := ts.Token()
 			if err != nil {
@@ -146,7 +153,11 @@ func newRigWith(t *testing.T, calendar bool, enables connect.EnableApplier) *rig
 			return connect.Profile{Address: addr, DisplayName: "Name of " + addr,
 				Caps: provider.Capabilities{Threads: true, Labels: true, SearchDialect: provider.DialectGmail}}, nil
 		},
-	})
+	}
+	if edit != nil {
+		edit(&deps)
+	}
+	srv, err := connect.New(deps)
 	if err != nil {
 		t.Fatal(err)
 	}

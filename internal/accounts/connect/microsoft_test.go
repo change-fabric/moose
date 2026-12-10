@@ -120,7 +120,7 @@ func newMSRig(t *testing.T) *msRig {
 		Profile: func(context.Context, oauth2.TokenSource) (connect.Profile, error) {
 			return connect.Profile{}, errors.New("google is not exercised here")
 		},
-		Approver: r.approver, Auth: connect.SessionAuth{Guard: r.guard}, Guard: r.guard, ServiceSecret: r.secret, CalendarEnabled: true,
+		Approver: r.approver, Auth: connect.SessionAuth{Guard: r.guard}, Guard: r.guard, ServiceSecret: r.secret, CalendarEnabled: true, Enables: nopEnables{},
 	})
 	if err != nil {
 		t.Fatal(err)

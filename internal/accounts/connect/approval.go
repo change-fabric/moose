@@ -118,7 +118,15 @@ func (s *Server) applyEnables(ctx context.Context, accts []store.Account) {
 		return
 	}
 	for i, a := range accts {
-		if a.SendEnabled || !hasOpenEnable(ctx, s.d.Store, a) {
+		if a.SendEnabled {
+			continue
+		}
+		open, err := hasOpenEnable(ctx, s.d.Store, a)
+		if err != nil {
+			s.d.Log.Warn("connect: find send enable requests", "account", a.ID, "err", err.Error())
+			continue
+		}
+		if !open {
 			continue
 		}
 		got, _, err := s.d.Enables.ApplyEnable(ctx, a)
@@ -130,15 +138,15 @@ func (s *Server) applyEnables(ctx context.Context, accts []store.Account) {
 	}
 }
 
-func hasOpenEnable(ctx context.Context, st store.Store, a store.Account) bool {
+func hasOpenEnable(ctx context.Context, st store.Store, a store.Account) (bool, error) {
 	aps, err := st.FindApprovals(ctx, store.KindAccountSendEnable, a.ID)
 	if err != nil {
-		return false
+		return false, err
 	}
 	for _, ap := range aps {
 		if ap.Owner == a.Owner && (ap.Status == store.ApprovalPending || ap.Status == store.ApprovalApproved) {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }

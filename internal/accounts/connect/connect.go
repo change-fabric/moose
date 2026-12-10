@@ -198,6 +198,10 @@ type Server struct {
 	shell http.Handler
 }
 
+// AppliesEnables reports whether the page applies approved Enable sending
+// requests before it renders.
+func (s *Server) AppliesEnables() bool { return s.d.Enables != nil }
+
 // New validates deps and returns the server.
 func New(d Deps) (*Server, error) {
 	switch {
@@ -205,6 +209,9 @@ func New(d Deps) (*Server, error) {
 		return nil, errors.New("connect: Store, Seal, OAuth, Profile and Auth are required")
 	case (d.OAuth == nil) != (d.Profile == nil):
 		return nil, errors.New("connect: Store, Seal, OAuth, Profile and Auth are required")
+	case d.Approver != nil && d.Enables == nil:
+		// Without it an approved Enable sending never turns sending on.
+		return nil, errors.New("connect: Enables is required when Approver is set")
 	case d.OAuth == nil && len(d.Adapters) == 0:
 		return nil, errors.New("connect: at least one provider is required: OAuth and Profile, or Adapters")
 	}
