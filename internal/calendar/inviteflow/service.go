@@ -162,6 +162,10 @@ func (s *Service) retry429(ctx context.Context, fn func() error) error {
 type Error struct {
 	Code string
 	Msg  string
+	// Request is the approval a receipt refusal is about, when known.
+	// ApplyEnable looks at every request of the account, so it may not be
+	// the one the caller had in mind.
+	Request string
 }
 
 func (e *Error) Error() string { return e.Code + ": " + e.Msg }

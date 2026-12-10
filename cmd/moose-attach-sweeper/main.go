@@ -260,7 +260,11 @@ func runApprovals(ctx context.Context, log *slog.Logger, sw approvalSweeper) err
 	}
 	rep, err := sw.Sweep(ctx)
 	log.Info(name+" swept approvals", "examined", rep.Examined, "applied", rep.Applied, "settled", rep.Settled,
-		"waiting", rep.Waiting, "errors", rep.Errors)
+		"waiting", rep.Waiting, "failed", rep.Failed, "errors", rep.Errors)
+	// One EMF line per run: ApprovalsSweepFailed counts approvals closed
+	// because their receipt could never verify, which the
+	// approvals_sweep_failed alarm watches.
+	fmt.Println(approvalsMetricLine(rep, time.Now()))
 	if err != nil {
 		return errors.Join(errors.New("approval sweep incomplete"), err)
 	}
@@ -282,6 +286,30 @@ func runOutbox(ctx context.Context, log *slog.Logger, sw outboxSweeper) error {
 		return errors.Join(errors.New("outbox sweep incomplete"), err)
 	}
 	return nil
+}
+
+// approvalsMetricLine renders the approval report as one CloudWatch Embedded
+// Metric Format line, like the outbox's.
+func approvalsMetricLine(rep approvalsweep.Report, now time.Time) string {
+	m := map[string]any{
+		"_aws": map[string]any{
+			"Timestamp": now.UnixMilli(),
+			"CloudWatchMetrics": []map[string]any{{
+				"Namespace":  "Moose/Approvals",
+				"Dimensions": [][]string{{}},
+				"Metrics": []map[string]string{
+					{"Name": "ApprovalsSweepFailed", "Unit": "Count"},
+					{"Name": "ApprovalsSweepErrors", "Unit": "Count"},
+					{"Name": "ApprovalsApplied", "Unit": "Count"},
+				},
+			}},
+		},
+		"ApprovalsSweepFailed": rep.Failed,
+		"ApprovalsSweepErrors": rep.Errors,
+		"ApprovalsApplied":     rep.Applied,
+	}
+	b, _ := json.Marshal(m)
+	return string(b)
 }
 
 // outboxMetricLine renders the outbox report as one CloudWatch Embedded Metric

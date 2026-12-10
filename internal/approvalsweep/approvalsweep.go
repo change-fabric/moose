@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/change-fabric/moose/internal/accounts/store"
+	"github.com/change-fabric/moose/internal/calendar/inviteflow"
 	"github.com/change-fabric/moose/internal/email/sendflow"
 )
 
@@ -47,7 +48,11 @@ type Report struct {
 	Applied  int `json:"applied"`
 	Settled  int `json:"settled"` // markers dropped: applied, denied, expired or gone
 	Waiting  int `json:"waiting"` // still pending at the approver
-	Errors   int `json:"errors"`
+	// Failed counts approvals closed because their receipt can never verify
+	// (lapsed, mismatched, consumed elsewhere): the owner approved and the
+	// change was not made. The approver records the lapse in History itself.
+	Failed int `json:"failed"`
+	Errors int `json:"errors"` // transient: retried next tick
 }
 
 // Reserve is how much of the context's time Sweep leaves for the steps after
@@ -70,6 +75,16 @@ func (s *Sweeper) Sweep(ctx context.Context) (Report, error) {
 		}
 		rep.Examined++
 		applied, err := s.one(ctx, id)
+		if receiptFailed(err, id) {
+			s.log.Warn("approval sweep: receipt failed, closing", "request", id, "err", err.Error())
+			if cerr := s.close(ctx, id); cerr != nil {
+				rep.Errors++
+				s.log.Warn("approval sweep: close", "request", id, "err", cerr.Error())
+				continue
+			}
+			rep.Failed++
+			err = nil
+		}
 		if err != nil {
 			rep.Errors++
 			s.log.Warn("approval sweep", "request", id, "err", err.Error())
@@ -151,6 +166,28 @@ func (s *Sweeper) settled(ctx context.Context, id string) (bool, error) {
 		return false, err
 	}
 	return done(ap.Status) || !store.SweptKind(ap.Kind), nil
+}
+
+// receiptFailed reports whether err is a receipt refusal for request id from
+// either apply path. Retrying cannot fix one: the receipt is past its lifetime
+// or does not match the stored request. An invite refusal about another of
+// the account's requests is not id's: that request is closed on its own turn,
+// and id is retried next tick.
+func receiptFailed(err error, id string) bool {
+	var ie *inviteflow.Error
+	var se *sendflow.Error
+	return errors.As(err, &ie) && ie.Code == inviteflow.CodeReceipt && ie.Request == id ||
+		errors.As(err, &se) && se.Code == sendflow.CodeReceipt
+}
+
+// close marks a request whose receipt failed as expired, so neither the
+// sweep nor the agent's call tries it again.
+func (s *Sweeper) close(ctx context.Context, id string) error {
+	_, err := s.store.TransitionApproval(ctx, id, []string{store.ApprovalPending, store.ApprovalApproved}, store.ApprovalExpired, true)
+	if errors.Is(err, store.ErrInvalidTransition) {
+		return nil // already settled some other way
+	}
+	return err
 }
 
 func done(status string) bool {
