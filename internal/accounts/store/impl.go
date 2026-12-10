@@ -699,12 +699,17 @@ func (s *impl) CreateApproval(ctx context.Context, a Approval, now time.Time) (A
 		a.Created = now.UTC()
 	}
 	ttl := secs(now.Add(ApprovalTTL))
-	err := s.b.Transact(ctx, []Op{
+	ops := []Op{
 		{Kind: OpPut, Cond: Cond{Kind: CondAbsent}, Item: Item{PK: approvalPK(a.ID), SK: "META", G1: approvalIndex(a.Kind, a.AccountID), Data: encode(a), TTL: ttl}},
 		{Kind: OpPut, Cond: Cond{Kind: CondAbsent}, Item: Item{PK: idemPK(a.IdempotencyKey), SK: "META", Data: encode(pointer{a.ID}), TTL: ttl}},
-	})
+	}
+	if SweptKind(a.Kind) {
+		ops = append(ops, Op{Kind: OpPut, Cond: Cond{Kind: CondAbsent}, Item: Item{
+			PK: approvalSweepPK(a.ID), SK: "META", G1: approvalSweepIndex, Data: encode(pointer{a.ID}), TTL: ttl}})
+	}
+	err := s.b.Transact(ctx, ops)
 	if i, failed := condIndex(err); failed {
-		if i == 0 {
+		if i != 1 {
 			return Approval{}, false, ErrConflict
 		}
 		p, _, err := load[pointer](ctx, s.b, idemPK(a.IdempotencyKey), "META")
@@ -719,6 +724,45 @@ func (s *impl) CreateApproval(ctx context.Context, a Approval, now time.Time) (A
 	}
 	a.TTL = ttl
 	return a, true, nil
+}
+
+// SweptKind reports whether the sweeper applies approvals of kind without the
+// agent: their create also writes a sweep marker row.
+func SweptKind(kind string) bool {
+	return kind == KindAccountInviteEnable || kind == KindContactTrustBatch
+}
+
+// approvalSweepIndex is the secondary-index key of every sweep marker, so the
+// sweeper lists open approvals of the swept kinds without a scan.
+const approvalSweepIndex = "APPRSWEEP"
+
+func approvalSweepPK(id string) string { return "APPRSWEEP#" + id }
+
+func (s *impl) ListApprovalSweep(ctx context.Context) ([]string, error) {
+	items, err := s.b.QueryIndex(ctx, approvalSweepIndex)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(items))
+	for _, it := range items {
+		if id, ok := strings.CutPrefix(it.PK, "APPRSWEEP#"); ok && it.SK == "META" {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	return ids, nil
+}
+
+func (s *impl) DropApprovalSweep(ctx context.Context, id string) error {
+	it, ok, err := s.b.Get(ctx, approvalSweepPK(id), "META")
+	if err != nil || !ok {
+		return err // absent: already dropped
+	}
+	err = s.b.Transact(ctx, []Op{{Kind: OpDelete, Cond: Cond{Kind: CondVer, Ver: it.Ver}, Item: Item{PK: it.PK, SK: it.SK}}})
+	if _, failed := condIndex(err); failed {
+		return nil // a concurrent drop won
+	}
+	return err
 }
 
 // approvalIndex is the secondary-index key that finds an account's approvals of
@@ -1167,7 +1211,7 @@ func (s *impl) ApplyContactBatch(ctx context.Context, row ContactBatchRow, addre
 	}
 	for range 10 {
 		row.Applied, row.Skipped = nil, nil
-		ops := []Op{{}}       // slot 0 is the claim, filled in once the lists are known
+		ops := []Op{{}}        // slot 0 is the claim, filled in once the lists are known
 		opAddr := []string{""} // the contact each op writes, to re-read on a lost race
 		for _, addr := range addrs {
 			r, err := get(addr)

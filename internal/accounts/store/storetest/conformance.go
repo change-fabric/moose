@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -1038,6 +1039,33 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		wg.Wait()
 		if won.Load() != 1 {
 			t.Fatalf("%d transitions won, want 1", won.Load())
+		}
+	})
+
+	t.Run("ApprovalSweepMarkers", func(t *testing.T) {
+		s := newStore(t)
+		mk := func(id, key, kind string) {
+			_, _, err := s.CreateApproval(ctx, store.Approval{ID: id, Owner: "pat", Kind: kind, AccountID: "acc_1", IdempotencyKey: key, Created: now}, now)
+			must(t, err)
+		}
+		mk("inv", "k1", store.KindAccountInviteEnable)
+		mk("trust", "k2", store.KindContactTrustBatch)
+		mk("send", "k3", store.KindAccountSendEnable)
+		mk("mail", "k4", store.KindEmailSend)
+		mk("inv-again", "k1", store.KindAccountInviteEnable) // same key: the stored one, no second marker
+		ids, err := s.ListApprovalSweep(ctx)
+		must(t, err)
+		if strings.Join(ids, ",") != "inv,trust" {
+			t.Fatalf("ListApprovalSweep = %v, want inv,trust (only the swept kinds, once each)", ids)
+		}
+		must(t, s.DropApprovalSweep(ctx, "inv"))
+		must(t, s.DropApprovalSweep(ctx, "inv"))     // already gone: not an error
+		must(t, s.DropApprovalSweep(ctx, "missing")) // never marked: not an error
+		if ids, _ = s.ListApprovalSweep(ctx); strings.Join(ids, ",") != "trust" {
+			t.Fatalf("after drop = %v, want trust", ids)
+		}
+		if _, err := s.GetApproval(ctx, "inv"); err != nil {
+			t.Fatalf("dropping the marker touched the approval: %v", err)
 		}
 	})
 
