@@ -248,6 +248,13 @@ resource "aws_cloudwatch_event_target" "email_staged_sweep" {
 
   rule = aws_cloudwatch_event_rule.email_staged_sweep[0].name
   arn  = module.email.function_arn
+
+  # EventBridge's own delivery retries are separate from Lambda's: a failed
+  # delivery is dropped, never late (60 seconds is the minimum age).
+  retry_policy {
+    maximum_retry_attempts       = 0
+    maximum_event_age_in_seconds = 60
+  }
 }
 
 resource "aws_lambda_permission" "email_staged_sweep" {
@@ -292,6 +299,27 @@ resource "aws_cloudwatch_metric_alarm" "staged_sends_account_unavailable" {
 
 # A row the sweep failed on (a provider or store error). The invocation also
 # fails, which the email Errors alarm sees.
+# Both alarms above treat missing data as fine, so a sweep that never runs is
+# silent there. Every run publishes StagedSweepRuns = 1; two empty 15 minute
+# periods mean the schedule or its delivery is broken (shape of sweeper_silent).
+resource "aws_cloudwatch_metric_alarm" "staged_sweep_silent" {
+  count = var.microsoft_enabled ? 1 : 0
+
+  alarm_name          = "${local.email_name}-staged-sweep-silent"
+  alarm_description   = "The scheduled staged-send sweep has not run for 30 minutes. Check the ${local.email_name}-staged-sweep rule and the moose-email log group."
+  namespace           = "Moose/Sends"
+  metric_name         = "StagedSweepRuns"
+  statistic           = "Sum"
+  period              = 900
+  evaluation_periods  = 2
+  datapoints_to_alarm = 2
+  threshold           = 1
+  comparison_operator = "LessThanThreshold"
+  treat_missing_data  = "breaching"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
+}
+
 resource "aws_cloudwatch_metric_alarm" "staged_sends_errors" {
   count = var.microsoft_enabled ? 1 : 0
 

@@ -106,9 +106,12 @@ func sendMetricLine(rep sendflow.SweepReport, now time.Time) string {
 					{"Name": "StagedSendsAccountUnavailable", "Unit": "Count"},
 					{"Name": "StagedSendsErrors", "Unit": "Count"},
 					{"Name": "StagedSendsReconciled", "Unit": "Count"},
+					{"Name": "StagedSweepRuns", "Unit": "Count"},
 				},
 			}},
 		},
+		// The heartbeat the staged_sweep_silent alarm watches.
+		"StagedSweepRuns":               1,
 		"StagedSendsAccountUnavailable": rep.AccountUnavailable,
 		"StagedSendsErrors":             rep.Errors,
 		"StagedSendsReconciled":         rep.Reconciled,

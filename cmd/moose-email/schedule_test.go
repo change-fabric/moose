@@ -57,6 +57,9 @@ func TestScheduledEventRunsStagedSweep(t *testing.T) {
 	if m["StagedSendsAccountUnavailable"] != float64(1) || m["StagedSendsReconciled"] != float64(1) || m["StagedSendsSkipped"] != nil {
 		t.Errorf("metric line = %s", out.String())
 	}
+	if m["StagedSweepRuns"] != float64(1) {
+		t.Errorf("no heartbeat in metric line: %s", out.String())
+	}
 	if !strings.Contains(out.String(), `"Namespace":"Moose/Sends"`) {
 		t.Errorf("metric line has no Moose/Sends namespace: %s", out.String())
 	}

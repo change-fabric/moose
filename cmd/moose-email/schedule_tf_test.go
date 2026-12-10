@@ -19,6 +19,7 @@ var stagedSweepResources = []string{
 	`aws_lambda_function_event_invoke_config.email_staged_sweep`,
 	`aws_cloudwatch_metric_alarm.staged_sends_account_unavailable`,
 	`aws_cloudwatch_metric_alarm.staged_sends_errors`,
+	`aws_cloudwatch_metric_alarm.staged_sweep_silent`,
 }
 
 // flagSuffix is the one uncounted read of the flag: it appends a note to the
@@ -132,6 +133,18 @@ func TestStagedSweepTargetsTheEmailFunction(t *testing.T) {
 	}
 	if !strings.Contains(blocks["aws_lambda_function_event_invoke_config.email_staged_sweep"], "maximum_retry_attempts       = 0") {
 		t.Error("the scheduled sweep must not be retried")
+	}
+	target := blocks["aws_cloudwatch_event_target.email_staged_sweep"]
+	for _, s := range []string{"retry_policy {", "maximum_retry_attempts       = 0", "maximum_event_age_in_seconds = 60"} {
+		if !strings.Contains(target, s) {
+			t.Errorf("the staged-sweep target lacks %q", s)
+		}
+	}
+	silent := blocks["aws_cloudwatch_metric_alarm.staged_sweep_silent"]
+	for _, s := range []string{`metric_name         = "StagedSweepRuns"`, `statistic           = "Sum"`, "period              = 900", "evaluation_periods  = 2", `comparison_operator = "LessThanThreshold"`, "threshold           = 1", `treat_missing_data  = "breaching"`} {
+		if !strings.Contains(silent, s) {
+			t.Errorf("staged_sweep_silent lacks %q", s)
+		}
 	}
 	// Only one event invoke config may exist per function.
 	n := 0
