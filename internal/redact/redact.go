@@ -134,19 +134,28 @@ func isPhoneNeighbor(s string, i, dir int) bool {
 	return isWordByte(c) || c == '-' || c == '+'
 }
 
-// cards redacts Luhn-valid card numbers: 13 to 19 digits made of whole
-// digit groups. Within each run of groups it starts at each group and takes
-// the longest Luhn-valid span that ends on a group boundary, so a card next
-// to a year, an amount or another card is still found, and a group is never
-// split. A run glued to a dash is left alone.
+// cardShapes are the grouped card layouts, tried in order: 4-4-4-4 with an
+// optional fifth group of 1 to 3 digits, 4-6-5 (Amex), 4-6-4 (Diners). A
+// single contiguous group of 13 to 19 digits is tried last.
+var cardShapes = [][]int{
+	{4, 4, 4, 4, 3}, {4, 4, 4, 4, 2}, {4, 4, 4, 4, 1}, {4, 4, 4, 4},
+	{4, 6, 5}, {4, 6, 4},
+}
+
+// cards redacts Luhn-valid card numbers. It finds runs of digit groups joined
+// by one space or dash, skips a run with a letter or digit glued to either
+// end, and scans the run's groups left to right. At each group it takes the
+// first card shape that matches whole groups and passes Luhn, then resumes
+// after it. Each group tries a fixed number of shapes of at most 5 groups, so
+// the work is linear in the input.
 func cards(s string) string {
 	var b strings.Builder
 	last := 0
 	for _, l := range digitRunRE.FindAllStringIndex(s, -1) {
-		if l[0] > 0 && s[l[0]-1] == '-' || l[1] < len(s) && s[l[1]] == '-' {
+		if l[0] > 0 && isWordByte(s[l[0]-1]) || l[1] < len(s) && isWordByte(s[l[1]]) {
 			continue
 		}
-		// Starts and ends of each digit group in the run.
+		// Start and end of each digit group in the run.
 		var gs, ge []int
 		for i := l[0]; i < l[1]; i++ {
 			if isDigit(s[i]) && (i == l[0] || !isDigit(s[i-1])) {
@@ -157,14 +166,7 @@ func cards(s string) string {
 			}
 		}
 		for g := 0; g < len(gs); {
-			end := -1
-			for h := len(ge) - 1; h >= g; h-- {
-				m := s[gs[g]:ge[h]]
-				if n := countDigits(m); n >= 13 && n <= 19 && luhnDigits(m) {
-					end = h
-					break
-				}
-			}
+			end := cardAt(s, gs, ge, g)
 			if end < 0 {
 				g++
 				continue
@@ -179,14 +181,30 @@ func cards(s string) string {
 	return b.String()
 }
 
-func countDigits(m string) int {
-	n := 0
-	for i := 0; i < len(m); i++ {
-		if isDigit(m[i]) {
-			n++
+// cardAt returns the index of the last group of a Luhn-valid card starting
+// at group g, or -1.
+func cardAt(s string, gs, ge []int, g int) int {
+	glen := func(i int) int { return ge[i] - gs[i] }
+	for _, shape := range cardShapes {
+		if g+len(shape) > len(gs) {
+			continue
+		}
+		ok := true
+		for k, n := range shape {
+			if glen(g+k) != n {
+				ok = false
+				break
+			}
+		}
+		end := g + len(shape) - 1
+		if ok && luhnDigits(s[gs[g]:ge[end]]) {
+			return end
 		}
 	}
-	return n
+	if n := glen(g); n >= 13 && n <= 19 && luhnDigits(s[gs[g]:ge[g]]) {
+		return g
+	}
+	return -1
 }
 
 // validSSN drops numbers the SSA never issues: area 000, 666 or 9xx, group

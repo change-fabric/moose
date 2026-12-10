@@ -3,6 +3,7 @@ package redact
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 type tc struct{ in, want string }
@@ -70,7 +71,12 @@ func TestCreditCardPreset(t *testing.T) {
 		{"exp 12 2028 card 4111 1111 1111 1111", "exp 12 2028 card [REDACTED]"},
 		{"qty 7 4111111111111111", "qty 7 [REDACTED]"},
 		{"two 4111111111111111 5500000000000004", "two [REDACTED] [REDACTED]"},
-		{"glued -4111111111111111", "glued -4111111111111111"},
+		{"card -4111111111111111", "card -[REDACTED]"},
+		{"4111111111111111-", "[REDACTED]-"},
+		{"6 4111 1111 1111 1111", "6 [REDACTED]"},
+		{"diners 3056-930902-5904", "diners [REDACTED]"},
+		{"x4111111111111111", "x4111111111111111"},
+		{"4111111111111111y", "4111111111111111y"},
 	})
 }
 
@@ -114,5 +120,20 @@ func TestNoPresetsChangesNothing(t *testing.T) {
 	in := "a@b.io 212-555-0123 123-45-6789 4111111111111111"
 	if got := r.Apply(in); got != in {
 		t.Fatalf("got %q", got)
+	}
+}
+
+// TestCardScanIsLinear runs the card preset over 10k space-separated 4-digit
+// groups; a span search over every pair of groups would be quadratic.
+func TestCardScanIsLinear(t *testing.T) {
+	in := strings.Repeat("1234 ", 10000)
+	r, err := New(nil, []string{"credit_card"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	r.Apply(in)
+	if d := time.Since(start); d > 100*time.Millisecond {
+		t.Fatalf("10k groups took %v, want under 100ms", d)
 	}
 }
