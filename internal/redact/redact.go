@@ -134,28 +134,28 @@ func isPhoneNeighbor(s string, i, dir int) bool {
 	return isWordByte(c) || c == '-' || c == '+'
 }
 
-// cardShapes are the grouped card layouts, tried in order: 4-4-4-4 with an
-// optional fifth group of 1 to 3 digits, 4-6-5 (Amex), 4-6-4 (Diners). A
-// single contiguous group of 13 to 19 digits is tried last.
+// cardShapes are the grouped card layouts: 4-4-4-4 with an optional fifth
+// group of 1 to 3 digits, 4-6-5 (Amex), 4-6-4 (Diners). A single contiguous
+// group of 13 to 19 digits is tried after them.
 var cardShapes = [][]int{
 	{4, 4, 4, 4, 3}, {4, 4, 4, 4, 2}, {4, 4, 4, 4, 1}, {4, 4, 4, 4},
 	{4, 6, 5}, {4, 6, 4},
 }
 
-// cards redacts Luhn-valid card numbers. It finds runs of digit groups joined
-// by one space or dash, skips a run with a letter or digit glued to either
-// end, and scans the run's groups left to right. At each group it takes the
-// first card shape that matches whole groups and passes Luhn, then resumes
-// after it. Each group tries a fixed number of shapes of at most 5 groups, so
-// the work is linear in the input.
+// cardCheck is called once per candidate shape tried; tests count calls to
+// bound the work.
+var cardCheck = func() {}
+
+// cards redacts Luhn-valid card numbers. It splits runs of digit groups
+// joined by one space or dash into groups. A group with a letter or digit
+// glued to it (only possible at a run's ends) cannot be part of a card. At
+// each group it takes the first shape that matches whole groups and passes
+// Luhn. Overlapping windows are merged and the union is redacted, failing
+// toward redaction. Each group tries at most 7 candidates.
 func cards(s string) string {
 	var b strings.Builder
 	last := 0
 	for _, l := range digitRunRE.FindAllStringIndex(s, -1) {
-		if l[0] > 0 && isWordByte(s[l[0]-1]) || l[1] < len(s) && isWordByte(s[l[1]]) {
-			continue
-		}
-		// Start and end of each digit group in the run.
 		var gs, ge []int
 		for i := l[0]; i < l[1]; i++ {
 			if isDigit(s[i]) && (i == l[0] || !isDigit(s[i-1])) {
@@ -165,17 +165,34 @@ func cards(s string) string {
 				ge = append(ge, i+1)
 			}
 		}
-		for g := 0; g < len(gs); {
-			end := cardAt(s, gs, ge, g)
+		lo, hi := 0, len(gs) // usable groups are [lo, hi)
+		if l[0] > 0 && isWordByte(s[l[0]-1]) {
+			lo = 1
+		}
+		if l[1] < len(s) && isWordByte(s[l[1]]) {
+			hi--
+		}
+		cs, ce := -1, -1 // current merged window, in groups
+		flush := func() {
+			if cs >= 0 {
+				b.WriteString(s[last:gs[cs]])
+				b.WriteString(Marker)
+				last = ge[ce]
+			}
+		}
+		for g := lo; g < hi; g++ {
+			end := cardAt(s, gs[:hi], ge[:hi], g)
 			if end < 0 {
-				g++
 				continue
 			}
-			b.WriteString(s[last:gs[g]])
-			b.WriteString(Marker)
-			last = ge[end]
-			g = end + 1
+			if cs >= 0 && g <= ce {
+				ce = max(ce, end)
+				continue
+			}
+			flush()
+			cs, ce = g, end
 		}
+		flush()
 	}
 	b.WriteString(s[last:])
 	return b.String()
@@ -186,6 +203,7 @@ func cards(s string) string {
 func cardAt(s string, gs, ge []int, g int) int {
 	glen := func(i int) int { return ge[i] - gs[i] }
 	for _, shape := range cardShapes {
+		cardCheck()
 		if g+len(shape) > len(gs) {
 			continue
 		}
@@ -201,6 +219,7 @@ func cardAt(s string, gs, ge []int, g int) int {
 			return end
 		}
 	}
+	cardCheck()
 	if n := glen(g); n >= 13 && n <= 19 && luhnDigits(s[gs[g]:ge[g]]) {
 		return g
 	}

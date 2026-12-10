@@ -3,7 +3,6 @@ package redact
 import (
 	"strings"
 	"testing"
-	"time"
 )
 
 type tc struct{ in, want string }
@@ -77,6 +76,10 @@ func TestCreditCardPreset(t *testing.T) {
 		{"diners 3056-930902-5904", "diners [REDACTED]"},
 		{"x4111111111111111", "x4111111111111111"},
 		{"4111111111111111y", "4111111111111111y"},
+		{"v2 4111 1111 1111 1111", "v2 [REDACTED]"},
+		{"v4111 1111 1111 1111", "v4111 1111 1111 1111"},
+		{"4111 1111 1111 1111x", "4111 1111 1111 1111x"},
+		{"5500 0000 0000 0004 4111 1111 1111 1111", "[REDACTED] [REDACTED]"},
 	})
 }
 
@@ -123,17 +126,42 @@ func TestNoPresetsChangesNothing(t *testing.T) {
 	}
 }
 
-// TestCardScanIsLinear runs the card preset over 10k space-separated 4-digit
-// groups; a span search over every pair of groups would be quadratic.
-func TestCardScanIsLinear(t *testing.T) {
-	in := strings.Repeat("1234 ", 10000)
+// TestCardOverlapRedactsUnion: when a second Luhn-valid window starts
+// inside the first, the union is redacted; otherwise only the first.
+func TestCardOverlapRedactsUnion(t *testing.T) {
 	r, err := New(nil, []string{"credit_card"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	start := time.Now()
-	r.Apply(in)
-	if d := time.Since(start); d > 100*time.Millisecond {
-		t.Fatalf("10k groups took %v, want under 100ms", d)
+	// 1111 1111 1111 4111 passes Luhn, so the windows overlap.
+	if !luhnDigits("1111111111114111") {
+		t.Fatal("fixture: second window should pass Luhn")
+	}
+	if got := r.Apply("pay 4111 1111 1111 1111 4111 now"); got != "pay [REDACTED] now" {
+		t.Fatalf("overlap: got %q", got)
+	}
+	// 1111 1111 1111 1234 fails Luhn: only the first card goes.
+	if luhnDigits("1111111111111234") {
+		t.Fatal("fixture: second window should fail Luhn")
+	}
+	if got := r.Apply("pay 4111 1111 1111 1111 1234 now"); got != "pay [REDACTED] 1234 now" {
+		t.Fatalf("no overlap: got %q", got)
+	}
+}
+
+// TestCardWorkIsBoundedPerGroup counts candidate checks over 10k
+// space-separated 4-digit groups: at most 7 per group.
+func TestCardWorkIsBoundedPerGroup(t *testing.T) {
+	const groups = 10000
+	n := 0
+	cardCheck = func() { n++ }
+	defer func() { cardCheck = func() {} }()
+	r, err := New(nil, []string{"credit_card"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Apply(strings.Repeat("1234 ", groups))
+	if n == 0 || n > 7*groups {
+		t.Fatalf("%d candidate checks for %d groups, want 1..%d", n, groups, 7*groups)
 	}
 }
