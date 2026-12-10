@@ -174,7 +174,7 @@ func newStack(opts Options, origin string) (*stack, error) {
 	apiSrv := (&api.Server{Store: s.apprSt, Owner: owner, BaseURL: origin, Secret: s.secret, Now: s.clk.Now}).Handler()
 	s.client = &api.Client{BaseURL: origin, Secret: s.secret, Now: s.clk.Now, HTTP: &http.Client{Transport: handlerTransport{apiSrv}}}
 
-	s.provs = &fakeProviders{}
+	s.provs = &fakeProviders{log: slog.New(slog.NewTextHandler(os.Stderr, nil))}
 	s.send = &sendflow.Service{Store: s.emailSt, Seal: seal, Approver: s.client, Providers: s.provs,
 		ReceiptKey: pub, RPID: rpID, Live: true, Now: s.clk.Now, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 

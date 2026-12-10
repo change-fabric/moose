@@ -1,0 +1,23 @@
+# The web fixture (test/web/fixture) next to a Mailpit outbox: every mail
+# approved in the fixture is relayed to Mailpit, readable at
+# http://localhost:8025. Both ports are published on loopback only, and the
+# fixture refuses any relay host but this Mailpit service (checkSMTP).
+#
+#   make sandbox        build the fixture and start both
+#   make sandbox-down   stop them
+name: moose-sandbox
+services:
+  fixture:
+    image: alpine:3.20
+    command: ["/webfixture", "-listen", "0.0.0.0:8101", "-origin", "http://localhost:8101", "-providers", "google,microsoft"]
+    environment:
+      MOOSE_FIXTURE_SMTP: mailpit:1025
+    volumes:
+      - ../../dist/webfixture:/webfixture:ro
+    ports:
+      - "127.0.0.1:8101:8101"
+    depends_on: [mailpit]
+  mailpit:
+    image: axllent/mailpit:v1.21
+    ports:
+      - "127.0.0.1:8025:8025"

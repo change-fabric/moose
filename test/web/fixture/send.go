@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/mail"
 	"sort"
@@ -22,9 +23,16 @@ import (
 type fakeProviders struct {
 	mu sync.Mutex
 	m  map[string]*fake.Provider
+	// relay, when set, is the local SMTP server every delivered message is
+	// also handed to (checkSMTP has passed it).
+	relay string
+	log   *slog.Logger
 }
 
 func (p *fakeProviders) Provider(_ context.Context, a estore.Account) (provider.Provider, error) {
+	if p.relay != "" {
+		return relayProvider{Provider: p.of(a.ID), addr: p.relay, log: p.log}, nil
+	}
 	return p.of(a.ID), nil
 }
 
