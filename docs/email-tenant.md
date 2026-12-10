@@ -189,5 +189,14 @@ expired; `uncertain` moves to `failed` only through an operator reconcile
 (`ResolveUnknown`). The sweeper Lambda reads the email table and the service
 secret for this; `moose-email sweep-sends` runs the same step by hand.
 
-Attachments live about an hour and the sweeper runs every 15 minutes.
+Approvals no agent came back for. An approved invite enable or contact trust
+batch is applied by the sweeper if the agent never calls again: each one is
+marked (`APPRSWEEP#<request id>`) when it is created, and the sweeper applies it
+through the same code as the agent's call, then drops the marker. A receipt that
+can no longer verify (it lapsed after 15 minutes) closes the request as expired,
+counts `ApprovalsSweepFailed` and fires the `approvals-sweep-failed` alarm; History
+shows the request as expired, not approved.
+
+Attachments live about an hour and the sweeper runs every 5 minutes, well inside
+the 15-minute receipt lifetime.
 Teardown: set `deletion_protection = false` and apply before destroying.

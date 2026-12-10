@@ -11,6 +11,7 @@ import (
 	"github.com/change-fabric/moose/internal/accounts/store"
 	"github.com/change-fabric/moose/internal/accounts/store/sqlite"
 	"github.com/change-fabric/moose/internal/approvalsweep"
+	apstore "github.com/change-fabric/moose/internal/approver/store"
 	"github.com/change-fabric/moose/internal/calendar/inviteflow"
 	"github.com/change-fabric/moose/internal/email/sendflow"
 	"github.com/change-fabric/moose/internal/email/sendflow/flowtest"
@@ -26,7 +27,10 @@ type rig struct {
 	send   *sendflow.Service
 	sw     *approvalsweep.Sweeper
 	acct   store.Account
+	now    time.Time
 }
+
+func (r *rig) clock() time.Time { return r.now }
 
 // newRig wires the sweeper the way the Lambda does: the real invite and send
 // services over one store and one approver, with no providers.
@@ -47,9 +51,10 @@ func newRig(t *testing.T) *rig {
 		t.Fatal(err)
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	r := &rig{t: t, st: st, ap: ap, acct: acct}
-	r.invite = &inviteflow.Service{Store: st, Approver: ap, ReceiptKey: ap.PublicKeyPEM(), RPID: flowtest.RPID, Log: log}
-	r.send = &sendflow.Service{Store: st, Approver: ap, ReceiptKey: ap.PublicKeyPEM(), RPID: flowtest.RPID, Log: log}
+	r := &rig{t: t, st: st, ap: ap, acct: acct, now: now}
+	ap.Now = r.clock
+	r.invite = &inviteflow.Service{Store: st, Approver: ap, ReceiptKey: ap.PublicKeyPEM(), RPID: flowtest.RPID, Log: log, Now: r.clock}
+	r.send = &sendflow.Service{Store: st, Approver: ap, ReceiptKey: ap.PublicKeyPEM(), RPID: flowtest.RPID, Log: log, Now: r.clock}
 	r.sw = approvalsweep.New(st, r.invite, r.send, log)
 	return r
 }
@@ -283,5 +288,40 @@ func TestATrustBatchInterruptedAfterItsApplyIsSettled(t *testing.T) {
 	}
 	if ap, _ := r.st.GetApproval(ctx, id); ap.Status != store.ApprovalConsumed {
 		t.Errorf("status = %s, want consumed", ap.Status)
+	}
+}
+
+// #131: an approval the sweep reaches only after its receipt lapsed can never
+// apply. One sweep closes it as expired and drops its marker; nothing retries
+// it every tick for a day.
+func TestAnApprovalWhoseReceiptLapsedIsClosedOnce(t *testing.T) {
+	for _, kind := range []string{store.KindAccountInviteEnable, store.KindContactTrustBatch} {
+		t.Run(kind, func(t *testing.T) {
+			r := newRig(t)
+			var id string
+			if kind == store.KindAccountInviteEnable {
+				id = r.requestInvites()
+			} else {
+				id = r.proposeTrust("new@example.org")
+			}
+			r.ap.Approve(id)
+			r.now = r.now.Add(apstore.ReceiptLifetime + time.Minute)
+			rep := r.sweep()
+			if rep.Failed != 1 || rep.Errors != 0 || rep.Applied != 0 || rep.Settled != 1 || r.marked() != 0 {
+				t.Fatalf("sweep = %+v, marked %d", rep, r.marked())
+			}
+			if ap, _ := r.st.GetApproval(ctx, id); ap.Status != store.ApprovalExpired {
+				t.Errorf("status = %s, want expired", ap.Status)
+			}
+			if r.account().InviteEnabled {
+				t.Error("a lapsed approval turned invites on")
+			}
+			if c, err := r.st.GetContact(ctx, r.acct.ID, "new@example.org"); err == nil && c.Trust == store.TrustTrusted {
+				t.Error("a lapsed approval trusted the contact")
+			}
+			if rep = r.sweep(); rep.Examined != 0 {
+				t.Errorf("second sweep = %+v, want nothing left", rep)
+			}
+		})
 	}
 }

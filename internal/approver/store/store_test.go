@@ -1407,3 +1407,27 @@ func TestOutcomeWithoutTrustLeavesResultsEmpty(t *testing.T) {
 		}
 	})
 }
+
+// The two kinds the email sweeper applies without the agent (#131): when one
+// lapses unapplied, History reads expired, never approved.
+func TestSweepRecordsALapsedSweptKindAsExpired(t *testing.T) {
+	for _, kind := range []string{"account-invite-enable", "contact-trust-batch"} {
+		t.Run(kind, func(t *testing.T) {
+			backends(t, func(t *testing.T, e env) {
+				ctx := context.Background()
+				create(t, e, "apr_1", "k-apr_1", kind)
+				now := e.clk.now()
+				if _, err := e.st.Approve(ctx, "apr_1", now, false, signFn(t, signer(t), now)); err != nil {
+					t.Fatal(err)
+				}
+				e.clk.add(store.ReceiptLifetime + time.Second)
+				if _, err := e.st.Sweep(ctx, "pat", e.clk.now()); err != nil {
+					t.Fatal(err)
+				}
+				if r := mustGet(t, e, "apr_1"); r.Outcome != store.OutcomeExpired || r.OutcomeReason != "receipt_lapsed" {
+					t.Errorf("outcome %q (%s), want expired (receipt_lapsed)", r.Outcome, r.OutcomeReason)
+				}
+			})
+		})
+	}
+}

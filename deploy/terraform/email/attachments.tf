@@ -297,6 +297,25 @@ resource "aws_cloudwatch_metric_alarm" "sweeper_dlq" {
   alarm_actions       = [aws_sns_topic.alerts.arn]
 }
 
+# Fires when the sweep closed an approved invite enable or contact trust batch
+# because its receipt could never verify (usually lapsed while the sweeper was
+# failing): the owner approved and the change was not made. History shows it
+# as expired; the sweep logs the request id.
+resource "aws_cloudwatch_metric_alarm" "approvals_sweep_failed" {
+  alarm_name          = "${local.sweeper_name}-approvals-sweep-failed"
+  alarm_description   = "An approved invite enable or contact trust batch was closed unapplied: its receipt failed. Search the sweeper logs for receipt failed, closing."
+  namespace           = "Moose/Approvals"
+  metric_name         = "ApprovalsSweepFailed"
+  statistic           = "Sum"
+  period              = 900
+  evaluation_periods  = 1
+  threshold           = 0
+  comparison_operator = "GreaterThanThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
+}
+
 # Fires when an outcome could not be pushed to the approver for seven days (the
 # sweeper retries with backoff until then), so history would never learn what
 # happened to that send. The sweeper publishes the count on every run; the
