@@ -80,6 +80,8 @@ type stack struct {
 	guard   *session.Guard
 	auth    *webauthntest.Authenticator
 	client  *api.Client
+	send    *sendflow.Service
+	provs   *fakeProviders
 	handler http.Handler
 	closers []func()
 
@@ -171,6 +173,10 @@ func newStack(opts Options, origin string) (*stack, error) {
 
 	apiSrv := (&api.Server{Store: s.apprSt, Owner: owner, BaseURL: origin, Secret: s.secret, Now: s.clk.Now}).Handler()
 	s.client = &api.Client{BaseURL: origin, Secret: s.secret, Now: s.clk.Now, HTTP: &http.Client{Transport: handlerTransport{apiSrv}}}
+
+	s.provs = &fakeProviders{}
+	s.send = &sendflow.Service{Store: s.emailSt, Seal: seal, Approver: s.client, Providers: s.provs,
+		ReceiptKey: pub, RPID: rpID, Live: true, Now: s.clk.Now, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 
 	adapters := []connect.Adapter{fakeGoogle(origin)}
 	if opts.Providers == "google,microsoft" {
