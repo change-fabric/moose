@@ -11,13 +11,13 @@ import (
 	"io"
 	"net/url"
 	"os"
-	"regexp"
 	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
 
 	"github.com/change-fabric/moose/internal/drive/core"
+	"github.com/change-fabric/moose/internal/redact"
 )
 
 // Environments and identity modes.
@@ -95,6 +95,9 @@ type ConnectorConfig struct {
 
 type Redaction struct {
 	Patterns []string `yaml:"patterns"`
+	// Presets names vetted pattern sets (email, phone, us_ssn, credit_card)
+	// applied before Patterns. Empty by default.
+	Presets []string `yaml:"presets"`
 }
 
 // Email configures moose-email.
@@ -431,10 +434,8 @@ func (c Config) ValidateDrive() error {
 		return errors.New("config: the drive: section is required by the Drive server")
 	}
 	var errs []error
-	for _, p := range d.Redaction.Patterns {
-		if _, err := regexp.Compile(p); err != nil {
-			errs = append(errs, fmt.Errorf("drive.redaction pattern %q: %v", p, err))
-		}
+	if _, err := redact.New(d.Redaction.Patterns, d.Redaction.Presets); err != nil {
+		errs = append(errs, fmt.Errorf("drive.redaction: %v", err))
 	}
 	for id, cc := range d.Connectors {
 		if cc.MaxDocumentBytes < 0 {

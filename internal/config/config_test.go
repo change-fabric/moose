@@ -163,13 +163,24 @@ email:
 
 func TestValidateDrive(t *testing.T) {
 	cases := map[string]struct{ yaml, want string }{
-		"bad regex": {"drive: {redaction: {patterns: ['(']}}\n", "drive.redaction pattern"},
-		"negative":  {"drive: {connectors: {gdrive: {max_document_bytes: -1}}}\n", "drive.connectors.gdrive.max_document_bytes"},
+		"bad regex":      {"drive: {redaction: {patterns: ['(']}}\n", "drive.redaction: invalid redaction pattern"},
+		"unknown preset": {"drive: {redaction: {presets: [email, address]}}\n", `drive.redaction: unknown redaction preset "address"`},
+		"negative":       {"drive: {connectors: {gdrive: {max_document_bytes: -1}}}\n", "drive.connectors.gdrive.max_document_bytes"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			wantErr(t, load(t, tc.yaml, nil).ValidateDrive(), tc.want)
 		})
+	}
+}
+
+func TestDrivePresetsLoad(t *testing.T) {
+	cfg := load(t, "drive: {redaction: {presets: [email, phone, us_ssn, credit_card], patterns: ['AKIA[0-9A-Z]{16}']}}\n", nil)
+	if err := cfg.ValidateDrive(); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(cfg.Drive.Redaction.Presets); got != 4 {
+		t.Fatalf("presets = %d, want 4", got)
 	}
 }
 
