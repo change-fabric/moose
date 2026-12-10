@@ -1,0 +1,10 @@
+{
+  "table": {
+    "dynamodb:GetItem": ["ACCT#*", "APPR#*", "CBATCH#*", "OUTBOX#*", "OWNER#*", "SEND#*"],
+    "dynamodb:PutItem": ["ACCT#*", "APPR#*", "AUDIT#*", "AUDITONCE#*", "CBATCH#*", "OUTBOX#*", "SEND#*"],
+    "dynamodb:DeleteItem": ["OUTBOX#*"]
+  },
+  "index": {
+    "dynamodb:Query": ["OUTBOX", "SENDSWEEP"]
+  }
+}

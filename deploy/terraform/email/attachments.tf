@@ -120,6 +120,11 @@ resource "aws_s3_bucket_policy" "attachments" {
 
 # ---- the sweeper ----
 
+locals {
+  # The email-table row families the sweeper reads and writes, per action.
+  sweeper_keys = jsondecode(file("${path.module}/sweeper-dynamo-keys.json"))
+}
+
 resource "aws_sqs_queue" "sweeper_dlq" {
   name                      = "${local.sweeper_name}-dlq"
   message_retention_seconds = 1209600
@@ -151,25 +156,42 @@ data "aws_iam_policy_document" "sweeper" {
     resources = [aws_sqs_queue.sweeper_dlq.arn]
   }
 
-  # The outcome outbox step (cmd/moose-attach-sweeper, internal/email/outbox)
-  # reads the OUTBOX rows of the email table through the g1 index, deletes the
-  # ones it pushes and rewrites the retry state of the ones it does not, and
-  # signs its calls to the approver with the service secret. The send step
-  # (sendflow.SweepSends, post-send recovery only) uses the same actions: it
-  # lists sent rows through the g1 index and reads and writes the ledger,
-  # approval, account, contact, contact batch, audit and outbox rows. It
-  # decrypts nothing, so it has no key on the data or the preview, and no
-  # provider secret.
-  statement {
-    sid = "OutcomeOutbox"
-    actions = [
-      "dynamodb:GetItem",
-      "dynamodb:PutItem",
-      "dynamodb:UpdateItem",
-      "dynamodb:DeleteItem",
-      "dynamodb:Query",
-    ]
-    resources = [aws_dynamodb_table.email.arn, "${aws_dynamodb_table.email.arn}/index/*"]
+  # The outcome outbox step (internal/email/outbox) and the send step
+  # (sendflow.SweepSends, post-send recovery only) touch only the row families
+  # in sweeper-dynamo-keys.json, each with only the actions it uses.
+  # dynamodb:LeadingKeys is the table's partition key (pk) on item calls, each
+  # item of a TransactWriteItems included, and the index's partition key (g1)
+  # on a Query of g1-index. It cannot see sort keys, so ACCT#* also covers the
+  # hourly cap and draft rows in an account's partition.
+  # TestSweeperIAMMatchesTheKeysItUses records every key the sweeper uses and
+  # fails when it and the file disagree. The sweeper decrypts nothing, so it
+  # has no key on the data or the preview, and no provider secret.
+  dynamic "statement" {
+    for_each = local.sweeper_keys.table
+    content {
+      sid       = "Table${replace(statement.key, "dynamodb:", "")}"
+      actions   = [statement.key]
+      resources = [aws_dynamodb_table.email.arn]
+      condition {
+        test     = "ForAllValues:StringLike"
+        variable = "dynamodb:LeadingKeys"
+        values   = statement.value
+      }
+    }
+  }
+
+  dynamic "statement" {
+    for_each = local.sweeper_keys.index
+    content {
+      sid       = "Index${replace(statement.key, "dynamodb:", "")}"
+      actions   = [statement.key]
+      resources = ["${aws_dynamodb_table.email.arn}/index/g1-index"]
+      condition {
+        test     = "ForAllValues:StringLike"
+        variable = "dynamodb:LeadingKeys"
+        values   = statement.value
+      }
+    }
   }
 
   statement {
