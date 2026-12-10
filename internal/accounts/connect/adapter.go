@@ -35,6 +35,9 @@ type Adapter interface {
 	// Label is the provider's display name on the page and its badge.
 	Label() string
 	OAuthConfig(services []string) *oauth2.Config
+	// ReconnectConfig is OAuthConfig for signing in again to account a. The new
+	// refresh token has to cover every service the account already holds.
+	ReconnectConfig(a store.Account) *oauth2.Config
 	// AuthOptions are the provider-specific authorization request parameters.
 	// reconnectAddress is the mailbox being reconnected, empty for a new one.
 	AuthOptions(reconnectAddress string) []oauth2.AuthCodeOption
@@ -115,6 +118,10 @@ func (g *GoogleAdapter) Label() string { return "Google" }
 
 // OAuthConfig implements Adapter. Google serves mail only, so services is ignored.
 func (g *GoogleAdapter) OAuthConfig([]string) *oauth2.Config { return g.Config }
+
+// ReconnectConfig implements Adapter. include_granted_scopes (AuthOptions) already
+// carries the other services over.
+func (g *GoogleAdapter) ReconnectConfig(store.Account) *oauth2.Config { return g.Config }
 
 // AuthOptions implements Adapter: offline access with a forced consent screen,
 // so a refresh token always comes back. include_granted_scopes keeps a

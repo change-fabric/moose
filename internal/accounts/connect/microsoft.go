@@ -75,6 +75,15 @@ func (m *MicrosoftAdapter) Label() string { return "Microsoft" }
 // is ignored.
 func (m *MicrosoftAdapter) OAuthConfig([]string) *oauth2.Config { return m.Config }
 
+// ReconnectConfig implements Adapter. A personal account's refresh token covers
+// only the scopes its own sign-in named, so a calendar the account holds is
+// asked for again.
+func (m *MicrosoftAdapter) ReconnectConfig(a store.Account) *oauth2.Config {
+	c := *m.Config
+	c.Scopes = scopes.Union(m.Config.Scopes, a.Services[store.ServiceCalendar].Scopes)
+	return &c
+}
+
 // AuthOptions implements Adapter. A new connection shows the account picker, so
 // the owner chooses between a work and a personal sign-in; a reconnect hints
 // the mailbox it expects. Entra returns a refresh token because of the

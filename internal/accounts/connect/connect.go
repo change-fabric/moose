@@ -32,6 +32,7 @@ import (
 
 	"github.com/change-fabric/moose/internal/accounts/envelope"
 	"github.com/change-fabric/moose/internal/accounts/palette"
+	"github.com/change-fabric/moose/internal/accounts/scopes"
 	"github.com/change-fabric/moose/internal/accounts/store"
 	"github.com/change-fabric/moose/internal/email/provider"
 	"github.com/change-fabric/moose/internal/webui"
@@ -444,12 +445,12 @@ func (s *Server) start(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, "store connect state", err)
 		return
 	}
-	hint := ""
+	hint, cfg := "", ad.OAuthConfig(nil)
 	if a, ok := findByID(accts, st.ReconnectID); ok {
-		hint = a.Address
+		hint, cfg = a.Address, ad.ReconnectConfig(a)
 	}
 	opts := append([]oauth2.AuthCodeOption{oauth2.S256ChallengeOption(verifier)}, ad.AuthOptions(hint)...)
-	http.Redirect(w, r, ad.OAuthConfig(nil).AuthCodeURL(state, opts...), http.StatusSeeOther)
+	http.Redirect(w, r, cfg.AuthCodeURL(state, opts...), http.StatusSeeOther)
 }
 
 func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
@@ -624,6 +625,21 @@ func mergeMailGrant(have map[string]store.ServiceGrant, scopes []string, now tim
 	return out
 }
 
+// keepCoveredCalendar narrows a Microsoft calendar grant to the scopes the new
+// token holds, and removes it when there are none. A refresh names every
+// recorded scope, and Microsoft refuses all of them if the token lacks one.
+func keepCoveredCalendar(services map[string]store.ServiceGrant, granted []string) {
+	cal, ok := services[store.ServiceCalendar]
+	if !ok {
+		return
+	}
+	if cal.Scopes = scopes.Of(ProviderMicrosoft, store.ServiceCalendar, granted); len(cal.Scopes) == 0 {
+		delete(services, store.ServiceCalendar)
+		return
+	}
+	services[store.ServiceCalendar] = cal
+}
+
 // saveAccount creates the account or reattaches the same Google identity to its
 // existing one, so a reconnect keeps the id, colour and nickname.
 func (s *Server) saveAccount(ctx context.Context, owner string, ad Adapter, st store.ConnectState, p Profile, refresh string, allScopes, mailScopes []string) (store.Account, error) {
@@ -670,10 +686,14 @@ func (s *Server) saveAccount(ctx context.Context, owner string, ad Adapter, st s
 		if err := s.writeCredential(ctx, owner, existing.ID, sealed); err != nil {
 			return store.Account{}, err
 		}
+		services := mergeMailGrant(existing.Services, mailScopes, now)
+		if name == ProviderMicrosoft {
+			keepCoveredCalendar(services, allScopes)
+		}
 		patch := store.AccountPatch{
 			Status: store.Ptr(store.StatusOK), LastError: store.Ptr(""),
 			Address: store.Ptr(p.Address), ProviderUID: store.Ptr(uid), Caps: store.Ptr(p.Caps), Scopes: store.Ptr(allScopes),
-			Services: store.Ptr(mergeMailGrant(existing.Services, mailScopes, now)),
+			Services: store.Ptr(services),
 		}
 		if p.DisplayName != "" {
 			patch.DisplayName = store.Ptr(p.DisplayName)
