@@ -22,16 +22,137 @@ import (
 )
 
 const (
-	// keysFile is the file the sweeper's IAM policy builds its table
-	// statements and their dynamodb:LeadingKeys conditions from.
-	keysFile = "../../deploy/terraform/email/sweeper-dynamo-keys.json"
-	tfFile   = "../../deploy/terraform/email/attachments.tf"
+	// policyFile holds every grant the sweeper has on the email table, as IAM
+	// statements with ${table_arn} for the table's ARN.
+	policyFile = "../../deploy/terraform/email/sweeper-dynamo-policy.json"
+	tfFile     = "../../deploy/terraform/email/attachments.tf"
+	// templateCall is the one line of the sweeper's policy document that may
+	// name the table: it merges policyFile whole.
+	templateCall = `source_policy_documents = [jsonencode(jsondecode(templatefile("${path.module}/sweeper-dynamo-policy.json", { table_arn = aws_dynamodb_table.email.arn })))]`
+
+	tableARN = "arn:aws:dynamodb:us-east-1:111122223333:table/moose-email-test"
+	indexARN = tableARN + "/index/g1-index"
 )
 
-// sweeperKeys is the keys file: per IAM action, the partition key patterns
-// of the table rows the sweeper may touch.
-type sweeperKeys struct {
-	Table map[string][]string `json:"table"`
+// statement is one IAM statement of policyFile. Action and Resource are
+// single strings: a list does not decode, so each statement grants one action
+// on one resource.
+type statement struct {
+	Sid       string
+	Effect    string
+	Action    string
+	Resource  string
+	Condition map[string]map[string][]string `json:",omitempty"`
+}
+
+type document struct {
+	Version   string
+	Statement []statement
+}
+
+// loadPolicy renders policyFile as Terraform does and decodes it strictly: an
+// unknown field (NotAction, NotResource, Principal) or another placeholder
+// fails.
+func loadPolicy(raw []byte) (document, error) {
+	text := strings.ReplaceAll(string(raw), "${table_arn}", tableARN)
+	if strings.Contains(text, "${") || strings.Contains(text, "%{") {
+		return document{}, fmt.Errorf("%s has a template expression other than ${table_arn}", policyFile)
+	}
+	dec := json.NewDecoder(bytes.NewReader([]byte(text)))
+	dec.DisallowUnknownFields()
+	var doc document
+	if err := dec.Decode(&doc); err != nil {
+		return document{}, err
+	}
+	return doc, nil
+}
+
+var (
+	// namedAction is one DynamoDB action, no wildcard.
+	namedAction = regexp.MustCompile(`^dynamodb:[A-Z][A-Za-z]+$`)
+	// tablePattern is one row family: an upper-case prefix ending in # and a
+	// trailing *. A bare * or a prefix without its # would reach other families.
+	tablePattern = regexp.MustCompile(`^[A-Z]+#\*$`)
+)
+
+// shapeProblems checks the statement set: each statement allows one named
+// DynamoDB action; a table statement is on the table ARN under a LeadingKeys
+// condition of row-family prefixes, one per action; and there is exactly one
+// index statement, an unconditioned Query on g1-index.
+func shapeProblems(doc document) []string {
+	var out []string
+	if doc.Version != "2012-10-17" {
+		out = append(out, "policy version is "+doc.Version)
+	}
+	sids, actions, index := map[string]bool{}, map[string]bool{}, 0
+	for _, s := range doc.Statement {
+		where := fmt.Sprintf("statement %q", s.Sid)
+		if s.Sid == "" || sids[s.Sid] {
+			out = append(out, where+": the sid is empty or repeated")
+		}
+		sids[s.Sid] = true
+		if s.Effect != "Allow" {
+			out = append(out, where+": effect is "+s.Effect)
+		}
+		if !namedAction.MatchString(s.Action) {
+			out = append(out, where+": action "+s.Action+" is not one named DynamoDB action")
+		}
+		switch s.Resource {
+		case tableARN:
+			if actions[s.Action] {
+				out = append(out, where+": a second table statement for "+s.Action)
+			}
+			actions[s.Action] = true
+			like, ok := s.Condition["ForAllValues:StringLike"]
+			keys, ok2 := like["dynamodb:LeadingKeys"]
+			if len(s.Condition) != 1 || !ok || len(like) != 1 || !ok2 || len(keys) == 0 {
+				out = append(out, where+": a table statement needs exactly ForAllValues:StringLike on dynamodb:LeadingKeys")
+			}
+			for _, k := range keys {
+				if !tablePattern.MatchString(k) {
+					out = append(out, fmt.Sprintf("%s: %q is not one row family (%s)", where, k, tablePattern))
+				}
+			}
+		case indexARN:
+			index++
+			if s.Action != "dynamodb:Query" || s.Condition != nil {
+				out = append(out, where+": the index statement is an unconditioned dynamodb:Query")
+			}
+		default:
+			out = append(out, where+": resource "+s.Resource+" is neither the table nor g1-index")
+		}
+	}
+	if index != 1 {
+		out = append(out, fmt.Sprintf("%d index statements, want 1", index))
+	}
+	return out
+}
+
+// tableGrants is the prefixes each table statement allows, by action.
+func tableGrants(doc document) map[string][]string {
+	out := map[string][]string{}
+	for _, s := range doc.Statement {
+		if s.Resource == tableARN {
+			out[s.Action] = append(out[s.Action], s.Condition["ForAllValues:StringLike"]["dynamodb:LeadingKeys"]...)
+		}
+	}
+	return out
+}
+
+func readPolicy(t *testing.T) document {
+	t.Helper()
+	raw, err := os.ReadFile(policyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := loadPolicy(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range shapeProblems(doc) {
+		t.Error(p)
+	}
+	return doc
 }
 
 // recorder notes the IAM action and partition key (pk) of every table call,
@@ -83,13 +204,8 @@ func like(pattern, key string) bool {
 	return pattern == key
 }
 
-// tablePattern is one row family: an upper-case prefix ending in # and a
-// trailing *. A bare * or a prefix without its # would reach other families.
-var tablePattern = regexp.MustCompile(`^[A-Z]+#\*$`)
-
-// problems lists every key no pattern of its action allows (prod would deny
-// it), every pattern no key used (the grant is wider than the code) and every
-// pattern of the wrong shape.
+// problems lists every key no prefix of its action allows (prod would deny
+// it) and every prefix no key used (the grant is wider than the code).
 func problems(policy, got map[string][]string) []string {
 	var out []string
 	for action, keys := range got {
@@ -99,21 +215,18 @@ func problems(policy, got map[string][]string) []string {
 				allowed = allowed || like(p, k)
 			}
 			if !allowed {
-				out = append(out, fmt.Sprintf("the sweeper calls %s on %q, which %s does not allow", action, k, keysFile))
+				out = append(out, fmt.Sprintf("the sweeper calls %s on %q, which %s does not allow", action, k, policyFile))
 			}
 		}
 	}
 	for action, patterns := range policy {
 		for _, p := range patterns {
-			if !tablePattern.MatchString(p) {
-				out = append(out, fmt.Sprintf("%s grants %s on %q, which is not one row family (%s)", keysFile, action, p, tablePattern))
-			}
 			used := false
 			for _, k := range got[action] {
 				used = used || like(p, k)
 			}
 			if !used {
-				out = append(out, fmt.Sprintf("%s grants %s on %q, which the sweeper never uses", keysFile, action, p))
+				out = append(out, fmt.Sprintf("%s grants %s on %q, which the sweeper never uses", policyFile, action, p))
 			}
 		}
 	}
@@ -121,37 +234,14 @@ func problems(policy, got map[string][]string) []string {
 	return out
 }
 
-func readKeys(t *testing.T) sweeperKeys {
-	t.Helper()
-	raw, err := os.ReadFile(keysFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields() // the index has no key list: its statement is unconditioned
-	var policy sweeperKeys
-	if err := dec.Decode(&policy); err != nil {
-		t.Fatal(err)
-	}
-	return policy
-}
-
-func clone(m map[string][]string) map[string][]string {
-	out := map[string][]string{}
-	for k, v := range m {
-		out[k] = append([]string(nil), v...)
-	}
-	return out
-}
-
 // The Lambda's send and outbox steps use exactly the table row families the
-// IAM policy grants them, action by action, and query the index only for the
+// policy grants them, action by action, and query the index only for the
 // sweep and outbox values. The run covers the exercised recovery and outbox
 // scenarios, not every branch: post-send recovery (a new trusted contact, a
 // blocked one kept, a known mark, a contact batch a stalled call already
 // claimed), abandoned post-send work, and outbox rows both retried and pushed.
 func TestSweeperIAMMatchesTheKeysItUses(t *testing.T) {
-	policy := readKeys(t)
+	policy := tableGrants(readPolicy(t))
 	ctx := context.Background()
 	b, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "e.db"))
 	if err != nil {
@@ -205,7 +295,7 @@ func TestSweeperIAMMatchesTheKeysItUses(t *testing.T) {
 	}
 	must(rec.err)
 
-	for _, p := range problems(policy.Table, rec.table) {
+	for _, p := range problems(policy, rec.table) {
 		t.Error(p)
 	}
 	idx := append([]string(nil), rec.index...)
@@ -221,182 +311,97 @@ func TestSweeperIAMMatchesTheKeysItUses(t *testing.T) {
 	}
 }
 
-// A pattern wider than one row family fails, even though every key the
-// sweeper uses still matches it.
-func TestSweeperIAMRejectsOverBroadPatterns(t *testing.T) {
-	policy := readKeys(t)
-	got := map[string][]string{}
-	for action, ps := range policy.Table {
-		for _, p := range ps {
-			got[action] = append(got[action], strings.TrimSuffix(p, "*")+"x")
-		}
+// Every way of widening the policy file fails to load or fails its shape.
+func TestSweeperPolicyRejectsBroadStatements(t *testing.T) {
+	raw, err := os.ReadFile(policyFile)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if ps := problems(policy.Table, got); len(ps) != 0 {
-		t.Fatalf("the file as written: %v", ps)
+	src := string(raw)
+	if doc, err := loadPolicy(raw); err != nil || len(shapeProblems(doc)) != 0 {
+		t.Fatalf("the file as written: %v %v", err, shapeProblems(doc))
 	}
-	widen := func(action, from, to string) map[string][]string {
-		m := clone(policy.Table)
-		for i, p := range m[action] {
-			if p == from {
-				m[action][i] = to
-			}
-		}
-		return m
-	}
-	for name, wide := range map[string]map[string][]string{
-		"ACCT#* to *":       widen("dynamodb:GetItem", "ACCT#*", "*"),
-		"AUDIT#* to AUDIT*": widen("dynamodb:PutItem", "AUDIT#*", "AUDIT*"),
-		"SEND#* to SEND#x":  widen("dynamodb:PutItem", "SEND#*", "SEND#x"),
+	cond := "\"Condition\": {\n        \"ForAllValues:StringLike\": {\n          \"dynamodb:LeadingKeys\": [\"OUTBOX#*\"]\n        }\n      }"
+	for name, c := range map[string][2]string{
+		"ACCT#* to *":            {`["ACCT#*", "APPR#*", "CBATCH#*"`, `["*", "APPR#*", "CBATCH#*"`},
+		"AUDIT#* to AUDIT*":      {`"AUDIT#*"`, `"AUDIT*"`},
+		"exact key":              {`"SEND#*"]`, `"SEND#x"]`},
+		"dynamodb:* action":      {`"dynamodb:GetItem"`, `"dynamodb:*"`},
+		"Get* action":            {`"dynamodb:GetItem"`, `"dynamodb:Get*"`},
+		"* action":               {`"dynamodb:DeleteItem"`, `"*"`},
+		"non-dynamodb action":    {`"dynamodb:DeleteItem"`, `"s3:DeleteObject"`},
+		"action list":            {`"Action": "dynamodb:DeleteItem"`, `"Action": ["dynamodb:DeleteItem", "dynamodb:Scan"]`},
+		"* resource":             {`"Resource": "${table_arn}/index/g1-index"`, `"Resource": "*"`},
+		"index/* resource":       {`"${table_arn}/index/g1-index"`, `"${table_arn}/index/*"`},
+		"resource list":          {`"Resource": "${table_arn}/index/g1-index"`, `"Resource": ["${table_arn}", "${table_arn}/index/g1-index"]`},
+		"another placeholder":    {`"Resource": "${table_arn}/index/g1-index"`, `"Resource": "${other_arn}"`},
+		"unconditioned table":    {`"Resource": "${table_arn}",` + "\n      " + cond, `"Resource": "${table_arn}"`},
+		"conditioned index":      {`"Resource": "${table_arn}/index/g1-index"`, `"Resource": "${table_arn}/index/g1-index", ` + cond},
+		"NotAction":              {`"Action": "dynamodb:DeleteItem"`, `"NotAction": "dynamodb:DeleteItem"`},
+		"lower-case effect":      {`"Effect": "Allow",` + "\n      \"Action\": \"dynamodb:Query\"", `"Effect": "allow",` + "\n      \"Action\": \"dynamodb:Query\""},
+		"second index statement": {`"Sid": "IndexQuery"`, `"Sid": "IndexScan", "Effect": "Allow", "Action": "dynamodb:Query", "Resource": "${table_arn}/index/g1-index"}, {"Sid": "IndexQuery"`},
+		"repeated table action":  {`"Action": "dynamodb:DeleteItem"`, `"Action": "dynamodb:GetItem"`},
+		"StringLike only":        {`"ForAllValues:StringLike": {` + "\n          \"dynamodb:LeadingKeys\": [\"OUTBOX#*\"]", `"StringLike": {` + "\n          \"dynamodb:LeadingKeys\": [\"OUTBOX#*\"]"},
 	} {
-		if len(problems(wide, got)) == 0 {
-			t.Errorf("%s: the widened file passed", name)
+		bad := strings.Replace(src, c[0], c[1], 1)
+		if bad == src {
+			t.Fatalf("%s: the mutation did not apply", name)
+		}
+		doc, err := loadPolicy([]byte(bad))
+		if err == nil && len(shapeProblems(doc)) == 0 {
+			t.Errorf("%s: the widened policy passed", name)
 		}
 	}
 }
 
-var (
-	// dynamoString is any quoted dynamodb: string: an action, a wildcard or
-	// a condition key.
-	dynamoString = regexp.MustCompile(`"dynamodb:[A-Za-z*]*"`)
-	resourceList = regexp.MustCompile(`resources\s*=\s*\[([^\]]*)\]`)
-	actionList   = regexp.MustCompile(`actions\s*=\s*\[([^\]]*)\]`)
-	// exactAction is one named action of one service: no wildcard anywhere.
-	// The only other entry allowed is statement.key, which takes its action
-	// from the keys file.
-	exactAction = regexp.MustCompile(`^"[a-z0-9-]+:[A-Za-z]+"$`)
-	// allowedDynamoResources are the only resource lists a DynamoDB statement
-	// may have: the table ARN alone, or g1-index alone.
-	allowedDynamoResources = map[string]bool{
-		`aws_dynamodb_table.email.arn`:                     true,
-		`"${aws_dynamodb_table.email.arn}/index/g1-index"`: true,
-	}
-)
-
-// policyProblems checks the sweeper's policy document in attachments.tf. The
-// table grants come from the keys file alone (one dynamic statement on the
-// table ARN under the LeadingKeys condition); the index has one unconditioned
-// Query on g1-index. No other DynamoDB action, no wildcard action, no other
-// DynamoDB resource and no bare "*" resource is written by hand.
-func policyProblems(src string) []string {
+// docProblems checks that the sweeper's policy document in attachments.tf
+// names DynamoDB or the email table nowhere but the one templatefile line, so
+// policyFile is the only place a grant on the table can live.
+func docProblems(src string) []string {
 	start := strings.Index(src, `data "aws_iam_policy_document" "sweeper" {`)
 	end := strings.Index(src, `module "sweeper" {`)
 	if start < 0 || end < start {
 		return []string{"attachments.tf has no sweeper policy document before the sweeper module"}
 	}
+	doc := src[start:end]
+	if n := strings.Count(doc, templateCall); n != 1 {
+		return []string{fmt.Sprintf("the sweeper policy merges the policy file %d times, want once with exactly %s", n, templateCall)}
+	}
+	rest := strings.ToLower(strings.Replace(doc, templateCall, "", 1))
 	var out []string
-	if !strings.Contains(src, `sweeper_keys = jsondecode(file("${path.module}/sweeper-dynamo-keys.json"))`) {
-		out = append(out, "attachments.tf does not read the keys file into local.sweeper_keys")
-	}
-	// Comments are dropped and whitespace folded, so only the HCL is compared.
-	var code []string
-	for _, line := range strings.Split(src[start:end], "\n") {
-		if !strings.HasPrefix(strings.TrimSpace(line), "#") {
-			code = append(code, line)
-		}
-	}
-	doc := regexp.MustCompile(`\s+`).ReplaceAllString(strings.Join(code, "\n"), " ")
-	for _, want := range []string{
-		`dynamic "statement" { for_each = local.sweeper_keys.table content { sid = "Table${replace(statement.key, "dynamodb:", "")}" actions = [statement.key] resources = [aws_dynamodb_table.email.arn] condition { test = "ForAllValues:StringLike" variable = "dynamodb:LeadingKeys" values = statement.value } } }`,
-		`statement { sid = "IndexQuery" actions = ["dynamodb:Query"] resources = ["${aws_dynamodb_table.email.arn}/index/g1-index"] }`,
-	} {
-		if strings.Count(doc, want) != 1 {
-			out = append(out, "the sweeper policy should hold exactly one "+want)
-		}
-	}
-	var actions []string
-	for _, s := range dynamoString.FindAllString(doc, -1) {
-		switch {
-		case strings.Contains(s, "*"):
-			out = append(out, "the sweeper policy grants a wildcard DynamoDB action: "+s)
-		case s == `"dynamodb:"` || s == `"dynamodb:LeadingKeys"`:
-			// the sid prefix strip and the condition key
-		default:
-			actions = append(actions, s)
-		}
-	}
-	if len(actions) != 1 || actions[0] != `"dynamodb:Query"` {
-		out = append(out, fmt.Sprintf("the sweeper policy writes DynamoDB actions by hand: %v, want only the index Query", actions))
-	}
-	// Every actions or resources assignment must be a bracketed literal list,
-	// so a computed value (actions = local.everything) cannot hide a grant.
-	for _, attr := range []string{"actions", "resources"} {
-		all := regexp.MustCompile(`\b`+attr+`\s*=`).FindAllStringIndex(doc, -1)
-		listed := regexp.MustCompile(`\b`+attr+`\s*=\s*\[[^\]]*\]`).FindAllStringIndex(doc, -1)
-		if len(all) != len(listed) {
-			out = append(out, fmt.Sprintf("the sweeper policy has %d %s assignments but only %d are literal lists", len(all), attr, len(listed)))
-		}
-	}
-	for _, m := range actionList.FindAllStringSubmatch(doc, -1) {
-		list := strings.TrimSpace(m[1])
-		if list == "statement.key" {
-			continue // the table statements, whose action comes from the keys file
-		}
-		for _, a := range strings.Split(list, ",") {
-			if a = strings.TrimSpace(a); !exactAction.MatchString(a) {
-				out = append(out, fmt.Sprintf("the sweeper policy grants %s, which is not one named action: %s", a, m[0]))
-			}
-		}
-	}
-	for _, m := range resourceList.FindAllStringSubmatch(doc, -1) {
-		list := strings.TrimSpace(m[1])
-		for _, r := range strings.Split(list, ",") {
-			if strings.TrimSpace(r) == `"*"` {
-				out = append(out, `the sweeper policy names the bare "*" resource: `+m[0])
-			}
-		}
-		if strings.Contains(list, "dynamodb") && !allowedDynamoResources[list] {
-			out = append(out, "a DynamoDB statement of the sweeper policy names other resources: "+m[0])
+	for _, bad := range []string{"dynamodb", "aws_dynamodb_table.email"} {
+		if strings.Contains(rest, bad) {
+			out = append(out, fmt.Sprintf("the sweeper policy names %q outside the templatefile line", bad))
 		}
 	}
 	return out
 }
 
-func TestSweeperPolicyIsBuiltFromTheKeysFile(t *testing.T) {
-	raw, err := os.ReadFile(tfFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, p := range policyProblems(string(raw)) {
-		t.Error(p)
-	}
-}
-
-// Wildcard DynamoDB actions, and resources other than the table ARN or
-// g1-index, fail whether added as a new statement or edited into one.
-func TestSweeperPolicyRejectsWildcards(t *testing.T) {
+func TestSweeperDocumentHasNoOtherDynamoGrant(t *testing.T) {
 	raw, err := os.ReadFile(tfFile)
 	if err != nil {
 		t.Fatal(err)
 	}
 	src := string(raw)
-	anchor := "  statement {\n    sid       = \"IndexQuery\""
-	extra := func(actions, resources string) string {
-		stmt := "  statement {\n    actions   = [" + actions + "]\n    resources = [" + resources + "]\n  }\n\n"
-		return strings.Replace(src, anchor, stmt+anchor, 1)
+	for _, p := range docProblems(src) {
+		t.Error(p)
 	}
-	insert := func(stmt string) string { return strings.Replace(src, anchor, stmt+anchor, 1) }
-	index := `resources = ["${aws_dynamodb_table.email.arn}/index/g1-index"]`
+	anchor := "  statement {\n    sid       = \"ServiceSecret\""
+	insert := func(s string) string { return strings.Replace(src, anchor, s+"\n\n"+anchor, 1) }
 	for name, bad := range map[string]string{
-		"dynamodb:* action":        extra(`"dynamodb:*"`, `aws_dynamodb_table.email.arn`),
-		"dynamodb:Get* action":     extra(`"dynamodb:Get*"`, `aws_dynamodb_table.email.arn`),
-		"* action on the table":    extra(`"*"`, `aws_dynamodb_table.email.arn`),
-		"* among other actions":    strings.Replace(src, `actions   = ["dynamodb:Query"]`, `actions   = ["dynamodb:Query", "*"]`, 1),
-		"s3:* action":              strings.Replace(src, `actions   = ["s3:DeleteObject"]`, `actions   = ["s3:*"]`, 1),
-		"local action list":        extra(`local.everything`, `aws_dynamodb_table.email.arn`),
-		"unbracketed actions":      insert("  statement {\n    actions   = local.everything\n    resources = [aws_dynamodb_table.email.arn]\n  }\n\n"),
-		"unbracketed resources":    insert("  statement {\n    actions   = [\"dynamodb:Query\"]\n    resources = local.everything\n  }\n\n"),
-		"statement.key with more":  strings.Replace(src, `actions   = [statement.key]`, `actions   = [statement.key, "s3:GetObject"]`, 1),
-		"bare * resource":          strings.Replace(src, index, `resources = ["*"]`, 1),
-		"index/* resource":         strings.Replace(src, index, `resources = ["${aws_dynamodb_table.email.arn}/index/*"]`, 1),
-		"table and index together": strings.Replace(src, index, `resources = [aws_dynamodb_table.email.arn, "${aws_dynamodb_table.email.arn}/index/g1-index"]`, 1),
-		"another table":            extra(`"dynamodb:Query"`, `aws_dynamodb_table.other.arn`),
-		"literal dynamodb ARN":     extra(`"dynamodb:Query"`, `"arn:aws:dynamodb:*:*:table/*"`),
+		"dynamodb action":     insert("  statement {\n    actions   = [\"dynamodb:*\"]\n    resources = [\"*\"]\n  }"),
+		"table ARN resource":  insert("  statement {\n    actions   = [\"*\"]\n    resources = [aws_dynamodb_table.email.arn]\n  }"),
+		"computed actions":    insert("  statement {\n    actions   = local.everything\n    resources = [\"${aws_dynamodb_table.email.arn}/*\"]\n  }"),
+		"upper-case DynamoDB": insert("  statement {\n    actions   = [\"DynamoDB:Scan\"]\n    resources = [\"*\"]\n  }"),
+		"second templatefile": insert("  " + templateCall),
+		"no templatefile":     strings.Replace(src, templateCall, "", 1),
+		"edited templatefile": strings.Replace(src, templateCall, strings.Replace(templateCall, "aws_dynamodb_table.email.arn", `"*"`, 1), 1),
 	} {
 		if bad == src {
 			t.Fatalf("%s: the mutation did not apply", name)
 		}
-		if len(policyProblems(bad)) == 0 {
-			t.Errorf("%s: the widened policy passed", name)
+		if len(docProblems(bad)) == 0 {
+			t.Errorf("%s: the document passed", name)
 		}
 	}
 }
