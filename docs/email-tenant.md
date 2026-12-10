@@ -31,7 +31,7 @@ Microsoft stays off (`email.microsoft.enabled: false` in
 `deploy/lambda/moose-email.yaml`) until `docs/acceptance/microsoft-mail.md`
 passes. Registering the app does not turn it on. When you turn it on, also set
 `microsoft_enabled = true` in your tfvars: that schedules moose-email's
-staged-send sweep every 15 minutes and adds the `staged-sends-skipped` alarm.
+staged-send sweep every 15 minutes and adds the `staged-sends-account-unavailable` and `staged-sends-errors` alarms.
 
 1. App registrations, New registration, account types "any organizational
    directory and personal Microsoft accounts".

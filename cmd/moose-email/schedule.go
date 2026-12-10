@@ -16,9 +16,15 @@ import (
 	"github.com/change-fabric/moose/internal/email/sendflow"
 )
 
-// scheduledSweepReserve is the time a scheduled sweep leaves unused before the
-// 29 second function timeout. The 60 second default would start no row.
-const scheduledSweepReserve = 8 * time.Second
+const (
+	// scheduledFinishReserve is cut from the Lambda deadline for the sweep's
+	// context, so in-flight provider calls are cancelled and the metric line
+	// still prints before the 29 second timeout.
+	scheduledFinishReserve = 3 * time.Second
+	// scheduledSweepReserve is how much of the cut context SweepSends leaves
+	// before starting no new row. The 60 second default would start none.
+	scheduledSweepReserve = 5 * time.Second
+)
 
 // stagedSweeper is the provider-backed staged-send sweep (sendflow.Service).
 type stagedSweeper interface {
@@ -35,10 +41,21 @@ func scheduledSender(w *wiring) stagedSweeper {
 	return w.send
 }
 
-// lambdaHandler serves API Gateway requests and, for an EventBridge scheduled
-// event, runs the staged-send sweep. Terraform schedules that event only when
-// microsoft_enabled is true. A scheduled event with no send engine is an
-// error, so a misconfigured schedule fails loudly.
+// sweepContext is ctx with its deadline moved scheduledFinishReserve earlier.
+// A context with no deadline is returned unchanged (with a cancel).
+func sweepContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	dl, ok := ctx.Deadline()
+	if !ok {
+		return context.WithCancel(ctx)
+	}
+	return context.WithDeadline(ctx, dl.Add(-scheduledFinishReserve))
+}
+
+// lambdaHandler serves API Gateway requests (synchronous invokes) and, for an
+// EventBridge scheduled event (asynchronous), runs the staged-send sweep.
+// Terraform schedules that event only when microsoft_enabled is true. A
+// scheduled event with no send engine is an error, so a misconfigured schedule
+// fails loudly.
 func lambdaHandler(h http.Handler, sw stagedSweeper, log *slog.Logger, out io.Writer) func(context.Context, json.RawMessage) (any, error) {
 	proxy := httpadapter.NewV2(h)
 	return func(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -49,7 +66,9 @@ func lambdaHandler(h http.Handler, sw stagedSweeper, log *slog.Logger, out io.Wr
 			if sw == nil {
 				return nil, errors.New("scheduled sweep: the send engine is not configured")
 			}
-			return scheduledSweep(ctx, sw, log, out)
+			sctx, cancel := sweepContext(ctx)
+			defer cancel()
+			return scheduledSweep(sctx, sw, log, out)
 		}
 		var req events.APIGatewayV2HTTPRequest
 		if err := json.Unmarshal(raw, &req); err != nil {
@@ -60,11 +79,12 @@ func lambdaHandler(h http.Handler, sw stagedSweeper, log *slog.Logger, out io.Wr
 }
 
 // scheduledSweep runs one staged-send sweep and prints one CloudWatch Embedded
-// Metric Format line, which the staged-send alarm watches.
+// Metric Format line, which the staged-send alarms watch.
 func scheduledSweep(ctx context.Context, sw stagedSweeper, log *slog.Logger, out io.Writer) (sendflow.SweepReport, error) {
 	rep, err := sw.SweepSends(ctx)
 	log.Info(serverName+" swept staged sends", "examined", rep.Examined, "reconciled", rep.Reconciled, "cleaned", rep.Cleaned,
-		"escalated", rep.Escalated, "deferred", rep.Deferred, "skipped", rep.Skipped, "errors", rep.Errors)
+		"escalated", rep.Escalated, "deferred", rep.Deferred, "skipped", rep.Skipped,
+		"account_unavailable", rep.AccountUnavailable, "errors", rep.Errors)
 	fmt.Fprintln(out, sendMetricLine(rep, time.Now()))
 	if err != nil {
 		return rep, errors.Join(errors.New("staged send sweep incomplete"), err)
@@ -73,8 +93,8 @@ func scheduledSweep(ctx context.Context, sw stagedSweeper, log *slog.Logger, out
 }
 
 // sendMetricLine renders the report as one EMF line in Moose/Sends.
-// StagedSendsSkipped counts rows the provider-backed sweep could not act on
-// (account missing or disabled): they stay staged until someone looks.
+// StagedSendsAccountUnavailable counts rows whose account is missing or
+// disabled (they stay staged until someone looks), not in-flight skips.
 func sendMetricLine(rep sendflow.SweepReport, now time.Time) string {
 	m := map[string]any{
 		"_aws": map[string]any{
@@ -83,15 +103,15 @@ func sendMetricLine(rep sendflow.SweepReport, now time.Time) string {
 				"Namespace":  "Moose/Sends",
 				"Dimensions": [][]string{{}},
 				"Metrics": []map[string]string{
-					{"Name": "StagedSendsSkipped", "Unit": "Count"},
+					{"Name": "StagedSendsAccountUnavailable", "Unit": "Count"},
 					{"Name": "StagedSendsErrors", "Unit": "Count"},
 					{"Name": "StagedSendsReconciled", "Unit": "Count"},
 				},
 			}},
 		},
-		"StagedSendsSkipped":    rep.Skipped,
-		"StagedSendsErrors":     rep.Errors,
-		"StagedSendsReconciled": rep.Reconciled,
+		"StagedSendsAccountUnavailable": rep.AccountUnavailable,
+		"StagedSendsErrors":             rep.Errors,
+		"StagedSendsReconciled":         rep.Reconciled,
 	}
 	b, _ := json.Marshal(m)
 	return string(b)

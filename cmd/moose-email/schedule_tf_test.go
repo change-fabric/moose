@@ -16,13 +16,19 @@ var stagedSweepResources = []string{
 	`aws_cloudwatch_event_rule.email_staged_sweep`,
 	`aws_cloudwatch_event_target.email_staged_sweep`,
 	`aws_lambda_permission.email_staged_sweep`,
-	`aws_cloudwatch_metric_alarm.staged_sends_skipped`,
+	`aws_lambda_function_event_invoke_config.email_staged_sweep`,
+	`aws_cloudwatch_metric_alarm.staged_sends_account_unavailable`,
+	`aws_cloudwatch_metric_alarm.staged_sends_errors`,
 }
+
+// flagSuffix is the one uncounted read of the flag: it appends a note to the
+// email Errors alarm description, and appends "" when the flag is off.
+const flagSuffix = `${each.key == "email" && var.microsoft_enabled ? " Includes failed scheduled staged-send sweeps." : ""}"`
 
 // comment is a whole-line # comment, dropped so prose never counts as a reference.
 var comment = regexp.MustCompile(`(?m)^\s*#[^\n]*\n`)
 
-var blockStart =regexp.MustCompile(`(?m)^(resource|data|module|variable|output|locals)\b[^\n]*\{\n`)
+var blockStart = regexp.MustCompile(`(?m)^(resource|data|module|variable|output|locals)\b[^\n]*\{\n`)
 
 // tfBlocks splits every .tf file of the root into top-level blocks, keyed by
 // "type.name" for resources and data, and by the header line otherwise.
@@ -66,6 +72,11 @@ func tfBlocks(t *testing.T) map[string]string {
 func TestMicrosoftEnabledGatesOnlyTheStagedSweep(t *testing.T) {
 	blocks := tfBlocks(t)
 	var gated []string
+	errorsAlarm := blocks["aws_cloudwatch_metric_alarm.function_errors"]
+	if strings.Count(errorsAlarm, "var.microsoft_enabled") != 1 || !strings.Contains(errorsAlarm, flagSuffix) {
+		t.Errorf("function_errors must read the flag only in its description suffix:\n%s", errorsAlarm)
+	}
+	delete(blocks, "aws_cloudwatch_metric_alarm.function_errors")
 	for key, body := range blocks {
 		if !strings.Contains(body, "var.microsoft_enabled") || strings.HasPrefix(key, `variable "microsoft_enabled"`) {
 			continue
@@ -111,7 +122,25 @@ func TestStagedSweepTargetsTheEmailFunction(t *testing.T) {
 			t.Errorf("the sweeper policy names %s", s)
 		}
 	}
-	if !strings.Contains(blocks["aws_cloudwatch_metric_alarm.staged_sends_skipped"], `metric_name         = "StagedSendsSkipped"`) {
-		t.Error("the alarm does not watch StagedSendsSkipped")
+	for key, metric := range map[string]string{
+		"aws_cloudwatch_metric_alarm.staged_sends_account_unavailable": "StagedSendsAccountUnavailable",
+		"aws_cloudwatch_metric_alarm.staged_sends_errors":              "StagedSendsErrors",
+	} {
+		if !strings.Contains(blocks[key], `metric_name         = "`+metric+`"`) {
+			t.Errorf("%s does not watch %s", key, metric)
+		}
+	}
+	if !strings.Contains(blocks["aws_lambda_function_event_invoke_config.email_staged_sweep"], "maximum_retry_attempts       = 0") {
+		t.Error("the scheduled sweep must not be retried")
+	}
+	// Only one event invoke config may exist per function.
+	n := 0
+	for key, body := range blocks {
+		if strings.HasPrefix(key, "aws_lambda_function_event_invoke_config.") && strings.Contains(body, "module.email.function_name") {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("%d event invoke configs on moose-email, want 1", n)
 	}
 }

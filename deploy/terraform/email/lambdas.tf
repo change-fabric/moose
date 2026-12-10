@@ -260,15 +260,45 @@ resource "aws_lambda_permission" "email_staged_sweep" {
   source_arn    = aws_cloudwatch_event_rule.email_staged_sweep[0].arn
 }
 
-# A staged row the scheduled sweep skipped (account missing or disabled) stays
-# staged until someone looks. A failed run shows in the email Errors alarm.
-resource "aws_cloudwatch_metric_alarm" "staged_sends_skipped" {
+# The schedule is the only async invoker of moose-email (API Gateway invokes it
+# synchronously, which this config does not touch). A failed sweep is not
+# retried: the next run is 15 minutes away, and retries would overlap it.
+resource "aws_lambda_function_event_invoke_config" "email_staged_sweep" {
   count = var.microsoft_enabled ? 1 : 0
 
-  alarm_name          = "${local.email_name}-staged-sends-skipped"
-  alarm_description   = "The scheduled staged-send sweep skipped a row: its account is missing or disabled. Check the account, then run moose-email sweep-sends."
+  function_name                = module.email.function_name
+  maximum_retry_attempts       = 0
+  maximum_event_age_in_seconds = 900
+}
+
+# A staged row whose account is missing or disabled stays staged until someone
+# looks. In-flight skips (claimed, inside the reconcile gap) are not counted.
+resource "aws_cloudwatch_metric_alarm" "staged_sends_account_unavailable" {
+  count = var.microsoft_enabled ? 1 : 0
+
+  alarm_name          = "${local.email_name}-staged-sends-account-unavailable"
+  alarm_description   = "The scheduled staged-send sweep found a row whose account is missing or disabled. Check the account, then run moose-email sweep-sends."
   namespace           = "Moose/Sends"
-  metric_name         = "StagedSendsSkipped"
+  metric_name         = "StagedSendsAccountUnavailable"
+  statistic           = "Maximum"
+  period              = 900
+  evaluation_periods  = 1
+  threshold           = 0
+  comparison_operator = "GreaterThanThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
+}
+
+# A row the sweep failed on (a provider or store error). The invocation also
+# fails, which the email Errors alarm sees.
+resource "aws_cloudwatch_metric_alarm" "staged_sends_errors" {
+  count = var.microsoft_enabled ? 1 : 0
+
+  alarm_name          = "${local.email_name}-staged-sends-errors"
+  alarm_description   = "The scheduled staged-send sweep failed on a row. Check the moose-email log group for 'sweep'."
+  namespace           = "Moose/Sends"
+  metric_name         = "StagedSendsErrors"
   statistic           = "Maximum"
   period              = 900
   evaluation_periods  = 1

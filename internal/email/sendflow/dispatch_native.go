@@ -373,8 +373,12 @@ type SweepReport struct {
 	Abandoned  int `json:"abandoned"`
 	// Deferred counts rows left for the next run because the time budget ran out.
 	Deferred int `json:"deferred"`
-	Skipped    int `json:"skipped"`
-	Errors     int `json:"errors"`
+	Skipped  int `json:"skipped"`
+	// AccountUnavailable counts the skipped rows whose account is missing or
+	// provider_disabled: they stay staged until someone looks. The other
+	// skips (claimed, inside the reconcile gap) are normal in-flight work.
+	AccountUnavailable int `json:"account_unavailable"`
+	Errors             int `json:"errors"`
 }
 
 const maxSweepRows = 200
@@ -454,6 +458,7 @@ func (s *Service) sweepRow(ctx context.Context, row store.SendRow, rep *SweepRep
 	}
 	if accErr != nil {
 		rep.Skipped++
+		rep.AccountUnavailable++
 		return nil
 	}
 	if row.StagingID == "" || row.SweepDone {
@@ -468,6 +473,7 @@ func (s *Service) sweepRow(ctx context.Context, row store.SendRow, rep *SweepRep
 	}
 	if a.Status == store.StatusProviderDisabled {
 		rep.Skipped++
+		rep.AccountUnavailable++
 		return nil
 	}
 	done := func(state string) error {

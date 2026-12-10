@@ -16,13 +16,16 @@ import (
 )
 
 type fakeSweeper struct {
-	calls int
-	rep   sendflow.SweepReport
-	err   error
+	calls       int
+	deadline    time.Time
+	hasDeadline bool
+	rep         sendflow.SweepReport
+	err         error
 }
 
-func (f *fakeSweeper) SweepSends(context.Context) (sendflow.SweepReport, error) {
+func (f *fakeSweeper) SweepSends(ctx context.Context) (sendflow.SweepReport, error) {
 	f.calls++
+	f.deadline, f.hasDeadline = ctx.Deadline()
 	return f.rep, f.err
 }
 
@@ -33,7 +36,7 @@ func quietLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, n
 // A scheduled event runs the provider-backed sweep once and prints the metric
 // line the alarm watches.
 func TestScheduledEventRunsStagedSweep(t *testing.T) {
-	sw := &fakeSweeper{rep: sendflow.SweepReport{Examined: 3, Reconciled: 1, Skipped: 2}}
+	sw := &fakeSweeper{rep: sendflow.SweepReport{Examined: 3, Reconciled: 1, Skipped: 2, AccountUnavailable: 1}}
 	var out bytes.Buffer
 	h := lambdaHandler(http.NotFoundHandler(), sw, quietLog(), &out)
 	res, err := h(context.Background(), scheduledEvent)
@@ -50,7 +53,8 @@ func TestScheduledEventRunsStagedSweep(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &m); err != nil {
 		t.Fatalf("metric line: %v: %q", err, out.String())
 	}
-	if m["StagedSendsSkipped"] != float64(2) || m["StagedSendsReconciled"] != float64(1) {
+	// Only the account-unavailable skip is published, not in-flight skips.
+	if m["StagedSendsAccountUnavailable"] != float64(1) || m["StagedSendsReconciled"] != float64(1) || m["StagedSendsSkipped"] != nil {
 		t.Errorf("metric line = %s", out.String())
 	}
 	if !strings.Contains(out.String(), `"Namespace":"Moose/Sends"`) {
@@ -90,6 +94,25 @@ func TestScheduledSenderCutsTheReserve(t *testing.T) {
 	}
 	if svc.SweepReserve != scheduledSweepReserve || scheduledSweepReserve >= 29*time.Second {
 		t.Errorf("SweepReserve = %v", svc.SweepReserve)
+	}
+}
+
+// The sweep runs under the Lambda deadline minus scheduledFinishReserve, so
+// provider calls are cancelled in time for the metric line to print.
+func TestScheduledSweepContextIsCutBeforeTheLambdaDeadline(t *testing.T) {
+	dl := time.Now().Add(29 * time.Second)
+	ctx, cancel := context.WithDeadline(context.Background(), dl)
+	defer cancel()
+	sw := &fakeSweeper{}
+	var out bytes.Buffer
+	if _, err := lambdaHandler(http.NotFoundHandler(), sw, quietLog(), &out)(ctx, scheduledEvent); err != nil {
+		t.Fatal(err)
+	}
+	if !sw.hasDeadline || !sw.deadline.Equal(dl.Add(-scheduledFinishReserve)) {
+		t.Errorf("sweep deadline = %v (set %v), want %v", sw.deadline, sw.hasDeadline, dl.Add(-scheduledFinishReserve))
+	}
+	if out.Len() == 0 {
+		t.Error("no metric line")
 	}
 }
 
