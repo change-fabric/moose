@@ -1,66 +1,76 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/change-fabric/moose/internal/accounts/store"
+	emaildynamo "github.com/change-fabric/moose/internal/accounts/store/dynamo"
 	"github.com/change-fabric/moose/internal/accounts/store/sqlite"
 	"github.com/change-fabric/moose/internal/approver/api"
 	"github.com/change-fabric/moose/internal/email/outbox"
 )
 
-// keysFile is the file the sweeper's IAM policy (deploy/terraform/email,
-// attachments.tf) builds its dynamodb:LeadingKeys conditions from.
-const keysFile = "../../deploy/terraform/email/sweeper-dynamo-keys.json"
+const (
+	// keysFile is the file the sweeper's IAM policy builds its table
+	// statements and their dynamodb:LeadingKeys conditions from.
+	keysFile = "../../deploy/terraform/email/sweeper-dynamo-keys.json"
+	tfFile   = "../../deploy/terraform/email/attachments.tf"
+)
 
+// sweeperKeys is the keys file: per IAM action, the partition key patterns
+// of the table rows the sweeper may touch.
 type sweeperKeys struct {
 	Table map[string][]string `json:"table"`
-	Index map[string][]string `json:"index"`
 }
 
-// recorder notes the IAM action and the partition key each backend call
-// needs: pk for a table call (every item of a transaction on its own), g1 for
-// a Query of the index.
+// recorder notes the IAM action and partition key (pk) of every table call,
+// each item of a transaction on its own, and the g1 value of every Query of
+// the index.
 type recorder struct {
 	store.Backend
-	got sweeperKeys
-}
-
-func (r *recorder) add(m map[string][]string, action, key string) {
-	m[action] = append(m[action], key)
+	table map[string][]string
+	index []string
+	err   error
 }
 
 func (r *recorder) Get(ctx context.Context, pk, sk string) (store.Item, bool, error) {
-	r.add(r.got.Table, "dynamodb:GetItem", pk)
+	r.table["dynamodb:GetItem"] = append(r.table["dynamodb:GetItem"], pk)
 	return r.Backend.Get(ctx, pk, sk)
 }
 
 func (r *recorder) Query(ctx context.Context, pk, skPrefix string) ([]store.Item, error) {
-	r.add(r.got.Table, "dynamodb:Query", pk)
+	r.table["dynamodb:Query"] = append(r.table["dynamodb:Query"], pk)
 	return r.Backend.Query(ctx, pk, skPrefix)
 }
 
 func (r *recorder) QueryIndex(ctx context.Context, g1 string) ([]store.Item, error) {
-	r.add(r.got.Index, "dynamodb:Query", g1)
+	r.index = append(r.index, g1)
 	return r.Backend.QueryIndex(ctx, g1)
 }
 
 func (r *recorder) Scan(ctx context.Context, pkPrefix string, fn func(store.Item) error) error {
-	r.add(r.got.Table, "dynamodb:Scan", pkPrefix)
+	r.table["dynamodb:Scan"] = append(r.table["dynamodb:Scan"], pkPrefix)
 	return r.Backend.Scan(ctx, pkPrefix, fn)
 }
 
 func (r *recorder) Transact(ctx context.Context, ops []store.Op) error {
 	for _, op := range ops {
-		action := map[store.OpKind]string{store.OpPut: "dynamodb:PutItem", store.OpDelete: "dynamodb:DeleteItem", store.OpIncr: "dynamodb:UpdateItem"}[op.Kind]
-		r.add(r.got.Table, action, op.Item.PK)
+		action, err := emaildynamo.ActionFor(op.Kind)
+		if err != nil {
+			r.err = err
+		}
+		r.table[action] = append(r.table[action], op.Item.PK)
 	}
 	return r.Backend.Transact(ctx, ops)
 }
@@ -73,10 +83,15 @@ func like(pattern, key string) bool {
 	return pattern == key
 }
 
-// compare fails on a key no pattern of its action allows (prod would deny
-// it) and on a pattern no key used (the grant is wider than the code).
-func compare(t *testing.T, where string, policy, got map[string][]string) {
-	t.Helper()
+// tablePattern is one row family: an upper-case prefix ending in # and a
+// trailing *. A bare * or a prefix without its # would reach other families.
+var tablePattern = regexp.MustCompile(`^[A-Z]+#\*$`)
+
+// problems lists every key no pattern of its action allows (prod would deny
+// it), every pattern no key used (the grant is wider than the code) and every
+// pattern of the wrong shape.
+func problems(policy, got map[string][]string) []string {
+	var out []string
 	for action, keys := range got {
 		for _, k := range keys {
 			allowed := false
@@ -84,38 +99,59 @@ func compare(t *testing.T, where string, policy, got map[string][]string) {
 				allowed = allowed || like(p, k)
 			}
 			if !allowed {
-				t.Errorf("%s: the sweeper calls %s on %q, which %s does not allow", where, action, k, keysFile)
+				out = append(out, fmt.Sprintf("the sweeper calls %s on %q, which %s does not allow", action, k, keysFile))
 			}
 		}
 	}
 	for action, patterns := range policy {
 		for _, p := range patterns {
+			if !tablePattern.MatchString(p) {
+				out = append(out, fmt.Sprintf("%s grants %s on %q, which is not one row family (%s)", keysFile, action, p, tablePattern))
+			}
 			used := false
 			for _, k := range got[action] {
 				used = used || like(p, k)
 			}
 			if !used {
-				t.Errorf("%s: %s grants %s on %q, which the sweeper never uses", where, keysFile, action, p)
+				out = append(out, fmt.Sprintf("%s grants %s on %q, which the sweeper never uses", keysFile, action, p))
 			}
 		}
 	}
+	sort.Strings(out)
+	return out
 }
 
-// The Lambda's send and outbox steps use exactly the row families the IAM
-// policy grants them, action by action. The run covers post-send recovery
-// (a new trusted contact, a blocked one kept, a known mark, a contact batch a
-// stalled call already claimed), abandoned post-send work, and outbox rows
-// both retried and pushed.
-func TestSweeperIAMMatchesTheKeysItUses(t *testing.T) {
+func readKeys(t *testing.T) sweeperKeys {
+	t.Helper()
 	raw, err := os.ReadFile(keysFile)
 	if err != nil {
 		t.Fatal(err)
 	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields() // the index has no key list: its statement is unconditioned
 	var policy sweeperKeys
-	if err := json.Unmarshal(raw, &policy); err != nil {
+	if err := dec.Decode(&policy); err != nil {
 		t.Fatal(err)
 	}
+	return policy
+}
 
+func clone(m map[string][]string) map[string][]string {
+	out := map[string][]string{}
+	for k, v := range m {
+		out[k] = append([]string(nil), v...)
+	}
+	return out
+}
+
+// The Lambda's send and outbox steps use exactly the table row families the
+// IAM policy grants them, action by action, and query the index only for the
+// sweep and outbox values. The run covers the exercised recovery and outbox
+// scenarios, not every branch: post-send recovery (a new trusted contact, a
+// blocked one kept, a known mark, a contact batch a stalled call already
+// claimed), abandoned post-send work, and outbox rows both retried and pushed.
+func TestSweeperIAMMatchesTheKeysItUses(t *testing.T) {
+	policy := readKeys(t)
 	ctx := context.Background()
 	b, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "e.db"))
 	if err != nil {
@@ -152,7 +188,7 @@ func TestSweeperIAMMatchesTheKeysItUses(t *testing.T) {
 	_, err = seed.ApplyContactBatch(ctx, store.ContactBatchRow{RequestID: "apr_claimed", Owner: "pat", AccountID: "acc_1", Created: sent}, []string{"new@y.org"})
 	must(err)
 
-	rec := &recorder{Backend: b, got: sweeperKeys{Table: map[string][]string{}, Index: map[string][]string{}}}
+	rec := &recorder{Backend: b, table: map[string][]string{}}
 	st := store.New(rec)
 	rep, err := newSendSweeper(st, quiet()).SweepSends(ctx)
 	if err != nil || rep.Recovered != 2 || rep.Abandoned != 1 {
@@ -167,15 +203,95 @@ func TestSweeperIAMMatchesTheKeysItUses(t *testing.T) {
 	if rows, _ := seed.ListOutbox(ctx); len(rows) != 0 || len(ap.got) == 0 {
 		t.Fatalf("outbox after the retry = %d rows, %d pushed, want all pushed", len(rows), len(ap.got))
 	}
+	must(rec.err)
 
-	compare(t, "table", policy.Table, rec.got.Table)
-	compare(t, "index", policy.Index, rec.got.Index)
+	for _, p := range problems(policy.Table, rec.table) {
+		t.Error(p)
+	}
+	idx := append([]string(nil), rec.index...)
+	sort.Strings(idx)
+	if got := strings.Join(slices.Compact(idx), ","); got != "OUTBOX,SENDSWEEP" {
+		t.Errorf("index queries = %s, want OUTBOX,SENDSWEEP", got)
+	}
 	if t.Failed() {
-		for _, m := range []map[string][]string{rec.got.Table, rec.got.Index} {
-			for action, keys := range m {
-				sort.Strings(keys)
-				t.Logf("used %s: %v", action, keys)
+		for action, keys := range rec.table {
+			sort.Strings(keys)
+			t.Logf("used %s: %v", action, keys)
+		}
+	}
+}
+
+// A pattern wider than one row family fails, even though every key the
+// sweeper uses still matches it.
+func TestSweeperIAMRejectsOverBroadPatterns(t *testing.T) {
+	policy := readKeys(t)
+	got := map[string][]string{}
+	for action, ps := range policy.Table {
+		for _, p := range ps {
+			got[action] = append(got[action], strings.TrimSuffix(p, "*")+"x")
+		}
+	}
+	if ps := problems(policy.Table, got); len(ps) != 0 {
+		t.Fatalf("the file as written: %v", ps)
+	}
+	widen := func(action, from, to string) map[string][]string {
+		m := clone(policy.Table)
+		for i, p := range m[action] {
+			if p == from {
+				m[action][i] = to
 			}
 		}
+		return m
+	}
+	for name, wide := range map[string]map[string][]string{
+		"ACCT#* to *":       widen("dynamodb:GetItem", "ACCT#*", "*"),
+		"AUDIT#* to AUDIT*": widen("dynamodb:PutItem", "AUDIT#*", "AUDIT*"),
+		"SEND#* to SEND#x":  widen("dynamodb:PutItem", "SEND#*", "SEND#x"),
+	} {
+		if len(problems(wide, got)) == 0 {
+			t.Errorf("%s: the widened file passed", name)
+		}
+	}
+}
+
+// The sweeper's policy document takes its table grants from the keys file
+// alone (one dynamic statement on the table ARN under the LeadingKeys
+// condition), queries only g1-index with no condition, and writes no other
+// DynamoDB action or table by hand.
+func TestSweeperPolicyIsBuiltFromTheKeysFile(t *testing.T) {
+	raw, err := os.ReadFile(tfFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(raw)
+	start := strings.Index(src, `data "aws_iam_policy_document" "sweeper" {`)
+	end := strings.Index(src, `module "sweeper" {`)
+	if start < 0 || end < start {
+		t.Fatal("attachments.tf has no sweeper policy document before the sweeper module")
+	}
+	if !strings.Contains(src, `sweeper_keys = jsondecode(file("${path.module}/sweeper-dynamo-keys.json"))`) {
+		t.Error("attachments.tf does not read the keys file into local.sweeper_keys")
+	}
+	// Comments are dropped and whitespace folded, so only the HCL is compared.
+	var code []string
+	for _, line := range strings.Split(src[start:end], "\n") {
+		if !strings.HasPrefix(strings.TrimSpace(line), "#") {
+			code = append(code, line)
+		}
+	}
+	doc := regexp.MustCompile(`\s+`).ReplaceAllString(strings.Join(code, "\n"), " ")
+	for _, want := range []string{
+		`dynamic "statement" { for_each = local.sweeper_keys.table content { sid = "Table${replace(statement.key, "dynamodb:", "")}" actions = [statement.key] resources = [aws_dynamodb_table.email.arn] condition { test = "ForAllValues:StringLike" variable = "dynamodb:LeadingKeys" values = statement.value } } }`,
+		`statement { sid = "IndexQuery" actions = ["dynamodb:Query"] resources = ["${aws_dynamodb_table.email.arn}/index/g1-index"] }`,
+	} {
+		if strings.Count(doc, want) != 1 {
+			t.Errorf("the sweeper policy should hold exactly one %s", want)
+		}
+	}
+	if n := strings.Count(doc, "aws_dynamodb_table."); n != 2 {
+		t.Errorf("the sweeper policy names a DynamoDB table %d times, want 2", n)
+	}
+	if m := regexp.MustCompile(`"dynamodb:(?:Get|Put|Update|Delete|Query|Scan|Batch|Transact|Condition)[A-Za-z]*"`).FindAllString(doc, -1); len(m) != 1 {
+		t.Errorf("the sweeper policy writes DynamoDB actions by hand: %v, want only the index Query", m)
 	}
 }

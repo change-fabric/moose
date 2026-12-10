@@ -160,9 +160,8 @@ data "aws_iam_policy_document" "sweeper" {
   # (sendflow.SweepSends, post-send recovery only) touch only the row families
   # in sweeper-dynamo-keys.json, each with only the actions it uses.
   # dynamodb:LeadingKeys is the table's partition key (pk) on item calls, each
-  # item of a TransactWriteItems included, and the index's partition key (g1)
-  # on a Query of g1-index. It cannot see sort keys, so ACCT#* also covers the
-  # hourly cap and draft rows in an account's partition.
+  # item of a TransactWriteItems included. It cannot see sort keys, so ACCT#*
+  # also covers the hourly cap and draft rows in an account's partition.
   # TestSweeperIAMMatchesTheKeysItUses records every key the sweeper uses and
   # fails when it and the file disagree. The sweeper decrypts nothing, so it
   # has no key on the data or the preview, and no provider secret.
@@ -180,18 +179,15 @@ data "aws_iam_policy_document" "sweeper" {
     }
   }
 
-  dynamic "statement" {
-    for_each = local.sweeper_keys.index
-    content {
-      sid       = "Index${replace(statement.key, "dynamodb:", "")}"
-      actions   = [statement.key]
-      resources = ["${aws_dynamodb_table.email.arn}/index/g1-index"]
-      condition {
-        test     = "ForAllValues:StringLike"
-        variable = "dynamodb:LeadingKeys"
-        values   = statement.value
-      }
-    }
+  # Query on g1-index carries no LeadingKeys condition: how that key applies
+  # to a global secondary index is not verified, and a wrong guess would stop
+  # the outbox and recovery without a test failing. The sweeper only queries
+  # the OUTBOX and SENDSWEEP values, but the index projects every attribute,
+  # so this statement can still read rows the table statements do not grant.
+  statement {
+    sid       = "IndexQuery"
+    actions   = ["dynamodb:Query"]
+    resources = ["${aws_dynamodb_table.email.arn}/index/g1-index"]
   }
 
   statement {
