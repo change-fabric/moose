@@ -66,6 +66,11 @@ func TestCreditCardPreset(t *testing.T) {
 		{"order 1234-5678-9012-3456", "order 1234-5678-9012-3456"},
 		{"short 411111111111", "short 411111111111"},
 		{"too long 41111111111111111111111", "too long 41111111111111111111111"},
+		{"card 4111111111111111 2024", "card [REDACTED] 2024"},
+		{"exp 12 2028 card 4111 1111 1111 1111", "exp 12 2028 card [REDACTED]"},
+		{"qty 7 4111111111111111", "qty 7 [REDACTED]"},
+		{"two 4111111111111111 5500000000000004", "two [REDACTED] [REDACTED]"},
+		{"glued -4111111111111111", "glued -4111111111111111"},
 	})
 }
 
@@ -85,6 +90,19 @@ func TestPresetsAndPatternsCompose(t *testing.T) {
 	want := "key [REDACTED] from [REDACTED] card [REDACTED]"
 	if got := r.Apply(in); got != want {
 		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+// TestPresetsRunBeforePatterns uses a pattern that eats the address's
+// domain. Run first, the email preset sees the whole address and leaves one
+// marker; run after the pattern, it would find no address at all.
+func TestPresetsRunBeforePatterns(t *testing.T) {
+	r, err := New([]string{`example\.com`}, []string{"email"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := r.Apply("ops@example.com"), "[REDACTED]"; got != want {
+		t.Fatalf("got %q, want %q (patterns ran before presets)", got, want)
 	}
 }
 

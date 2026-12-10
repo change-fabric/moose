@@ -40,6 +40,36 @@ func TestServiceRedactsContentAndSnippet(t *testing.T) {
 	}
 }
 
+func TestServiceRedactsPresetsInContentAndSnippets(t *testing.T) {
+	c := fake.New("a", doc("1", "billing", "pay with 4111 1111 1111 1111 or mail ops@example.com", t0))
+	s, err := core.NewService([]core.Connector{c}, core.Options{RedactPresets: []string{"email", "credit_card"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "pay with [REDACTED] or mail [REDACTED]"
+	d, err := s.Get(context.Background(), "a", "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Content != want {
+		t.Fatalf("content = %q, want %q", d.Content, want)
+	}
+	res, err := s.Search(context.Background(), core.SearchQuery{Text: "billing", Source: "a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Items) != 1 || res.Items[0].Snippet != want {
+		t.Fatalf("search snippet not redacted: %+v", res.Items)
+	}
+	list, err := s.List(context.Background(), "a", "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Items) != 1 || list.Items[0].Snippet != want {
+		t.Fatalf("list snippet not redacted: %+v", list.Items)
+	}
+}
+
 func TestServiceInvalidRedactionPatternNamed(t *testing.T) {
 	_, err := core.NewService(nil, core.Options{RedactPatterns: []string{"("}})
 	if err == nil || !strings.Contains(err.Error(), `"("`) {

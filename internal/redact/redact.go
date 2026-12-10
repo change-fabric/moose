@@ -69,7 +69,7 @@ var presetRules = map[string]rule{
 	"email":       checked(emailRE, nil, func(s string, i, _ int) bool { return isWordByte(s[i]) }),
 	"phone":       checked(phoneRE, nil, isPhoneNeighbor),
 	"us_ssn":      checked(ssnRE, validSSN, isNumberNeighbor),
-	"credit_card": checked(cardRE, luhnDigits, isNumberNeighbor),
+	"credit_card": cards,
 }
 
 var (
@@ -79,8 +79,9 @@ var (
 	phoneRE = regexp.MustCompile(`(?:\+?1[ .-]?)?(?:\([2-9]\d{2}\) ?|[2-9]\d{2}[ .-])[2-9]\d{2}[ .-]\d{4}|\+[1-9]\d{7,14}`)
 	// Dashed SSNs only: 123-45-6789.
 	ssnRE = regexp.MustCompile(`\d{3}-\d{2}-\d{4}`)
-	// 13 to 19 digits, single spaces or dashes allowed between digits.
-	cardRE = regexp.MustCompile(`\d(?:[ -]?\d){12,18}`)
+	// A run of digit groups joined by single spaces or dashes. cards picks
+	// card numbers out of it.
+	digitRunRE = regexp.MustCompile(`\d+(?:[ -]\d+)*`)
 )
 
 // checked returns a rule that replaces matches of re when valid (nil means
@@ -131,6 +132,61 @@ func isPhoneNeighbor(s string, i, dir int) bool {
 		return j >= 0 && j < len(s) && isWordByte(s[j])
 	}
 	return isWordByte(c) || c == '-' || c == '+'
+}
+
+// cards redacts Luhn-valid card numbers: 13 to 19 digits made of whole
+// digit groups. Within each run of groups it starts at each group and takes
+// the longest Luhn-valid span that ends on a group boundary, so a card next
+// to a year, an amount or another card is still found, and a group is never
+// split. A run glued to a dash is left alone.
+func cards(s string) string {
+	var b strings.Builder
+	last := 0
+	for _, l := range digitRunRE.FindAllStringIndex(s, -1) {
+		if l[0] > 0 && s[l[0]-1] == '-' || l[1] < len(s) && s[l[1]] == '-' {
+			continue
+		}
+		// Starts and ends of each digit group in the run.
+		var gs, ge []int
+		for i := l[0]; i < l[1]; i++ {
+			if isDigit(s[i]) && (i == l[0] || !isDigit(s[i-1])) {
+				gs = append(gs, i)
+			}
+			if isDigit(s[i]) && (i+1 == l[1] || !isDigit(s[i+1])) {
+				ge = append(ge, i+1)
+			}
+		}
+		for g := 0; g < len(gs); {
+			end := -1
+			for h := len(ge) - 1; h >= g; h-- {
+				m := s[gs[g]:ge[h]]
+				if n := countDigits(m); n >= 13 && n <= 19 && luhnDigits(m) {
+					end = h
+					break
+				}
+			}
+			if end < 0 {
+				g++
+				continue
+			}
+			b.WriteString(s[last:gs[g]])
+			b.WriteString(Marker)
+			last = ge[end]
+			g = end + 1
+		}
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+func countDigits(m string) int {
+	n := 0
+	for i := 0; i < len(m); i++ {
+		if isDigit(m[i]) {
+			n++
+		}
+	}
+	return n
 }
 
 // validSSN drops numbers the SSA never issues: area 000, 666 or 9xx, group

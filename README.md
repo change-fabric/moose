@@ -36,7 +36,7 @@ drive:
 - `email`: `name@domain.tld`. Misses obfuscated forms (`name at domain`).
 - `phone`: NANP with separators (`(212) 555-0123`, `212.555.0123`, `+1 212 555 0123`) and contiguous E.164 (`+442079460958`). Tuned for precision: it misses bare 10-digit runs, spaced international numbers, extensions and vanity letters.
 - `us_ssn`: dashed `123-45-6789` only, skipping never-issued ranges (000, 666, 9xx). Undashed SSNs are missed.
-- `credit_card`: 13 to 19 digits, optionally grouped by spaces or dashes, redacted only when they pass Luhn, so most order numbers stay readable.
+- `credit_card`: 13 to 19 digits, optionally grouped by spaces or dashes, redacted only when they pass Luhn, so most order numbers stay readable. A card next to other numbers (a year, another card) is still found; groups are never split.
 
 Presets are pattern matching, not detection. They miss PII in forms they do not expect and can redact a look-alike number; treat them as reducing exposure, not as a guarantee. Email and calendar content is not redacted.
 
