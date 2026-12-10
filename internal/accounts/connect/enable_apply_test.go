@@ -1,0 +1,141 @@
+package connect_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/change-fabric/moose/internal/accounts/connect"
+	"github.com/change-fabric/moose/internal/accounts/store"
+	"github.com/change-fabric/moose/internal/approver/api"
+	"github.com/change-fabric/moose/internal/email/sendflow"
+	"github.com/change-fabric/moose/internal/email/sendflow/flowtest"
+)
+
+// countingApprover counts Status calls and can fail them.
+type countingApprover struct {
+	*flowtest.Approver
+	statuses atomic.Int32
+	fail     atomic.Bool
+}
+
+func (c *countingApprover) Status(ctx context.Context, id string) (api.StatusResponse, error) {
+	c.statuses.Add(1)
+	if c.fail.Load() {
+		return api.StatusResponse{}, errors.New("approver unreachable")
+	}
+	return c.Approver.Status(ctx, id)
+}
+
+type enableRig struct {
+	*rig
+	ap   *countingApprover
+	acct store.Account
+}
+
+// newEnableRig wires a real sendflow.Service, over a fake approver that signs
+// real receipts, into the accounts page.
+func newEnableRig(t *testing.T) *enableRig {
+	t.Helper()
+	ap := &countingApprover{Approver: flowtest.New()}
+	svc := &sendflow.Service{ReceiptKey: ap.PublicKeyPEM(), RPID: flowtest.RPID, Approver: ap}
+	r := newRigWith(t, true, svc)
+	svc.Store = r.st
+	return &enableRig{rig: r, ap: ap, acct: r.seed("Work", "w@x.example", 0, store.StatusOK)}
+}
+
+// request creates the account-send-enable approval the page's button creates.
+func (e *enableRig) request() string {
+	e.t.Helper()
+	resp, err := connect.RequestSendEnable(context.Background(), e.st, sendflow.ConnectApprover{Approver: e.ap}, e.acct, time.Now())
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return resp.RequestID
+}
+
+// sendState reads the account's send capability from the JSON API.
+func (e *enableRig) sendState() string {
+	e.t.Helper()
+	res, body := e.get(connect.APIPrefix + "accounts")
+	e.wantStatus(res, http.StatusOK)
+	var out connect.AccountsResponse
+	if err := json.Unmarshal([]byte(body), &out); err != nil {
+		e.t.Fatal(err)
+	}
+	for _, a := range out.Accounts {
+		for _, c := range a.Capabilities {
+			if a.ID == e.acct.ID && c.ID == connect.CapSend {
+				return c.State
+			}
+		}
+	}
+	e.t.Fatal("no send capability in the API")
+	return ""
+}
+
+func TestApprovedEnableTurnsSendingOnWhenTheAPILoads(t *testing.T) {
+	e := newEnableRig(t)
+	e.ap.Approve(e.request())
+	if got := e.sendState(); got != "on" {
+		t.Fatalf("send state = %q, want on", got)
+	}
+	if !e.account(e.acct.ID).SendEnabled {
+		t.Fatal("account is not SendEnabled in the store")
+	}
+}
+
+func TestApprovedEnableTurnsSendingOnWhenThePageLoads(t *testing.T) {
+	e := newEnableRig(t)
+	e.ap.Approve(e.request())
+	res, body := e.get(connect.PagePath)
+	e.wantStatus(res, http.StatusOK)
+	if !strings.Contains(body, "Turn off sending") {
+		t.Fatal("page does not show sending on")
+	}
+	if !e.account(e.acct.ID).SendEnabled {
+		t.Fatal("account is not SendEnabled in the store")
+	}
+}
+
+func TestPendingEnableStaysOffWithOneStatusCall(t *testing.T) {
+	e := newEnableRig(t)
+	e.request()
+	if got := e.sendState(); got != "off" {
+		t.Fatalf("send state = %q, want off", got)
+	}
+	if n := e.ap.statuses.Load(); n != 1 {
+		t.Fatalf("Status calls = %d, want 1", n)
+	}
+}
+
+func TestNoEnableRequestMakesNoStatusCall(t *testing.T) {
+	e := newEnableRig(t)
+	if got := e.sendState(); got != "off" {
+		t.Fatalf("send state = %q, want off", got)
+	}
+	res, _ := e.get(connect.PagePath)
+	e.wantStatus(res, http.StatusOK)
+	if n := e.ap.statuses.Load(); n != 0 {
+		t.Fatalf("Status calls = %d, want 0", n)
+	}
+}
+
+func TestApproverErrorStillRendersOff(t *testing.T) {
+	e := newEnableRig(t)
+	e.ap.Approve(e.request())
+	e.ap.fail.Store(true)
+	if got := e.sendState(); got != "off" {
+		t.Fatalf("send state = %q, want off", got)
+	}
+	res, _ := e.get(connect.PagePath)
+	e.wantStatus(res, http.StatusOK)
+	if e.account(e.acct.ID).SendEnabled {
+		t.Fatal("account turned on despite the approver error")
+	}
+}

@@ -306,6 +306,7 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, "list accounts", err)
 		return
 	}
+	s.applyEnables(r.Context(), accts)
 	v := pageView{CSRF: csrf, Rows: rows(accts, s.d.Approver != nil, s.d.CalendarEnabled, s.adapters)}
 	v.Summary = summary(v.Rows)
 	for _, name := range s.order {

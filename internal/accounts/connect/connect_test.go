@@ -86,7 +86,10 @@ type rig struct {
 func newRig(t *testing.T) *rig { return newRigCalendar(t, true) }
 
 // newRigCalendar is newRig with the calendar service switched on or off.
-func newRigCalendar(t *testing.T, calendar bool) *rig {
+func newRigCalendar(t *testing.T, calendar bool) *rig { return newRigWith(t, calendar, nil) }
+
+// newRigWith is newRigCalendar with an EnableApplier wired into the server.
+func newRigWith(t *testing.T, calendar bool, enables connect.EnableApplier) *rig {
 	t.Helper()
 	r := &rig{t: t, codes: map[string]string{}, scope: connect.ScopeReadonly + " " + connect.ScopeCompose}
 	r.google = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -133,7 +136,7 @@ func newRigCalendar(t *testing.T, calendar bool) *rig {
 	cfg.Endpoint = oauth2.Endpoint{AuthURL: "https://accounts.example/auth", TokenURL: r.google.URL + "/token", AuthStyle: oauth2.AuthStyleInParams}
 	srv, err := connect.New(connect.Deps{
 		Store: r.st, Seal: r.seal, OAuth: cfg, BaseURL: r.app.URL, InsecureCookies: true,
-		Approver: r.approver, Auth: connect.SessionAuth{Guard: r.guard}, Guard: r.guard, ServiceSecret: r.secret, CalendarEnabled: calendar,
+		Approver: r.approver, Auth: connect.SessionAuth{Guard: r.guard}, Guard: r.guard, ServiceSecret: r.secret, CalendarEnabled: calendar, Enables: enables,
 		Profile: func(ctx context.Context, ts oauth2.TokenSource) (connect.Profile, error) {
 			tok, err := ts.Token()
 			if err != nil {

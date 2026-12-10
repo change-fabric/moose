@@ -149,6 +149,10 @@ type Deps struct {
 	Guard         *session.Guard
 	ServiceSecret []byte
 	Approver      Approver // nil leaves Enable send unavailable
+	// Enables applies an approved Enable sending request (sendflow.Service).
+	// The page and the JSON API call it before rendering, for each account
+	// with sending off and an open request in the store. Nil skips it.
+	Enables EnableApplier
 	// CalendarEnabled offers Grant calendar on each account (email.calendar.enabled).
 	CalendarEnabled bool
 	// BaseURL is the public origin, used for origin checks and to confine approval redirects.
@@ -163,6 +167,12 @@ type Deps struct {
 	// the shell and the page is driven by the JSON API; without it (tests, dev)
 	// the server-rendered page answers.
 	Bundle *webui.Bundle
+}
+
+// EnableApplier turns sending on for a once its account-send-enable approval
+// verifies, and returns the account as it now stands.
+type EnableApplier interface {
+	ApplyEnable(ctx context.Context, a store.Account) (store.Account, bool, error)
 }
 
 // GoogleConfig builds the OAuth web client for a tenant's Google credentials.

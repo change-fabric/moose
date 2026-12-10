@@ -185,7 +185,7 @@ func newStack(opts Options, origin string) (*stack, error) {
 	cs, err := connect.New(connect.Deps{
 		Store: s.emailSt, Seal: seal, Adapters: adapters, BaseURL: origin, InsecureCookies: true,
 		Approver: approverBridge{sendflow.ConnectApprover{Approver: s.client}}, Auth: connect.SessionAuth{Guard: s.guard},
-		Guard: s.guard, ServiceSecret: s.secret, CalendarEnabled: true, Now: s.clk.Now, Bundle: bundle,
+		Guard: s.guard, ServiceSecret: s.secret, CalendarEnabled: true, Now: s.clk.Now, Bundle: bundle, Enables: s.send,
 	})
 	if err != nil {
 		return fail(err)

@@ -109,3 +109,36 @@ func sendEnablePreview(ctx context.Context, st store.Store, a store.Account) map
 // isDuplicate reports a request id the store already holds, which happens when
 // the approver returned an existing request for a repeated idempotency key.
 func isDuplicate(err error) bool { return errors.Is(err, store.ErrConflict) }
+
+// applyEnables applies any approved Enable sending request before the accounts
+// render. Only an account with sending off and a pending or approved request in
+// the store costs an approver call. An error leaves the row as it was.
+func (s *Server) applyEnables(ctx context.Context, accts []store.Account) {
+	if s.d.Enables == nil {
+		return
+	}
+	for i, a := range accts {
+		if a.SendEnabled || !hasOpenEnable(ctx, s.d.Store, a) {
+			continue
+		}
+		got, _, err := s.d.Enables.ApplyEnable(ctx, a)
+		if err != nil {
+			s.d.Log.Warn("connect: apply send enable", "account", a.ID, "err", err.Error())
+			continue
+		}
+		accts[i] = got
+	}
+}
+
+func hasOpenEnable(ctx context.Context, st store.Store, a store.Account) bool {
+	aps, err := st.FindApprovals(ctx, store.KindAccountSendEnable, a.ID)
+	if err != nil {
+		return false
+	}
+	for _, ap := range aps {
+		if ap.Owner == a.Owner && (ap.Status == store.ApprovalPending || ap.Status == store.ApprovalApproved) {
+			return true
+		}
+	}
+	return false
+}
