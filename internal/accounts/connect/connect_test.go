@@ -95,6 +95,8 @@ func (nopEnables) ApplyEnable(_ context.Context, a store.Account) (store.Account
 	return a, false, nil
 }
 
+func (nopEnables) Disable(context.Context, store.Account) error { return nil }
+
 // newRigWith is newRigCalendar with edit applied to the server's deps.
 func newRigWith(t *testing.T, calendar bool, edit func(*connect.Deps)) *rig {
 	t.Helper()

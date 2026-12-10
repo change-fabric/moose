@@ -143,6 +143,57 @@ func TestApproverErrorStillRendersOff(t *testing.T) {
 	}
 }
 
+func TestDisableCancelsLeftoverEnableRequests(t *testing.T) {
+	e := newEnableRig(t)
+	first := e.request()
+	resp, err := connect.RequestSendEnable(context.Background(), e.st, sendflow.ConnectApprover{Approver: e.ap}, e.acct, time.Now().Add(-20*time.Minute))
+	if err != nil || resp.RequestID == first {
+		t.Fatalf("second request = %v, %v; want a new request", resp.RequestID, err)
+	}
+	e.ap.Approve(first)
+	e.ap.Approve(resp.RequestID)
+	if got := e.sendState(); got != "on" {
+		t.Fatalf("send state = %q, want on", got)
+	}
+	res, _ := e.post("/connect/accounts/"+e.acct.ID+"/disable-send", nil)
+	if res.StatusCode >= 400 {
+		t.Fatalf("disable-send = %d", res.StatusCode)
+	}
+	e.ap.statuses.Store(0)
+	res, body := e.get(connect.PagePath)
+	e.wantStatus(res, http.StatusOK)
+	wantSendOff(t, body)
+	if got := e.sendState(); got != "off" {
+		t.Fatalf("send state after disable = %q, want off", got)
+	}
+	if e.account(e.acct.ID).SendEnabled {
+		t.Fatal("a leftover approval turned sending back on")
+	}
+	if n := e.ap.statuses.Load(); n != 0 {
+		t.Fatalf("Status calls after disable = %d, want 0", n)
+	}
+}
+
+// A pending request is still open after the page loads (sending stays off);
+// disabling an account that is already off cancels it, so a later approval
+// cannot turn sending on.
+func TestDisableWhileOffStillCancelsOpenRequests(t *testing.T) {
+	e := newEnableRig(t)
+	id := e.request()
+	res, _ := e.post("/connect/accounts/"+e.acct.ID+"/disable-send", nil)
+	if res.StatusCode >= 400 {
+		t.Fatalf("disable-send = %d", res.StatusCode)
+	}
+	e.ap.Approve(id)
+	e.ap.statuses.Store(0)
+	if got := e.sendState(); got != "off" {
+		t.Fatalf("send state = %q, want off", got)
+	}
+	if n := e.ap.statuses.Load(); n != 0 {
+		t.Fatalf("Status calls = %d, want 0", n)
+	}
+}
+
 // wantSendOff checks the page row reads Sending Off.
 func wantSendOff(t *testing.T, body string) {
 	t.Helper()

@@ -170,9 +170,13 @@ type Deps struct {
 }
 
 // EnableApplier turns sending on for a once its account-send-enable approval
-// verifies, and returns the account as it now stands.
+// verifies, and returns the account as it now stands. It also turns sending
+// off.
 type EnableApplier interface {
 	ApplyEnable(ctx context.Context, a store.Account) (store.Account, bool, error)
+	// Disable turns sending off and cancels the account's open enable
+	// requests, so none can be applied later.
+	Disable(ctx context.Context, a store.Account) error
 }
 
 // GoogleConfig builds the OAuth web client for a tenant's Google credentials.

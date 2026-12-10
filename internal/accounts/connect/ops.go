@@ -42,13 +42,19 @@ func (s *Server) lookupAccount(ctx context.Context, owner, id string) (store.Acc
 	return a, nil
 }
 
-// disableSendOp turns send off. Already off is not an error.
+// disableSendOp turns send off and cancels any open Enable sending request, so
+// the next page load cannot apply an old approval and turn it back on. Already
+// off is not an error; the cancel still runs.
 func (s *Server) disableSendOp(ctx context.Context, owner string, a store.Account) *opErr {
-	if !a.SendEnabled {
-		return nil
+	if a.SendEnabled {
+		if err := s.d.Store.UpdateAccount(ctx, owner, a.ID, store.AccountPatch{SendEnabled: store.Ptr(false)}); err != nil {
+			return internalErr("disable send", err)
+		}
 	}
-	if err := s.d.Store.UpdateAccount(ctx, owner, a.ID, store.AccountPatch{SendEnabled: store.Ptr(false)}); err != nil {
-		return internalErr("disable send", err)
+	if s.d.Enables != nil {
+		if err := s.d.Enables.Disable(ctx, a); err != nil {
+			return internalErr("cancel send enable requests", err)
+		}
 	}
 	return nil
 }

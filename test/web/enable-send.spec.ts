@@ -29,4 +29,11 @@ test("an approved Enable sending turns the account's Send on when the accounts p
   await expect(cap.getByRole("button", { name: "Turn off sending" })).toBeVisible();
   const acct = (await (await page.request.get("/connect/api/accounts")).json()).accounts.find((a: { id: string }) => a.id === "acct-custom");
   expect(acct.capabilities.find((c: { id: string }) => c.id === "send").state).toBe("on");
+
+  // Turning sending off sticks: a reload must not apply an old approval again.
+  await cap.getByRole("button", { name: "Turn off sending" }).click();
+  await expect(cap.locator(".cap-summary")).toHaveText(/\bOff$/);
+  await page.reload();
+  cap = await send();
+  await expect(cap.locator(".cap-summary")).toHaveText(/\bOff$/);
 });
