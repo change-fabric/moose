@@ -837,8 +837,14 @@ func TestPostSendWorkExpiresSevenDaysAfterTheSend(t *testing.T) {
 	sent := r.clk.Now().Truncate(time.Second).Add(time.Hour + 123456789*time.Nanosecond)
 	r.clk.Advance(sent.Sub(r.clk.Now()))
 	id := r.crashedSend("a@x.org")
-	if got := r.row(id).SentAt; !got.Equal(sent) {
-		t.Fatalf("stored SentAt = %v, want the send time %v", got, sent)
+	// A later write moves Updated two hours past SentAt, so a window anchored
+	// on Updated would not expire at the deadline checked below.
+	r.clk.Advance(2 * time.Hour)
+	if _, err := r.st.PatchSend(ctx, id, store.SendSent, store.SendSent, store.SendPatch{}, r.clk.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if row := r.row(id); !row.SentAt.Equal(sent) || !row.Updated.Equal(sent.Add(2*time.Hour)) {
+		t.Fatalf("stored SentAt, Updated = %v, %v, want %v and two hours later", row.SentAt, row.Updated, sent)
 	}
 	deadline := sent.Add(7 * 24 * time.Hour)
 	errDown := errors.New("store down")
