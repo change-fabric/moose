@@ -812,6 +812,59 @@ func TestATransientPostSendFailureKeepsRetryingUntilItIsTooOld(t *testing.T) {
 	}
 }
 
+// countedApproval fails GetApproval for one request with err and counts the
+// calls, so a test can see each retry of the post-send work.
+type countedApproval struct {
+	store.Store
+	id    string
+	err   error
+	calls *int
+}
+
+func (c countedApproval) GetApproval(ctx context.Context, id string) (store.Approval, error) {
+	if id != c.id {
+		return c.Store.GetApproval(ctx, id)
+	}
+	*c.calls++
+	return store.Approval{}, c.err
+}
+
+// The expiry window is exactly seven days from the send: a transient failure
+// one nanosecond short of it is retried, and at it the work is abandoned. The
+// literal pins the window, so changing PostSendMaxAge fails here.
+func TestPostSendWorkExpiresSevenDaysAfterTheSend(t *testing.T) {
+	r := newRig(t, true)
+	sent := r.clk.Now().Truncate(time.Second).Add(time.Hour + 123456789*time.Nanosecond)
+	r.clk.Advance(sent.Sub(r.clk.Now()))
+	id := r.crashedSend("a@x.org")
+	// A later write moves Updated two hours past SentAt, so a window anchored
+	// on Updated would not expire at the deadline checked below.
+	r.clk.Advance(2 * time.Hour)
+	if _, err := r.st.PatchSend(ctx, id, store.SendSent, store.SendSent, store.SendPatch{}, r.clk.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if row := r.row(id); !row.SentAt.Equal(sent) || !row.Updated.Equal(sent.Add(2*time.Hour)) {
+		t.Fatalf("stored SentAt, Updated = %v, %v, want %v and two hours later", row.SentAt, row.Updated, sent)
+	}
+	deadline := sent.Add(7 * 24 * time.Hour)
+	errDown := errors.New("store down")
+	calls := 0
+	r.svc.Store = countedApproval{Store: r.st, id: id, err: errDown, calls: &calls}
+	for _, before := range []time.Duration{time.Second, time.Nanosecond} {
+		r.clk.Advance(deadline.Add(-before).Sub(r.clk.Now()))
+		was := calls
+		rep, err := r.svc.SweepSends(ctx)
+		if err == nil || rep.Errors != 1 || calls != was+1 || rep.Abandoned != 0 || !r.indexed(id) || !r.row(id).PostSendPending {
+			t.Fatalf("sweep %v before seven days = %+v %v (%d new calls), want one retry that hit the store error", before, rep, err, calls-was)
+		}
+	}
+	r.clk.Advance(time.Nanosecond)
+	rep, err := r.svc.SweepSends(ctx)
+	if err != nil || rep.Abandoned != 1 || r.indexed(id) || r.abandonAudits(id, "expired") != 1 {
+		t.Fatalf("sweep at seven days = %+v %v, want the work abandoned as expired", rep, err)
+	}
+}
+
 func TestATransientPostSendFailureFinishesOnceItClears(t *testing.T) {
 	r := newRig(t, true)
 	id := r.crashedSend("a@x.org")
