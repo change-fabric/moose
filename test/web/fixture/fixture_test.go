@@ -6,8 +6,11 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
+
+	"golang.org/x/oauth2"
 )
 
 const testOrigin = "http://localhost:8199"
@@ -261,6 +264,35 @@ func TestTheFixtureRefusesANonLocalOrigin(t *testing.T) {
 	for _, o := range []string{"https://moose.changefabric.org", "https://localhost.changefabric.org", "http://10.0.0.5:8101", "https://test.example.com", "http://evil.test.example"} {
 		if checkOrigin(o) == nil {
 			t.Errorf("checkOrigin(%q) = nil, want a refusal", o)
+		}
+	}
+}
+
+func TestTheFakeProviderRejectsAVerifierThatDoesNotMatchTheChallenge(t *testing.T) {
+	mux := http.NewServeMux()
+	(&fakeProvider{}).routes(mux)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	verifier := oauth2.GenerateVerifier()
+	q := url.Values{"redirect_uri": {"http://localhost/cb"}, "state": {"s"},
+		"code_challenge": {oauth2.S256ChallengeFromVerifier(verifier)}, "code_challenge_method": {"S256"}}
+	c := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, err := c.Get(srv.URL + "/__fixture/oauth/google/authorize?" + q.Encode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	loc, _ := url.Parse(res.Header.Get("Location"))
+	code := loc.Query().Get("code")
+	for _, tc := range []struct {
+		verifier string
+		want     int
+	}{{oauth2.GenerateVerifier(), http.StatusBadRequest}, {"", http.StatusBadRequest}, {verifier, http.StatusOK}} {
+		res, err := http.PostForm(srv.URL+"/__fixture/oauth/google/token", url.Values{"code": {code}, "code_verifier": {tc.verifier}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.StatusCode != tc.want {
+			t.Errorf("token with verifier %q = %d, want %d", tc.verifier, res.StatusCode, tc.want)
 		}
 	}
 }
