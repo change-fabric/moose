@@ -182,7 +182,10 @@ func (s *stub) render(m *stubMsg) map[string]any {
 	}
 	parts := []map[string]any{{"mimeType": "text/plain", "body": map[string]any{"data": b64u([]byte(m.body)), "size": len(m.body)}}}
 	if m.att != nil {
-		parts = append(parts, map[string]any{"mimeType": m.att.MIMEType, "filename": m.att.Filename,
+		// Gmail issues a new attachmentId on every read; only partId is stable.
+		s.seq++
+		m.attID = "att" + strconv.Itoa(s.seq)
+		parts = append(parts, map[string]any{"partId": "1", "mimeType": m.att.MIMEType, "filename": m.att.Filename,
 			"body": map[string]any{"attachmentId": m.attID, "size": len(m.att.Data)}})
 	}
 	return map[string]any{

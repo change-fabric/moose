@@ -146,24 +146,22 @@ func (c *Client) GetThread(ctx context.Context, id string) (provider.Thread, err
 	return out, nil
 }
 
+// OpenAttachment reads the message again to turn the part id into the
+// attachmentId Gmail wants, because that one changes on every read.
 func (c *Client) OpenAttachment(ctx context.Context, messageID, attachmentID string) (io.ReadCloser, provider.AttachmentMeta, error) {
-	m, err := c.GetMessage(ctx, messageID)
+	m, err := c.svc.Users.Messages.Get(userMe, messageID).Format("full").Context(ctx).Do()
 	if err != nil {
-		return nil, provider.AttachmentMeta{}, err
+		return nil, provider.AttachmentMeta{}, mapErr(err)
 	}
-	var meta provider.AttachmentMeta
-	for _, a := range m.Attachments {
-		if a.ID == attachmentID {
-			meta = a
-		}
-	}
-	if meta.ID == "" {
+	part := findAttachment(m.Payload, attachmentID)
+	if part == nil {
 		return nil, provider.AttachmentMeta{}, fmt.Errorf("%w: attachment %s on message %s", provider.ErrNotFound, attachmentID, messageID)
 	}
+	meta := attachmentMeta(part)
 	if meta.Size > maxAttachBytes {
 		return nil, provider.AttachmentMeta{}, fmt.Errorf("%w: %d bytes, limit %d", provider.ErrTooLarge, meta.Size, maxAttachBytes)
 	}
-	body, err := c.svc.Users.Messages.Attachments.Get(userMe, messageID, attachmentID).Context(ctx).Do()
+	body, err := c.svc.Users.Messages.Attachments.Get(userMe, messageID, part.Body.AttachmentId).Context(ctx).Do()
 	if err != nil {
 		return nil, provider.AttachmentMeta{}, mapErr(err)
 	}
@@ -316,10 +314,8 @@ func convert(m *gmail.Message) provider.Message {
 
 func walk(p *gmail.MessagePart, out *provider.Message, body, html *strings.Builder) {
 	switch {
-	case p.Filename != "" && p.Body != nil && p.Body.AttachmentId != "":
-		out.Attachments = append(out.Attachments, provider.AttachmentMeta{
-			ID: p.Body.AttachmentId, Filename: p.Filename, MIMEType: p.MimeType, Size: p.Body.Size,
-		})
+	case isAttachment(p):
+		out.Attachments = append(out.Attachments, attachmentMeta(p))
 	case strings.HasPrefix(p.MimeType, "text/plain") && p.Body != nil && p.Body.Data != "":
 		if b, err := decode(p.Body.Data); err == nil {
 			body.Write(b)
@@ -332,6 +328,38 @@ func walk(p *gmail.MessagePart, out *provider.Message, body, html *strings.Build
 	for _, c := range p.Parts {
 		walk(c, out, body, html)
 	}
+}
+
+func isAttachment(p *gmail.MessagePart) bool {
+	return p.Filename != "" && p.Body != nil && p.Body.AttachmentId != ""
+}
+
+// rootPartID names the top-level part, whose partId Gmail leaves empty. It is
+// the attachment when a message is a single file with no body.
+const rootPartID = "root"
+
+// attachmentMeta identifies an attachment by its partId, which never changes.
+func attachmentMeta(p *gmail.MessagePart) provider.AttachmentMeta {
+	id := p.PartId
+	if id == "" {
+		id = rootPartID
+	}
+	return provider.AttachmentMeta{ID: id, Filename: p.Filename, MIMEType: p.MimeType, Size: p.Body.Size}
+}
+
+func findAttachment(p *gmail.MessagePart, id string) *gmail.MessagePart {
+	if p == nil {
+		return nil
+	}
+	if isAttachment(p) && attachmentMeta(p).ID == id {
+		return p
+	}
+	for _, c := range p.Parts {
+		if found := findAttachment(c, id); found != nil {
+			return found
+		}
+	}
+	return nil
 }
 
 func parseAddr(s string) provider.Address {
