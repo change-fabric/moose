@@ -75,7 +75,7 @@ func (s *Sweeper) Sweep(ctx context.Context) (Report, error) {
 		}
 		rep.Examined++
 		applied, err := s.one(ctx, id)
-		if receiptFailed(err) {
+		if receiptFailed(err, id) {
 			s.log.Warn("approval sweep: receipt failed, closing", "request", id, "err", err.Error())
 			if cerr := s.close(ctx, id); cerr != nil {
 				rep.Errors++
@@ -168,13 +168,15 @@ func (s *Sweeper) settled(ctx context.Context, id string) (bool, error) {
 	return done(ap.Status) || !store.SweptKind(ap.Kind), nil
 }
 
-// receiptFailed reports whether err is a receipt refusal from either apply
-// path. Retrying cannot fix one: the receipt is past its lifetime or does not
-// match the stored request.
-func receiptFailed(err error) bool {
+// receiptFailed reports whether err is a receipt refusal for request id from
+// either apply path. Retrying cannot fix one: the receipt is past its lifetime
+// or does not match the stored request. An invite refusal about another of
+// the account's requests is not id's: that request is closed on its own turn,
+// and id is retried next tick.
+func receiptFailed(err error, id string) bool {
 	var ie *inviteflow.Error
 	var se *sendflow.Error
-	return errors.As(err, &ie) && ie.Code == inviteflow.CodeReceipt ||
+	return errors.As(err, &ie) && ie.Code == inviteflow.CodeReceipt && ie.Request == id ||
 		errors.As(err, &se) && se.Code == sendflow.CodeReceipt
 }
 

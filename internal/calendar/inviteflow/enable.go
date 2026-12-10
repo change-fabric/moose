@@ -145,7 +145,9 @@ func (s *Service) ApplyEnable(ctx context.Context, a store.Account) (store.Accou
 			}
 			if err := s.verifyEnable(ap, a, st); err != nil {
 				s.logf("enable receipt rejected", "request", ap.ID, "err", err.Error())
-				return a, false, errf(CodeReceipt, "the approval's receipt did not verify against the stored request; invites stay off")
+				e := errf(CodeReceipt, "the approval's receipt did not verify against the stored request; invites stay off")
+				e.Request = ap.ID
+				return a, false, e
 			}
 			if _, err := s.Store.TransitionApproval(ctx, ap.ID, []string{store.ApprovalPending}, store.ApprovalApproved, false); err != nil && !errors.Is(err, store.ErrInvalidTransition) {
 				return a, false, errf(CodeInternal, "could not claim the approval")
@@ -164,7 +166,9 @@ func (s *Service) finishEnable(ctx context.Context, ap store.Approval, a store.A
 	if _, err := s.Approver.Consume(ctx, ap.ID, ap.ID); err != nil {
 		if errors.Is(err, api.ErrAlreadyConsumed) {
 			_, _ = s.Store.TransitionApproval(ctx, ap.ID, []string{store.ApprovalApproved}, store.ApprovalDenied, false)
-			return a, false, errf(CodeReceipt, "the approval was already consumed by another claimant; invites stay off")
+			e := errf(CodeReceipt, "the approval was already consumed by another claimant; invites stay off")
+			e.Request = ap.ID
+			return a, false, e
 		}
 		return a, false, errf(CodeApprover, "the approval service could not be reached to consume the approval; call again to finish")
 	}

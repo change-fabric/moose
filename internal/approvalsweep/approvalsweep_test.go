@@ -325,3 +325,33 @@ func TestAnApprovalWhoseReceiptLapsedIsClosedOnce(t *testing.T) {
 		})
 	}
 }
+
+// ApplyEnable looks at every invite request of the account, newest first, so
+// sweeping an older request can meet a newer one's lapsed receipt. Only the
+// request whose receipt failed is closed.
+func TestALapsedReceiptClosesOnlyItsOwnRequest(t *testing.T) {
+	r := newRig(t)
+	older := r.requestInvites()
+	r.now = r.now.Add(16 * time.Minute) // a new enable window: a second request
+	newer := r.requestInvites()
+	if older == newer || older > newer {
+		t.Fatalf("requests %q, %q: want two, older sorting first", older, newer)
+	}
+	r.ap.Approve(newer)
+	r.now = r.now.Add(apstore.ReceiptLifetime + time.Minute)
+	rep := r.sweep()
+	if rep.Failed != 1 {
+		t.Fatalf("sweep = %+v, want the newer request failed", rep)
+	}
+	if ap, _ := r.st.GetApproval(ctx, newer); ap.Status != store.ApprovalExpired {
+		t.Errorf("newer = %s, want expired", ap.Status)
+	}
+	if ap, _ := r.st.GetApproval(ctx, older); ap.Status != store.ApprovalPending {
+		t.Errorf("older = %s, want pending: the newer request's receipt is not its own", ap.Status)
+	}
+	// Next tick the older one is settled on its own merits (it lapsed unapproved).
+	r.sweep()
+	if ap, _ := r.st.GetApproval(ctx, older); ap.Status != store.ApprovalExpired || r.marked() != 0 {
+		t.Errorf("older after next sweep = %s, marked %d", ap.Status, r.marked())
+	}
+}
