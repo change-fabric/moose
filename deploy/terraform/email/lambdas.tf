@@ -275,7 +275,7 @@ resource "aws_lambda_function_event_invoke_config" "email_staged_sweep" {
 
   function_name                = module.email.function_name
   maximum_retry_attempts       = 0
-  maximum_event_age_in_seconds = 900
+  maximum_event_age_in_seconds = 60
 }
 
 # A staged row whose account is missing or disabled stays staged until someone
@@ -287,6 +287,7 @@ resource "aws_cloudwatch_metric_alarm" "staged_sends_account_unavailable" {
   alarm_description   = "The scheduled staged-send sweep found a row whose account is missing or disabled. Check the account, then run moose-email sweep-sends."
   namespace           = "Moose/Sends"
   metric_name         = "StagedSendsAccountUnavailable"
+  dimensions          = { FunctionName = module.email.function_name }
   statistic           = "Maximum"
   period              = 900
   evaluation_periods  = 1
@@ -297,9 +298,7 @@ resource "aws_cloudwatch_metric_alarm" "staged_sends_account_unavailable" {
   ok_actions          = [aws_sns_topic.alerts.arn]
 }
 
-# A row the sweep failed on (a provider or store error). The invocation also
-# fails, which the email Errors alarm sees.
-# Both alarms above treat missing data as fine, so a sweep that never runs is
+# The account alarm above and the errors alarm below treat missing data as fine, so a sweep that never runs is
 # silent there. Every run publishes StagedSweepRuns = 1; two empty 15 minute
 # periods mean the schedule or its delivery is broken (shape of sweeper_silent).
 resource "aws_cloudwatch_metric_alarm" "staged_sweep_silent" {
@@ -309,6 +308,7 @@ resource "aws_cloudwatch_metric_alarm" "staged_sweep_silent" {
   alarm_description   = "The scheduled staged-send sweep has not run for 30 minutes. Check the ${local.email_name}-staged-sweep rule and the moose-email log group."
   namespace           = "Moose/Sends"
   metric_name         = "StagedSweepRuns"
+  dimensions          = { FunctionName = module.email.function_name }
   statistic           = "Sum"
   period              = 900
   evaluation_periods  = 2
@@ -320,6 +320,8 @@ resource "aws_cloudwatch_metric_alarm" "staged_sweep_silent" {
   ok_actions          = [aws_sns_topic.alerts.arn]
 }
 
+# A row the sweep failed on (a provider or store error). The invocation also
+# fails, which the email Errors alarm sees.
 resource "aws_cloudwatch_metric_alarm" "staged_sends_errors" {
   count = var.microsoft_enabled ? 1 : 0
 
@@ -327,6 +329,7 @@ resource "aws_cloudwatch_metric_alarm" "staged_sends_errors" {
   alarm_description   = "The scheduled staged-send sweep failed on a row. Check the moose-email log group for 'sweep'."
   namespace           = "Moose/Sends"
   metric_name         = "StagedSendsErrors"
+  dimensions          = { FunctionName = module.email.function_name }
   statistic           = "Maximum"
   period              = 900
   evaluation_periods  = 1

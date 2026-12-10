@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/aws/aws-lambda-go/events"
@@ -100,8 +101,10 @@ func sendMetricLine(rep sendflow.SweepReport, now time.Time) string {
 		"_aws": map[string]any{
 			"Timestamp": now.UnixMilli(),
 			"CloudWatchMetrics": []map[string]any{{
-				"Namespace":  "Moose/Sends",
-				"Dimensions": [][]string{{}},
+				"Namespace": "Moose/Sends",
+				// FunctionName keeps deployments sharing an account apart;
+				// the alarms filter on it.
+				"Dimensions": [][]string{{"FunctionName"}},
 				"Metrics": []map[string]string{
 					{"Name": "StagedSendsAccountUnavailable", "Unit": "Count"},
 					{"Name": "StagedSendsErrors", "Unit": "Count"},
@@ -110,6 +113,7 @@ func sendMetricLine(rep sendflow.SweepReport, now time.Time) string {
 				},
 			}},
 		},
+		"FunctionName": os.Getenv("AWS_LAMBDA_FUNCTION_NAME"),
 		// The heartbeat the staged_sweep_silent alarm watches.
 		"StagedSweepRuns":               1,
 		"StagedSendsAccountUnavailable": rep.AccountUnavailable,

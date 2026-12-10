@@ -36,6 +36,7 @@ func quietLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, n
 // A scheduled event runs the provider-backed sweep once and prints the metric
 // line the alarm watches.
 func TestScheduledEventRunsStagedSweep(t *testing.T) {
+	t.Setenv("AWS_LAMBDA_FUNCTION_NAME", "moose-email-test")
 	sw := &fakeSweeper{rep: sendflow.SweepReport{Examined: 3, Reconciled: 1, Skipped: 2, AccountUnavailable: 1}}
 	var out bytes.Buffer
 	h := lambdaHandler(http.NotFoundHandler(), sw, quietLog(), &out)
@@ -56,6 +57,9 @@ func TestScheduledEventRunsStagedSweep(t *testing.T) {
 	// Only the account-unavailable skip is published, not in-flight skips.
 	if m["StagedSendsAccountUnavailable"] != float64(1) || m["StagedSendsReconciled"] != float64(1) || m["StagedSendsSkipped"] != nil {
 		t.Errorf("metric line = %s", out.String())
+	}
+	if m["FunctionName"] != "moose-email-test" || !strings.Contains(out.String(), `"Dimensions":[["FunctionName"]]`) {
+		t.Errorf("metric line lacks the FunctionName dimension: %s", out.String())
 	}
 	if m["StagedSweepRuns"] != float64(1) {
 		t.Errorf("no heartbeat in metric line: %s", out.String())

@@ -131,8 +131,14 @@ func TestStagedSweepTargetsTheEmailFunction(t *testing.T) {
 			t.Errorf("%s does not watch %s", key, metric)
 		}
 	}
-	if !strings.Contains(blocks["aws_lambda_function_event_invoke_config.email_staged_sweep"], "maximum_retry_attempts       = 0") {
-		t.Error("the scheduled sweep must not be retried")
+	invoke := blocks["aws_lambda_function_event_invoke_config.email_staged_sweep"]
+	if !strings.Contains(invoke, "maximum_retry_attempts       = 0") || !strings.Contains(invoke, "maximum_event_age_in_seconds = 60\n") {
+		t.Error("the scheduled sweep must not be retried and must expire within 60 seconds")
+	}
+	for _, key := range []string{"staged_sends_account_unavailable", "staged_sends_errors", "staged_sweep_silent"} {
+		if !strings.Contains(blocks["aws_cloudwatch_metric_alarm."+key], "dimensions          = { FunctionName = module.email.function_name }") {
+			t.Errorf("%s does not filter on FunctionName", key)
+		}
 	}
 	target := blocks["aws_cloudwatch_event_target.email_staged_sweep"]
 	for _, s := range []string{"retry_policy {", "maximum_retry_attempts       = 0", "maximum_event_age_in_seconds = 60"} {
