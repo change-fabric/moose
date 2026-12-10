@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/change-fabric/moose/internal/email/fake"
 )
@@ -148,5 +149,32 @@ func TestEachSendRelaysItsOwnMessage(t *testing.T) {
 	defer sink.mu.Unlock()
 	if !strings.Contains(sink.data, "Subject: first") {
 		t.Fatalf("relayed %.120q, want the first send's own message", sink.data)
+	}
+}
+
+// A server that accepts and never greets: the relay gives up at its deadline
+// instead of holding the send open.
+func TestAStalledSMTPServerDoesNotHoldTheRelay(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			defer c.Close() // held open, silent
+		}
+	}()
+	old := relayTimeout
+	relayTimeout = 200 * time.Millisecond
+	defer func() { relayTimeout = old }()
+	start := time.Now()
+	err = relay(ln.Addr().String(), []byte("From: a@b.example\r\nTo: c@d.example\r\nSubject: s\r\n\r\nx\r\n"))
+	if err == nil || time.Since(start) > 2*time.Second {
+		t.Fatalf("relay to a stalled server = %v after %s, want a timeout within the deadline", err, time.Since(start))
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"net/mail"
 	"net/smtp"
 	"strings"
+	"time"
 
 	"github.com/change-fabric/moose/internal/email/fake"
 	"github.com/change-fabric/moose/internal/email/provider"
@@ -86,7 +87,48 @@ func relay(addr string, raw []byte) error {
 	if err != nil {
 		return err
 	}
-	return smtp.SendMail(dial, nil, from.Address, to, raw)
+	return sendSMTP(dial, from.Address, to, raw)
+}
+
+// relayTimeout bounds one whole relay, so a stalled SMTP server cannot hold a
+// send open past the engine's dispatch timeout.
+var relayTimeout = 5 * time.Second
+
+// sendSMTP is smtp.SendMail with one deadline over the connection.
+func sendSMTP(addr, from string, to []string, raw []byte) error {
+	conn, err := net.DialTimeout("tcp", addr, relayTimeout)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(relayTimeout)); err != nil {
+		return err
+	}
+	host, _, _ := net.SplitHostPort(addr)
+	c, err := smtp.NewClient(conn, host)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	if err := c.Mail(from); err != nil {
+		return err
+	}
+	for _, r := range to {
+		if err := c.Rcpt(r); err != nil {
+			return err
+		}
+	}
+	w, err := c.Data()
+	if err != nil {
+		return err
+	}
+	if _, err := w.Write(raw); err != nil {
+		return err
+	}
+	if err := w.Close(); err != nil {
+		return err
+	}
+	return c.Quit()
 }
 
 // localAddr resolves addr's host and returns an ip:port to dial, refusing
