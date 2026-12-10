@@ -258,8 +258,8 @@ var (
 	// dynamoString is any quoted dynamodb: string: an action, a wildcard or
 	// a condition key.
 	dynamoString = regexp.MustCompile(`"dynamodb:[A-Za-z*]*"`)
-	resourceList = regexp.MustCompile(`resources = \[([^\]]*)\]`)
-	actionList   = regexp.MustCompile(`actions = \[([^\]]*)\]`)
+	resourceList = regexp.MustCompile(`resources\s*=\s*\[([^\]]*)\]`)
+	actionList   = regexp.MustCompile(`actions\s*=\s*\[([^\]]*)\]`)
 	// exactAction is one named action of one service: no wildcard anywhere.
 	// The only other entry allowed is statement.key, which takes its action
 	// from the keys file.
@@ -317,9 +317,22 @@ func policyProblems(src string) []string {
 	if len(actions) != 1 || actions[0] != `"dynamodb:Query"` {
 		out = append(out, fmt.Sprintf("the sweeper policy writes DynamoDB actions by hand: %v, want only the index Query", actions))
 	}
+	// Every actions or resources assignment must be a bracketed literal list,
+	// so a computed value (actions = local.everything) cannot hide a grant.
+	for _, attr := range []string{"actions", "resources"} {
+		all := regexp.MustCompile(`\b`+attr+`\s*=`).FindAllStringIndex(doc, -1)
+		listed := regexp.MustCompile(`\b`+attr+`\s*=\s*\[[^\]]*\]`).FindAllStringIndex(doc, -1)
+		if len(all) != len(listed) {
+			out = append(out, fmt.Sprintf("the sweeper policy has %d %s assignments but only %d are literal lists", len(all), attr, len(listed)))
+		}
+	}
 	for _, m := range actionList.FindAllStringSubmatch(doc, -1) {
-		for _, a := range strings.Split(m[1], ",") {
-			if a = strings.TrimSpace(a); a != "statement.key" && !exactAction.MatchString(a) {
+		list := strings.TrimSpace(m[1])
+		if list == "statement.key" {
+			continue // the table statements, whose action comes from the keys file
+		}
+		for _, a := range strings.Split(list, ",") {
+			if a = strings.TrimSpace(a); !exactAction.MatchString(a) {
 				out = append(out, fmt.Sprintf("the sweeper policy grants %s, which is not one named action: %s", a, m[0]))
 			}
 		}
@@ -361,6 +374,7 @@ func TestSweeperPolicyRejectsWildcards(t *testing.T) {
 		stmt := "  statement {\n    actions   = [" + actions + "]\n    resources = [" + resources + "]\n  }\n\n"
 		return strings.Replace(src, anchor, stmt+anchor, 1)
 	}
+	insert := func(stmt string) string { return strings.Replace(src, anchor, stmt+anchor, 1) }
 	index := `resources = ["${aws_dynamodb_table.email.arn}/index/g1-index"]`
 	for name, bad := range map[string]string{
 		"dynamodb:* action":        extra(`"dynamodb:*"`, `aws_dynamodb_table.email.arn`),
@@ -369,6 +383,9 @@ func TestSweeperPolicyRejectsWildcards(t *testing.T) {
 		"* among other actions":    strings.Replace(src, `actions   = ["dynamodb:Query"]`, `actions   = ["dynamodb:Query", "*"]`, 1),
 		"s3:* action":              strings.Replace(src, `actions   = ["s3:DeleteObject"]`, `actions   = ["s3:*"]`, 1),
 		"local action list":        extra(`local.everything`, `aws_dynamodb_table.email.arn`),
+		"unbracketed actions":      insert("  statement {\n    actions   = local.everything\n    resources = [aws_dynamodb_table.email.arn]\n  }\n\n"),
+		"unbracketed resources":    insert("  statement {\n    actions   = [\"dynamodb:Query\"]\n    resources = local.everything\n  }\n\n"),
+		"statement.key with more":  strings.Replace(src, `actions   = [statement.key]`, `actions   = [statement.key, "s3:GetObject"]`, 1),
 		"bare * resource":          strings.Replace(src, index, `resources = ["*"]`, 1),
 		"index/* resource":         strings.Replace(src, index, `resources = ["${aws_dynamodb_table.email.arn}/index/*"]`, 1),
 		"table and index together": strings.Replace(src, index, `resources = [aws_dynamodb_table.email.arn, "${aws_dynamodb_table.email.arn}/index/g1-index"]`, 1),
