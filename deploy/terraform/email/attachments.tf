@@ -212,8 +212,11 @@ resource "aws_lambda_function_event_invoke_config" "sweeper" {
 
 resource "aws_cloudwatch_event_rule" "sweeper" {
   name                = local.sweeper_name
-  description         = "Delete attachment objects older than an hour"
-  schedule_expression = "rate(15 minutes)"
+  description         = "Sweep attachments, sends, approvals and outcomes"
+  # Well inside the approver's 15-minute receipt lifetime, so an approval no
+  # agent comes back for is applied before its receipt expires
+  # (TestTheScheduleRunsWellInsideTheReceiptLifetime).
+  schedule_expression = "rate(5 minutes)"
 }
 
 resource "aws_cloudwatch_event_target" "sweeper" {

@@ -239,3 +239,49 @@ func TestASweepInsideTheReserveStartsNothing(t *testing.T) {
 		t.Fatalf("sweep = %+v %v, marked %d", rep, err, r.marked())
 	}
 }
+
+// An apply that wrote the account and stopped before marking the approval
+// consumed leaves it claimed. The next sweep settles it rather than retrying
+// it every tick.
+func TestAnApplyInterruptedAfterTheAccountWriteIsSettled(t *testing.T) {
+	r := newRig(t)
+	id := r.requestInvites()
+	r.ap.Approve(id)
+	if _, err := r.st.TransitionApproval(ctx, id, []string{store.ApprovalPending}, store.ApprovalApproved, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.ap.Consume(ctx, id, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.st.UpdateAccount(ctx, r.acct.Owner, r.acct.ID, store.AccountPatch{InviteEnabled: store.Ptr(true)}); err != nil {
+		t.Fatal(err)
+	}
+	rep := r.sweep()
+	if rep.Settled != 1 || rep.Errors != 0 || r.marked() != 0 {
+		t.Fatalf("sweep = %+v, marked %d", rep, r.marked())
+	}
+	if ap, _ := r.st.GetApproval(ctx, id); ap.Status != store.ApprovalConsumed {
+		t.Errorf("status = %s, want consumed", ap.Status)
+	}
+}
+
+// The same interruption for a trust batch: the ledger row exists and the
+// approval is still claimed. ContactsStatus finishes the bookkeeping.
+func TestATrustBatchInterruptedAfterItsApplyIsSettled(t *testing.T) {
+	r := newRig(t)
+	id := r.proposeTrust("new@example.org")
+	r.ap.Approve(id)
+	if _, err := r.st.TransitionApproval(ctx, id, []string{store.ApprovalPending}, store.ApprovalApproved, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.st.ApplyContactBatch(ctx, store.ContactBatchRow{RequestID: id, Owner: r.acct.Owner, AccountID: r.acct.ID, Created: time.Now()}, []string{"new@example.org"}); err != nil {
+		t.Fatal(err)
+	}
+	rep := r.sweep()
+	if rep.Settled != 1 || rep.Errors != 0 || r.marked() != 0 {
+		t.Fatalf("sweep = %+v, marked %d", rep, r.marked())
+	}
+	if ap, _ := r.st.GetApproval(ctx, id); ap.Status != store.ApprovalConsumed {
+		t.Errorf("status = %s, want consumed", ap.Status)
+	}
+}

@@ -118,9 +118,14 @@ func (s *Sweeper) one(ctx context.Context, id string) (bool, error) {
 			return false, err
 		}
 		if a.InviteEnabled {
-			// Already on: the owner has what was asked. Close the request so
-			// the marker can go; the approval itself expires unused.
-			_, err := s.store.TransitionApproval(ctx, ap.ID, []string{store.ApprovalPending}, store.ApprovalExpired, true)
+			// Already on. A claimed (approved) request is one whose apply
+			// wrote the account and stopped before marking it consumed:
+			// finish that. A pending one was never needed: close it unused.
+			to := store.ApprovalExpired
+			if ap.Status == store.ApprovalApproved {
+				to = store.ApprovalConsumed
+			}
+			_, err := s.store.TransitionApproval(ctx, ap.ID, []string{ap.Status}, to, to == store.ApprovalExpired)
 			if errors.Is(err, store.ErrInvalidTransition) {
 				err = nil
 			}
