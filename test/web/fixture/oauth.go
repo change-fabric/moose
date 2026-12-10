@@ -33,8 +33,9 @@ type nextSignIn struct {
 
 // code is what an authorization code carries from authorize to token.
 type code struct {
-	Address string `json:"a"`
-	Scope   string `json:"s"`
+	Address   string `json:"a"`
+	Scope     string `json:"s"`
+	Challenge string `json:"c"`
 }
 
 func defaultAddress(provider string) string {
@@ -78,8 +79,8 @@ func (p *fakeProvider) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /__fixture/oauth/{provider}/authorize", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		back, err := url.Parse(q.Get("redirect_uri"))
-		if err != nil || q.Get("state") == "" || q.Get("code_challenge") == "" {
-			http.Error(w, "authorize needs redirect_uri, state and a PKCE challenge", http.StatusBadRequest)
+		if err != nil || q.Get("state") == "" || q.Get("code_challenge") == "" || q.Get("code_challenge_method") != "S256" {
+			http.Error(w, "authorize needs redirect_uri, state and an S256 PKCE challenge", http.StatusBadRequest)
 			return
 		}
 		n := p.take(r.PathValue("provider"))
@@ -87,20 +88,20 @@ func (p *fakeProvider) routes(mux *http.ServeMux) {
 		if n.Deny {
 			out.Set("error", "access_denied")
 		} else {
-			raw, _ := json.Marshal(code{Address: n.Address, Scope: q.Get("scope")})
+			raw, _ := json.Marshal(code{Address: n.Address, Scope: q.Get("scope"), Challenge: q.Get("code_challenge")})
 			out.Set("code", base64.RawURLEncoding.EncodeToString(raw))
 		}
 		back.RawQuery = out.Encode()
 		http.Redirect(w, r, back.String(), http.StatusFound)
 	})
 	mux.HandleFunc("POST /__fixture/oauth/{provider}/token", func(w http.ResponseWriter, r *http.Request) {
-		if err := r.ParseForm(); err != nil || r.PostForm.Get("code_verifier") == "" {
+		if err := r.ParseForm(); err != nil {
 			http.Error(w, `{"error":"invalid_request"}`, http.StatusBadRequest)
 			return
 		}
 		raw, err := base64.RawURLEncoding.DecodeString(r.PostForm.Get("code"))
 		var c code
-		if err != nil || json.Unmarshal(raw, &c) != nil {
+		if err != nil || json.Unmarshal(raw, &c) != nil || !verifies(r.PostForm.Get("code_verifier"), c.Challenge) {
 			http.Error(w, `{"error":"invalid_grant"}`, http.StatusBadRequest)
 			return
 		}
@@ -147,4 +148,11 @@ func workUID(address string) string {
 	}
 	h := hex.EncodeToString(func() []byte { s := sha256.Sum256([]byte(address)); return s[:16] }())
 	return fmt.Sprintf("%s-%s-%s-%s-%s.33333333-dddd-eeee-ffff-444444444444", h[:8], h[8:12], h[12:16], h[16:20], h[20:32])
+}
+
+// verifies reports whether verifier is the S256 preimage of challenge
+// (RFC 7636 section 4.6), as a real provider checks.
+func verifies(verifier, challenge string) bool {
+	sum := sha256.Sum256([]byte(verifier))
+	return verifier != "" && base64.RawURLEncoding.EncodeToString(sum[:]) == challenge
 }
