@@ -77,5 +77,29 @@ func relay(addr string, raw []byte) error {
 			to = append(to, a.Address)
 		}
 	}
-	return smtp.SendMail(addr, nil, from.Address, to, raw)
+	dial, err := localAddr(addr)
+	if err != nil {
+		return err
+	}
+	return smtp.SendMail(dial, nil, from.Address, to, raw)
+}
+
+// localAddr resolves addr's host and returns an ip:port to dial, refusing
+// unless every address it resolves to is loopback or private (a Docker
+// network). The relay dials that address, so a later lookup cannot move it.
+func localAddr(addr string) (string, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "", err
+	}
+	ips, err := net.LookupIP(host)
+	if err != nil {
+		return "", fmt.Errorf("fixture: smtp relay %q: %w", addr, err)
+	}
+	for _, ip := range ips {
+		if !ip.IsLoopback() && !ip.IsPrivate() {
+			return "", fmt.Errorf("fixture: smtp relay %q resolves to %s, which is not loopback or private", addr, ip)
+		}
+	}
+	return net.JoinHostPort(ips[0].String(), port), nil
 }

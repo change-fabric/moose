@@ -20,6 +20,14 @@ func TestTheRelayRefusesANonLocalSMTPHost(t *testing.T) {
 			t.Errorf("checkSMTP(%q) = nil, want a refusal", a)
 		}
 	}
+	for _, a := range []string{"8.8.8.8:25", "[2001:4860:4860::8888]:25"} {
+		if _, err := localAddr(a); err == nil {
+			t.Errorf("localAddr(%q) = nil, want a refusal of a public address", a)
+		}
+	}
+	if got, err := localAddr("127.0.0.1:1025"); err != nil || got != "127.0.0.1:1025" {
+		t.Errorf("localAddr(loopback) = %q, %v", got, err)
+	}
 	if err := relay("smtp.gmail.com:25", []byte("From: a@b.example\r\nTo: c@d.example\r\n\r\nx")); err == nil {
 		t.Fatal("relay to a non-local host was attempted")
 	}
