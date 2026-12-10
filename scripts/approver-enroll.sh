@@ -8,12 +8,16 @@
 # your AWS profile. Run it after the apply and open the printed link on the phone
 # that will hold the passkey. The link works once and expires in 15 minutes.
 #
-#   scripts/approver-enroll.sh            # AWS_PROFILE defaults to change-fabric
+#   AWS_PROFILE=<your profile> scripts/approver-enroll.sh   # AWS_PROFILE is required
 set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 tf_dir="${TF_DIR:-$repo/deploy/terraform/email}"
-profile="${AWS_PROFILE:-change-fabric}"
+profile="${AWS_PROFILE:-}"
+if [[ -z "$profile" ]]; then
+  echo "set AWS_PROFILE to the profile for your deployment (there is no default)" >&2
+  exit 1
+fi
 region="${AWS_REGION:-us-east-1}"
 image="${MOOSE_GO_IMAGE:-golang:1.27.3}"
 bin="$repo/dist/moose-approver"

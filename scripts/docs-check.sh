@@ -42,5 +42,7 @@ done
 if git grep -n 'graph-spike-runbook' -- . ':!scripts/docs-check.sh' >/dev/null; then miss "a file still links the deleted graph-spike-runbook"; fi
 grep -q '](docs/email-tenant.md)' README.md || miss "README.md does not link docs/email-tenant.md"
 
+tfv="$(sed -n 's/.*required_version *= *">= *\([0-9.]*\)".*/\1/p' deploy/terraform/email/versions.tf)"
+if ! grep -q "Terraform $tfv or later" docs/email-tenant.md; then miss "docs/email-tenant.md must say Terraform $tfv or later (versions.tf)"; fi
 [ "$fail" = 0 ] && echo "docs-check: ok"
 exit "$fail"

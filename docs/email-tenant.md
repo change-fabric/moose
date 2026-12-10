@@ -11,7 +11,7 @@ OAuth clients, state key and passkey; nothing is shared.
 
 Prerequisites: an existing state bucket, a Route53 hosted zone for the domain
 (moose writes records, never the zone), the account's GitHub OIDC provider,
-Docker, Terraform 1.10 or later, and a phone with a passkey authenticator.
+Docker, Terraform 1.11 or later, and a phone with a passkey authenticator.
 
 ## 1. Google OAuth client
 
@@ -100,7 +100,7 @@ approver. Apply this route before the code that uses it.
    empty secret, so the value stays out of state. With Microsoft on, store
    its client secret the same way from `microsoft_oauth_secret_put`, or both
    MCP servers fail at startup.
-2. `make build approver-enroll` prints a single-use link (15 minutes). Open it
+2. `AWS_PROFILE=<your profile> make build approver-enroll` prints a single-use link (15 minutes). Open it
    on the phone and register the passkey. Passkeys are the only approval method.
 3. Open `terraform output -raw connect_url`, sign in with the passkey, and
    connect each Google account. Press Grant calendar per account for calendar.
