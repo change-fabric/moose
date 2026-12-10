@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -40,6 +41,9 @@ type Client struct {
 	BaseURL string
 	// HTTP performs the requests. New wires bearer auth into it.
 	HTTP *http.Client
+	// Log receives the status and error code of every answer that is not 2xx,
+	// never its message, the URL or a token. Nil logs nothing.
+	Log *slog.Logger
 }
 
 // New returns a Client that authorizes every request from ts. A nil ts sends no
@@ -113,7 +117,12 @@ func (c *Client) Do(ctx context.Context, r Request) (*http.Response, error) {
 		return resp, nil
 	}
 	defer resp.Body.Close()
-	return nil, MapResponse(resp)
+	err = MapResponse(resp)
+	var ge *Error
+	if c.Log != nil && errors.As(err, &ge) {
+		c.Log.WarnContext(ctx, "graph: request rejected", "status", ge.Status, "code", ge.Code, "request_id", resp.Header.Get("request-id"))
+	}
+	return nil, err
 }
 
 // GetJSON GETs path and decodes the JSON answer into out.
