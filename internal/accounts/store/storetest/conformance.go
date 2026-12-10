@@ -394,11 +394,11 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		must(t, s.CreateAccount(ctx, a))
 		stale, err := s.GetAccount(ctx, "pat", a.ID) // the refresher's read
 		must(t, err)
-		must(t, s.UpdateAccount(ctx, "pat", a.ID, store.AccountPatch{Nickname: store.Ptr("Renamed"), SendEnabled: store.Ptr(true)}))
+		must(t, s.UpdateAccount(ctx, "pat", a.ID, store.AccountPatch{Nickname: store.Ptr("Renamed"), SendEnabled: store.Ptr(true), InviteEnabled: store.Ptr(true)}))
 		must(t, s.SetAccountCredential(ctx, "pat", a.ID, []byte("rt-new"), stale.Version))
 		got, _ := s.GetAccount(ctx, "pat", a.ID)
-		if string(got.RefreshToken) != "rt-new" || got.Nickname != "Renamed" || !got.SendEnabled {
-			t.Fatalf("final record = token %q nickname %q send %v", got.RefreshToken, got.Nickname, got.SendEnabled)
+		if string(got.RefreshToken) != "rt-new" || got.Nickname != "Renamed" || !got.SendEnabled || !got.InviteEnabled {
+			t.Fatalf("final record = token %q nickname %q send %v invites %v", got.RefreshToken, got.Nickname, got.SendEnabled, got.InviteEnabled)
 		}
 	})
 
@@ -411,10 +411,10 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		must(t, s.SetAccountCredential(ctx, "pat", a.ID, []byte("rt-new"), stale.Version))
 		// The patch is built from the stale read but carries only display
 		// fields, so it cannot put the old credential back.
-		must(t, s.UpdateAccount(ctx, "pat", stale.ID, store.AccountPatch{ColorIndex: store.Ptr(7), SendEnabled: store.Ptr(true)}))
+		must(t, s.UpdateAccount(ctx, "pat", stale.ID, store.AccountPatch{ColorIndex: store.Ptr(7), SendEnabled: store.Ptr(true), InviteEnabled: store.Ptr(true)}))
 		got, _ := s.GetAccount(ctx, "pat", a.ID)
-		if string(got.RefreshToken) != "rt-new" || got.ColorIndex != 7 || !got.SendEnabled || got.Version != stale.Version+1 {
-			t.Fatalf("final record = token %q color %d send %v version %d", got.RefreshToken, got.ColorIndex, got.SendEnabled, got.Version)
+		if string(got.RefreshToken) != "rt-new" || got.ColorIndex != 7 || !got.SendEnabled || !got.InviteEnabled || got.Version != stale.Version+1 {
+			t.Fatalf("final record = token %q color %d send %v invites %v version %d", got.RefreshToken, got.ColorIndex, got.SendEnabled, got.InviteEnabled, got.Version)
 		}
 	})
 

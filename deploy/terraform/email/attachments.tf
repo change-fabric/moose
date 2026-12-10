@@ -194,6 +194,10 @@ module "sweeper" {
     MOOSE_DYNAMO_TABLE              = aws_dynamodb_table.email.name
     MOOSE_EMAIL_BASE_URL            = local.origin
     MOOSE_EMAIL_APPROVER_SECRET_ARN = aws_secretsmanager_secret.service_hmac.arn
+    # The approval step verifies receipts as moose-email does: same rp id,
+    # same public key. The sweeper gets no kms:Sign or kms:Decrypt.
+    MOOSE_EMAIL_RP_ID              = var.domain_name
+    MOOSE_EMAIL_RECEIPT_PUBLIC_KEY = data.aws_kms_public_key.receipt.public_key_pem
   }
 }
 
@@ -207,9 +211,12 @@ resource "aws_lambda_function_event_invoke_config" "sweeper" {
 }
 
 resource "aws_cloudwatch_event_rule" "sweeper" {
-  name                = local.sweeper_name
-  description         = "Delete attachment objects older than an hour"
-  schedule_expression = "rate(15 minutes)"
+  name        = local.sweeper_name
+  description = "Sweep attachments, sends, approvals and outcomes"
+  # Well inside the approver's 15-minute receipt lifetime, so an approval no
+  # agent comes back for is applied before its receipt expires
+  # (TestTheScheduleRunsWellInsideTheReceiptLifetime).
+  schedule_expression = "rate(5 minutes)"
 }
 
 resource "aws_cloudwatch_event_target" "sweeper" {

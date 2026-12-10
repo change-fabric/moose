@@ -18,7 +18,10 @@ import (
 	emaildynamo "github.com/change-fabric/moose/internal/accounts/store/dynamo"
 	"github.com/change-fabric/moose/internal/accounts/store/sqlite"
 	"github.com/change-fabric/moose/internal/approver/api"
+	"github.com/change-fabric/moose/internal/calendar/inviteflow"
 	"github.com/change-fabric/moose/internal/email/outbox"
+	"github.com/change-fabric/moose/internal/email/sendflow"
+	"github.com/change-fabric/moose/internal/email/sendflow/flowtest"
 )
 
 const (
@@ -258,7 +261,9 @@ func TestSweeperIAMMatchesTheKeysItUses(t *testing.T) {
 		}
 	}
 	must(seed.CreateAccount(ctx, store.Account{Owner: "pat", ID: "acc_1", Provider: store.ProviderGoogle, ProviderUID: "me@x.org",
-		Address: "me@x.org", Nickname: "me", Status: store.StatusOK, Created: at, Updated: at}))
+		Address: "me@x.org", Nickname: "me", Status: store.StatusOK, Created: at, Updated: at,
+		Services: map[string]store.ServiceGrant{store.ServiceCalendar: {Scopes: []string{
+			"https://www.googleapis.com/auth/calendar.events", "https://www.googleapis.com/auth/calendar.readonly"}, GrantedAt: at}}}))
 	must(seed.PutContact(ctx, store.Contact{AccountID: "acc_1", Address: "blocked@y.org", Trust: store.TrustBlocked, Updated: at}))
 	payload, err := json.Marshal(api.EmailSendPayload{Owner: "pat", AccountID: "acc_1", FromAddress: "me@x.org",
 		Recipients:   []string{"new@y.org", "blocked@y.org", "known@y.org"},
@@ -278,11 +283,27 @@ func TestSweeperIAMMatchesTheKeysItUses(t *testing.T) {
 	_, err = seed.ApplyContactBatch(ctx, store.ContactBatchRow{RequestID: "apr_claimed", Owner: "pat", AccountID: "acc_1", Created: sent}, []string{"new@y.org"})
 	must(err)
 
+	// An invite enable and a contact trust batch the owner approved after the
+	// agent had gone.
+	fa := flowtest.New()
+	acct, err := seed.GetAccount(ctx, "pat", "acc_1")
+	must(err)
+	inv, err := (&inviteflow.Service{Store: seed, Approver: fa, Log: quiet()}).RequestEnable(ctx, acct, acct.Address)
+	must(err)
+	trust, err := (&sendflow.Service{Store: seed, Approver: fa, Log: quiet()}).ProposeTrust(ctx, acct, []string{"friend@y.org"})
+	must(err)
+	fa.Approve(inv.RequestID)
+	fa.Approve(trust.RequestID)
+
 	rec := &recorder{Backend: b, table: map[string][]string{}}
 	st := store.New(rec)
 	rep, err := newSendSweeper(st, quiet()).SweepSends(ctx)
 	if err != nil || rep.Recovered != 2 || rep.Abandoned != 1 {
 		t.Fatalf("send step = %+v %v, want two recovered and one abandoned", rep, err)
+	}
+	arep, err := newApprovalSweeper(st, fa, fa.PublicKeyPEM(), flowtest.RPID, quiet()).Sweep(ctx)
+	if err != nil || arep.Applied != 2 || arep.Settled != 2 {
+		t.Fatalf("approval step = %+v %v, want both applied and settled", arep, err)
 	}
 	clk := at
 	ap := &flakyApprover{down: true}
@@ -300,8 +321,11 @@ func TestSweeperIAMMatchesTheKeysItUses(t *testing.T) {
 	}
 	idx := append([]string(nil), rec.index...)
 	sort.Strings(idx)
-	if got := strings.Join(slices.Compact(idx), ","); got != "OUTBOX,SENDSWEEP" {
-		t.Errorf("index queries = %s, want OUTBOX,SENDSWEEP", got)
+	// The approval step lists the sweep markers; the invite apply also reads
+	// the account's enable requests, as the agent's call does.
+	const wantIndex = "APPRACCT#acc_1#account-invite-enable,APPRSWEEP,OUTBOX,SENDSWEEP"
+	if got := strings.Join(slices.Compact(idx), ","); got != wantIndex {
+		t.Errorf("index queries = %s, want %s", got, wantIndex)
 	}
 	if t.Failed() {
 		for action, keys := range rec.table {
@@ -321,9 +345,9 @@ func TestSweeperPolicyRejectsBroadStatements(t *testing.T) {
 	if doc, err := loadPolicy(raw); err != nil || len(shapeProblems(doc)) != 0 {
 		t.Fatalf("the file as written: %v %v", err, shapeProblems(doc))
 	}
-	cond := "\"Condition\": {\n        \"ForAllValues:StringLike\": {\n          \"dynamodb:LeadingKeys\": [\"OUTBOX#*\"]\n        }\n      }"
+	cond := "\"Condition\": {\n        \"ForAllValues:StringLike\": {\n          \"dynamodb:LeadingKeys\": [\"APPRSWEEP#*\", \"OUTBOX#*\"]\n        }\n      }"
 	for name, c := range map[string][2]string{
-		"ACCT#* to *":            {`["ACCT#*", "APPR#*", "CBATCH#*"`, `["*", "APPR#*", "CBATCH#*"`},
+		"ACCT#* to *":            {`["ACCT#*", "APPR#*", "APPRSWEEP#*"`, `["*", "APPR#*", "APPRSWEEP#*"`},
 		"AUDIT#* to AUDIT*":      {`"AUDIT#*"`, `"AUDIT*"`},
 		"exact key":              {`"SEND#*"]`, `"SEND#x"]`},
 		"dynamodb:* action":      {`"dynamodb:GetItem"`, `"dynamodb:*"`},
@@ -341,7 +365,7 @@ func TestSweeperPolicyRejectsBroadStatements(t *testing.T) {
 		"lower-case effect":      {`"Effect": "Allow",` + "\n      \"Action\": \"dynamodb:Query\"", `"Effect": "allow",` + "\n      \"Action\": \"dynamodb:Query\""},
 		"second index statement": {`"Sid": "IndexQuery"`, `"Sid": "IndexScan", "Effect": "Allow", "Action": "dynamodb:Query", "Resource": "${table_arn}/index/g1-index"}, {"Sid": "IndexQuery"`},
 		"repeated table action":  {`"Action": "dynamodb:DeleteItem"`, `"Action": "dynamodb:GetItem"`},
-		"StringLike only":        {`"ForAllValues:StringLike": {` + "\n          \"dynamodb:LeadingKeys\": [\"OUTBOX#*\"]", `"StringLike": {` + "\n          \"dynamodb:LeadingKeys\": [\"OUTBOX#*\"]"},
+		"StringLike only":        {`"ForAllValues:StringLike": {` + "\n          \"dynamodb:LeadingKeys\": [\"APPRSWEEP#*\", \"OUTBOX#*\"]", `"StringLike": {` + "\n          \"dynamodb:LeadingKeys\": [\"APPRSWEEP#*\", \"OUTBOX#*\"]"},
 	} {
 		bad := strings.Replace(src, c[0], c[1], 1)
 		if bad == src {

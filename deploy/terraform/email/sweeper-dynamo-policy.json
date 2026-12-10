@@ -8,7 +8,7 @@
       "Resource": "${table_arn}",
       "Condition": {
         "ForAllValues:StringLike": {
-          "dynamodb:LeadingKeys": ["ACCT#*", "APPR#*", "CBATCH#*", "OUTBOX#*", "OWNER#*", "SEND#*"]
+          "dynamodb:LeadingKeys": ["ACCT#*", "APPR#*", "APPRSWEEP#*", "CBATCH#*", "OUTBOX#*", "OWNER#*", "SEND#*"]
         }
       }
     },
@@ -19,7 +19,7 @@
       "Resource": "${table_arn}",
       "Condition": {
         "ForAllValues:StringLike": {
-          "dynamodb:LeadingKeys": ["ACCT#*", "APPR#*", "AUDIT#*", "AUDITONCE#*", "CBATCH#*", "OUTBOX#*", "SEND#*"]
+          "dynamodb:LeadingKeys": ["ACCT#*", "APPR#*", "AUDIT#*", "AUDITONCE#*", "CBATCH#*", "OUTBOX#*", "OWNER#*", "SEND#*"]
         }
       }
     },
@@ -30,7 +30,7 @@
       "Resource": "${table_arn}",
       "Condition": {
         "ForAllValues:StringLike": {
-          "dynamodb:LeadingKeys": ["OUTBOX#*"]
+          "dynamodb:LeadingKeys": ["APPRSWEEP#*", "OUTBOX#*"]
         }
       }
     },
