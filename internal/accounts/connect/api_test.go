@@ -499,14 +499,15 @@ func TestConnectGoogleServesShell(t *testing.T) {
 		// form-action covers redirects, so each provider origin is allowed.
 		wantOrigins := []string{"https://accounts.google.com"}
 		if set == setMicrosoft {
-			wantOrigins = append(wantOrigins, "https://login.microsoftonline.com")
+			// A personal account's sign-in hint redirects on to login.live.com.
+			wantOrigins = append(wantOrigins, "https://login.microsoftonline.com", "https://login.live.com")
 		}
 		for _, o := range wantOrigins {
 			if !strings.Contains(csp, "form-action 'self'") || !strings.Contains(csp, o) {
 				t.Errorf("%s: CSP %q does not allow forms to redirect to %s", set, csp, o)
 			}
 		}
-		if set == setGoogle && strings.Contains(csp, "microsoftonline") {
+		if set == setGoogle && (strings.Contains(csp, "microsoftonline") || strings.Contains(csp, "live.com")) {
 			t.Errorf("google-only CSP names microsoft: %q", csp)
 		}
 		if res.Header.Get("Cache-Control") != "no-store" {

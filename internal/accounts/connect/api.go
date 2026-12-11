@@ -579,6 +579,11 @@ func (s *Server) shellCSP() string {
 		}
 		seen[u.Host] = true
 		origins = append(origins, u.Scheme+"://"+u.Host)
+		if name == ProviderMicrosoft {
+			// Reconnect's login_hint makes Microsoft redirect a personal account
+			// straight on to its own sign-in host.
+			origins = append(origins, "https://login.live.com")
+		}
 	}
 	return webui.ShellCSPWithFormActions(origins...)
 }
