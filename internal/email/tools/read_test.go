@@ -1077,3 +1077,50 @@ func TestSearchAuthFailureMarksTheAccountForReconnect(t *testing.T) {
 		t.Fatalf("status = %s, want needs_reauth so Reconnect shows", got.Status)
 	}
 }
+
+func TestFailingCallsShowInListAccountsUntilACallWorks(t *testing.T) {
+	e := newEnv(t)
+	a := e.account("acc_a", "a@x.com", store.StatusOK)
+	a.AddMessage(msg("a1", "s@y.com", "s", "b", time.Hour))
+	status := func() (string, string) {
+		t.Helper()
+		var out tools.ListAccountsOut
+		e.call("email_list_accounts", nil, &out)
+		return out.Accounts[0].Status, out.Accounts[0].LastError
+	}
+
+	a.Err = errors.New("graph 500: boom")
+	e.call("email_search", nil, &tools.SearchOut{})
+	if s, le := status(); s != "error" || le != "provider_error" {
+		t.Fatalf("after a failed search = %s %q, want error provider_error", s, le)
+	}
+
+	a.Err = fmt.Errorf("%w: graph 404 MailboxNotEnabledForRESTAPI", provider.ErrNoMailbox)
+	errText(e.call("email_get_message", map[string]any{"id": "acc_a:a1"}, nil))
+	if s, le := status(); s != "error" || le != "no_mailbox" {
+		t.Fatalf("after a no-mailbox read = %s %q, want error no_mailbox", s, le)
+	}
+
+	a.Err = nil
+	e.call("email_search", nil, &tools.SearchOut{})
+	if s, le := status(); s != "ok" || le != "" {
+		t.Fatalf("after a search that worked = %s %q, want ok with no error", s, le)
+	}
+	// The stored status stays ok throughout, so calls still reach the account
+	// and it recovers without a reconnect.
+	got, _ := e.st.GetAccount(context.Background(), "pat", "acc_a")
+	if got.Status != store.StatusOK {
+		t.Fatalf("stored status = %s, want ok", got.Status)
+	}
+}
+
+func TestNotFoundDoesNotMarkTheAccount(t *testing.T) {
+	e := newEnv(t)
+	a := e.account("acc_a", "a@x.com", store.StatusOK)
+	a.Err = fmt.Errorf("%w: no such message", provider.ErrNotFound)
+	errText(e.call("email_get_message", map[string]any{"id": "acc_a:zz"}, nil))
+	got, _ := e.st.GetAccount(context.Background(), "pat", "acc_a")
+	if got.LastError != "" {
+		t.Fatalf("last_error = %q after a not_found, want none", got.LastError)
+	}
+}

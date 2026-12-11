@@ -191,8 +191,30 @@ func Classify(err error) (status, reason string, retry bool) {
 		return StatusError, "rate_limited", true
 	case errors.Is(err, provider.ErrInvalidQuery):
 		return StatusError, "invalid_query", false
+	case errors.Is(err, provider.ErrNoMailbox):
+		return StatusError, store.FailNoMailbox, false
 	}
 	return StatusError, "provider_error", false
+}
+
+// FailureReason is the store.Fail reason err records on the account, or ""
+// when err says nothing about the account: a missing item, a bad query, a
+// timeout or a rate limit. An auth failure is "" too; it is recorded as
+// needs_reauth instead.
+func FailureReason(err error) string {
+	switch {
+	case err == nil,
+		errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled),
+		errors.Is(err, provider.ErrAuth), errors.Is(err, provider.ErrRateLimited),
+		errors.Is(err, provider.ErrInvalidQuery), errors.Is(err, provider.ErrUnsupported):
+		return ""
+	case errors.Is(err, provider.ErrNoMailbox):
+		return store.FailNoMailbox
+	case errors.Is(err, provider.ErrNotFound), errors.Is(err, provider.ErrRejected),
+		errors.Is(err, provider.ErrTooLarge), errors.Is(err, provider.ErrDraftTooLarge):
+		return ""
+	}
+	return store.FailProviderError
 }
 
 // Retry429 runs fn, retrying while it reports provider.ErrRateLimited. Three

@@ -170,6 +170,10 @@ func rows(accts []store.Account, approverReady, calendarEnabled bool, reg *Regis
 		case store.StatusDisconnected, store.StatusProviderDisabled:
 			accessTone = "off"
 		}
+		if !off && store.Failing(a) {
+			// Stored ok so calls keep trying it, but its last call failed.
+			label, accessTone = statusLabels[store.StatusError], "bad"
+		}
 		sendValue, sendTone := "Off", "off"
 		if a.SendEnabled {
 			sendValue, sendTone = "On", "ok"
@@ -254,6 +258,10 @@ func problemText(code, label string) string {
 		return ""
 	case "invalid_grant", "provider_auth_failed", "token_revoked", "unauthorized":
 		return "moose lost access to this account. Reconnect with " + label + " to restore it."
+	case store.FailNoMailbox:
+		return label + " signed this account in but has no mailbox for it. On a work account, the tenant admin must assign an Exchange Online licence."
+	case store.FailProviderError:
+		return label + " returned an error on the last call. It clears when a call works."
 	}
 	return "Something went wrong with this account. Reconnect with " + label + " to fix it."
 }

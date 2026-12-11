@@ -178,6 +178,7 @@ type graphError struct {
 // sentinel. The body is read here (bounded); the caller closes it.
 //
 //	401, or a claims challenge, or an AADSTS reauth code  -> ErrAuth
+//	MailboxNotEnabledForRESTAPI                           -> ErrNoMailbox (and ErrRejected)
 //	404, ErrorItemNotFound, ErrorInvalidIdMalformed       -> ErrNotFound
 //	429, or 503 with Retry-After                          -> RateLimitError
 //	400 InefficientFilter and other invalid requests      -> ErrInvalidQuery
@@ -216,6 +217,9 @@ func mapResponse(resp *http.Response, raw []byte) error {
 		strings.Contains(resp.Header.Get("WWW-Authenticate"), "claims="),
 		isReauthText(msg), isReauthText(code), isReauthText(string(raw)):
 		return fmt.Errorf("%w: %s", provider.ErrAuth, detail)
+	case code == "MailboxNotEnabledForRESTAPI":
+		// A 404 about the account, not about the item asked for.
+		return fmt.Errorf("%w: %w: %s", provider.ErrNoMailbox, provider.ErrRejected, detail)
 	case resp.StatusCode == http.StatusNotFound, isNotFoundCode(code):
 		return fmt.Errorf("%w: %s", provider.ErrNotFound, detail)
 	case code == "InefficientFilter", strings.Contains(msg, "InefficientFilter"),

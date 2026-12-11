@@ -88,3 +88,27 @@ func TestRateLimitErrorWrapsSentinel(t *testing.T) {
 		t.Fatal("RateLimitError must wrap ErrRateLimited")
 	}
 }
+
+func TestFailureReasonMarksOnlyFailuresAboutTheAccount(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"nil", nil, ""},
+		// graphapi wraps a missing mailbox together with ErrRejected.
+		{"no mailbox from graph", fmt.Errorf("%w: %w: graph 404", provider.ErrNoMailbox, provider.ErrRejected), "no_mailbox"},
+		{"rejected", fmt.Errorf("%w: 409", provider.ErrRejected), ""},
+		{"not found", fmt.Errorf("%w: gone", provider.ErrNotFound), ""},
+		{"auth", fmt.Errorf("%w: revoked", provider.ErrAuth), ""},
+		{"rate limited", &provider.RateLimitError{}, ""},
+		{"invalid query", fmt.Errorf("%w: bad", provider.ErrInvalidQuery), ""},
+		{"deadline", context.DeadlineExceeded, ""},
+		{"anything else", errors.New("graph 500"), "provider_error"},
+	}
+	for _, tc := range cases {
+		if got := fanout.FailureReason(tc.err); got != tc.want {
+			t.Errorf("%s: FailureReason = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

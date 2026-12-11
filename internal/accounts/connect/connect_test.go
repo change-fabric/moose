@@ -752,6 +752,19 @@ func TestPageExplainsErrorCodesInPlainLanguage(t *testing.T) {
 	}
 }
 
+func TestPageShowsAnOkAccountWhoseCallsFailAsAnError(t *testing.T) {
+	r := newRig(t)
+	a := r.seed("Alpha", "alpha@x.example", 0, store.StatusOK)
+	_ = r.st.UpdateAccount(context.Background(), a.Owner, a.ID, store.AccountPatch{LastError: store.Ptr(store.FailNoMailbox)})
+	_, body := r.get(connect.PagePath)
+	if !strings.Contains(body, ">Error</dd>") || strings.Contains(body, ">Working</dd>") {
+		t.Error("a failing account is not shown as an error")
+	}
+	if !strings.Contains(body, "has no mailbox for it") {
+		t.Error("page lacks the no-mailbox explanation")
+	}
+}
+
 func TestPageEscapesAddresses(t *testing.T) {
 	r := newRig(t)
 	r.seed("x", `<img src=x onerror=1>@x.example`, 0, store.StatusOK)

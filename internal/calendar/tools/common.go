@@ -252,10 +252,17 @@ func fanRun[T any](ctx context.Context, d Deps, picked []store.Account,
 	}
 	results, reports, keep := fanout.Run(ctx, d.Fanout, eligible, func(ctx context.Context, a store.Account) (fanout.PerAccountResult[T], error) {
 		p, err := d.Providers.CalendarProvider(ctx, a)
-		if err != nil {
-			return fanout.PerAccountResult[T]{}, err
+		var res fanout.PerAccountResult[T]
+		if err == nil {
+			res, err = run(ctx, a, p)
 		}
-		return run(ctx, a, p)
+		switch reason := fanout.FailureReason(err); {
+		case err == nil:
+			store.ClearFailing(ctx, d.Store, a)
+		case reason != "":
+			store.MarkFailing(ctx, d.Store, a, reason)
+		}
+		return res, err
 	})
 	byID := map[string]fanout.AccountReport{}
 	for _, r := range reports {
