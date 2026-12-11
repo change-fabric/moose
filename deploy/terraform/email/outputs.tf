@@ -62,7 +62,7 @@ output "approver_function_name" {
 
 output "deploy_role_arn" {
   description = "Role GitHub Actions assumes to update function code."
-  value       = aws_iam_role.deploy.arn
+  value       = one(aws_iam_role.deploy[*].arn)
 }
 
 output "receipt_public_key_pem" {
@@ -94,4 +94,9 @@ output "attachments_bucket" {
 
 output "sweeper_function_name" {
   value = module.sweeper.function_name
+}
+
+output "env" {
+  description = "Environment name of this deployment."
+  value       = var.env
 }

@@ -1,0 +1,52 @@
+{
+  "resource_changes": [
+    {
+      "address": "aws_iam_role.deploy[0]",
+      "previous_address": "aws_iam_role.deploy",
+      "type": "aws_iam_role",
+      "change": {
+        "actions": [
+          "no-op"
+        ]
+      }
+    },
+    {
+      "address": "module.email.aws_lambda_function.this",
+      "type": "aws_lambda_function",
+      "change": {
+        "actions": [
+          "update"
+        ],
+        "after": {
+          "environment": [
+            {
+              "variables": {
+                "MOOSE_EMAIL_SEND_LIVE": "true",
+                "MOOSE_CALENDAR_INVITE_LIVE": "false"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "address": "module.calendar.aws_lambda_function.this",
+      "type": "aws_lambda_function",
+      "change": {
+        "actions": [
+          "update"
+        ],
+        "after": {
+          "environment": [
+            {
+              "variables": {
+                "MOOSE_EMAIL_SEND_LIVE": "true",
+                "MOOSE_CALENDAR_INVITE_LIVE": "false"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

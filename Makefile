@@ -83,9 +83,10 @@ ps:
 	$(COMPOSE) ps
 
 # AWS deployment (Terraform roots in deploy/terraform/drive and deploy/terraform/email).
-TF ?= terraform
+TF ?= ./scripts/terraform
 TF_DIRS := deploy/terraform/drive deploy/terraform/email
-TF_PLAN_DIR ?= deploy/terraform/drive
+TF_PLAN_DIR ?= deploy/terraform/email
+TF_VARS ?= env/prod.tfvars
 
 # The zip step runs on the host and bundles deploy/lambda/moose.yaml.
 lambda-drive:
@@ -149,13 +150,15 @@ relay-proxy:
 # Validation initializes without a backend in its own data dir, so it never disturbs a root
 # that was initialized against the real state bucket (a plan after tf-validate still works).
 tf-validate:
+	./scripts/tfvars-check.sh
+	./scripts/tfplan-guard_test.sh
 	@for d in $(TF_DIRS); do \
 	  echo "== $$d"; \
 	  TF_DATA_DIR=.terraform-validate $(TF) -chdir=$$d init -backend=false -input=false >/dev/null && TF_DATA_DIR=.terraform-validate $(TF) -chdir=$$d validate || exit 1; \
 	done
 
 tf-plan:
-	$(TF) -chdir=$(TF_PLAN_DIR) plan -var-file=env/dev.tfvars
+	$(TF) -chdir=$(TF_PLAN_DIR) plan -var-file=$(TF_VARS)
 
 clean:
 	rm -rf dist

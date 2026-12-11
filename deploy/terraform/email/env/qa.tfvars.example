@@ -1,0 +1,15 @@
+# Copy to env/qa.tfvars (gitignored).
+aws_profile          = "REPLACE-with-your-profile"
+env                  = "qa"
+region               = "us-east-1"
+domain_name          = "qa.REPLACE.example"
+route53_zone_id      = "REPLACE"
+owner                = "REPLACE"
+github_repository_id = "REPLACE" # gh api repos/<owner>/<repo> --jq .id
+budget_emails        = ["REPLACE@example.com"]
+budget_limit_usd     = 25
+microsoft_enabled    = false
+github_oidc_enabled  = false
+email_send_live      = true
+calendar_invite_live = false
+qa_mail_enabled      = true

@@ -1,6 +1,8 @@
 # The account's GitHub OIDC provider already exists and is shared with other
 # projects: it is looked up, never created.
 data "aws_iam_openid_connect_provider" "github" {
+  count = var.github_oidc_enabled ? 1 : 0
+
   url = "https://token.actions.githubusercontent.com"
 }
 
@@ -9,12 +11,14 @@ data "aws_iam_openid_connect_provider" "github" {
 # under the same name cannot assume it. It can only push new code to the two
 # functions; infrastructure changes are applied by a person.
 data "aws_iam_policy_document" "github_trust" {
+  count = var.github_oidc_enabled ? 1 : 0
+
   statement {
     actions = ["sts:AssumeRoleWithWebIdentity"]
 
     principals {
       type        = "Federated"
-      identifiers = [data.aws_iam_openid_connect_provider.github.arn]
+      identifiers = [data.aws_iam_openid_connect_provider.github[0].arn]
     }
 
     condition {
@@ -33,17 +37,21 @@ data "aws_iam_policy_document" "github_trust" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:change-fabric/moose:ref:refs/heads/main"]
+      values   = [var.github_oidc_sub]
     }
   }
 }
 
 resource "aws_iam_role" "deploy" {
+  count = var.github_oidc_enabled ? 1 : 0
+
   name               = "moose-email-${var.env}-deploy"
-  assume_role_policy = data.aws_iam_policy_document.github_trust.json
+  assume_role_policy = data.aws_iam_policy_document.github_trust[0].json
 }
 
 data "aws_iam_policy_document" "deploy" {
+  count = var.github_oidc_enabled ? 1 : 0
+
   statement {
     sid = "UpdateCode"
     actions = [
@@ -56,7 +64,24 @@ data "aws_iam_policy_document" "deploy" {
 }
 
 resource "aws_iam_role_policy" "deploy" {
+  count = var.github_oidc_enabled ? 1 : 0
+
   name   = "update-function-code"
-  role   = aws_iam_role.deploy.id
-  policy = data.aws_iam_policy_document.deploy.json
+  role   = aws_iam_role.deploy[0].id
+  policy = data.aws_iam_policy_document.deploy[0].json
+}
+
+moved {
+  from = data.aws_iam_openid_connect_provider.github
+  to   = data.aws_iam_openid_connect_provider.github[0]
+}
+
+moved {
+  from = aws_iam_role.deploy
+  to   = aws_iam_role.deploy[0]
+}
+
+moved {
+  from = aws_iam_role_policy.deploy
+  to   = aws_iam_role_policy.deploy[0]
 }

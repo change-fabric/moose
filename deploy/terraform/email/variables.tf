@@ -1,7 +1,6 @@
 variable "aws_profile" {
-  description = "AWS CLI profile. Defaults to the change-fabric account (554340864373)."
+  description = "AWS CLI profile for the target account. Required: no account is assumed."
   type        = string
-  default     = "change-fabric"
 }
 
 variable "region" {
@@ -139,6 +138,36 @@ variable "microsoft_client_secret_expires_on" {
 
 variable "microsoft_enabled" {
   description = "Mirror of email.microsoft.enabled in the bundled moose-email.yaml. True schedules moose-email's staged-send sweep every 15 minutes and adds its alarm. False (the default) adds nothing."
+  type        = bool
+  default     = false
+}
+
+variable "github_oidc_enabled" {
+  description = "Create the GitHub Actions deploy role (and read the account's GitHub OIDC provider). Turn off for a tenant that does not deploy from GitHub Actions."
+  type        = bool
+  default     = true
+}
+
+variable "github_oidc_sub" {
+  description = "The token.actions.githubusercontent.com:sub claim allowed to assume the deploy role."
+  type        = string
+  default     = "repo:change-fabric/moose:ref:refs/heads/main"
+}
+
+variable "email_send_live" {
+  description = "Value of MOOSE_EMAIL_SEND_LIVE on the email and calendar functions; overrides email.send.live in the bundled yaml. Prod sets true (its yaml is true)."
+  type        = bool
+  default     = false
+}
+
+variable "calendar_invite_live" {
+  description = "Value of MOOSE_CALENDAR_INVITE_LIVE on the email and calendar functions; overrides calendar.invite.live in the bundled yaml."
+  type        = bool
+  default     = false
+}
+
+variable "qa_mail_enabled" {
+  description = "Reserved for the QA mail host. Declared now so tfvars files can set it; nothing consumes it yet."
   type        = bool
   default     = false
 }

@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Run the AWS CLI inside a digest-pinned container (aws-cli 2.34.0).
+set -euo pipefail
+
+AWS_IMAGE="${MOOSE_AWS_IMAGE:-amazon/aws-cli:2.34.0@sha256:97cc5f847898f54432492c128408c62e0df2153d9ad36573be8e5a03826123b0}"
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+env_args=()
+for v in AWS_PROFILE AWS_REGION AWS_DEFAULT_REGION; do
+  if [[ -n "${!v:-}" ]]; then env_args+=(-e "$v=${!v}"); fi
+done
+
+tty_args=()
+if [[ -t 0 ]]; then tty_args=(-i); fi
+if [[ -t 0 && -t 1 ]]; then tty_args=(-it); fi
+
+exec docker run --rm ${tty_args[@]+"${tty_args[@]}"} \
+  -v "$repo:/src" \
+  -v "$HOME/.aws:/root/.aws:ro" \
+  -v "$HOME/.aws/sso/cache:/root/.aws/sso/cache" \
+  -w /src \
+  ${env_args[@]+"${env_args[@]}"} \
+  "$AWS_IMAGE" "$@"
