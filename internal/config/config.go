@@ -309,7 +309,9 @@ func Load(getenv func(string) string) (Config, error) {
 			return Config{}, fmt.Errorf("config: %s: %w", path, err)
 		}
 	}
-	applyEnv(&cfg, getenv)
+	if err := applyEnv(&cfg, getenv); err != nil {
+		return Config{}, err
+	}
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
 	}
@@ -326,7 +328,19 @@ func Parse(b []byte, cfg *Config) error {
 	return nil
 }
 
-func applyEnv(cfg *Config, getenv func(string) string) {
+func applyEnv(cfg *Config, getenv func(string) string) error {
+	var errs []error
+	setBool := func(dst *bool, key string) {
+		switch strings.ToLower(strings.TrimSpace(getenv(key))) {
+		case "":
+		case "true", "1":
+			*dst = true
+		case "false", "0":
+			*dst = false
+		default:
+			errs = append(errs, fmt.Errorf("config: %s must be true, false, 1 or 0", key))
+		}
+	}
 	set := func(dst *string, key string) {
 		if v := getenv(key); v != "" {
 			*dst = v
@@ -360,6 +374,8 @@ func applyEnv(cfg *Config, getenv func(string) string) {
 		set(&cfg.Email.Microsoft.ClientID, "MOOSE_MICROSOFT_CLIENT_ID")
 		set(&cfg.Email.Microsoft.ClientSecretRef, "MOOSE_MICROSOFT_OAUTH_SECRET_ARN")
 		set(&cfg.Email.Microsoft.ClientSecret, "MOOSE_MICROSOFT_CLIENT_SECRET")
+		setBool(&cfg.Email.Send.Live, "MOOSE_EMAIL_SEND_LIVE")
+		setBool(&cfg.Email.Calendar.Invite.Live, "MOOSE_CALENDAR_INVITE_LIVE")
 	}
 	if cfg.Approver != nil {
 		set(&cfg.Approver.RPID, "MOOSE_APPROVER_RP_ID")
@@ -376,6 +392,7 @@ func applyEnv(cfg *Config, getenv func(string) string) {
 	if v := getenv("MOOSE_DYNAMO_TABLE"); v != "" {
 		cfg.Store.DynamoTable = v
 	}
+	return errors.Join(errs...)
 }
 
 // Validate checks the common settings and the production safety rules.

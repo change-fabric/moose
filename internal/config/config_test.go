@@ -321,3 +321,40 @@ func TestShippedLambdaCalendarFlags(t *testing.T) {
 			cal.Email.ProviderList(), cal.Email.MicrosoftEnabled(), em.Email.ProviderList(), em.Email.MicrosoftEnabled())
 	}
 }
+
+func liveOverrideCases(t *testing.T, yamlHead, key string, got func(Config) bool) {
+	t.Helper()
+	for _, tc := range []struct {
+		name, yamlLive, env string
+		want                bool
+	}{
+		{"unset keeps yaml true", "true", "", true},
+		{"unset keeps yaml false", "false", "", false},
+		{"false turns yaml true off", "true", "false", false},
+		{"0 turns yaml true off", "true", "0", false},
+		{"true turns yaml false on", "false", "true", true},
+		{"1 turns yaml false on", "false", " 1 ", true},
+		{"case-insensitive", "false", "TRUE", true},
+	} {
+		body := strings.ReplaceAll(yamlHead, "LIVE", tc.yamlLive)
+		if v := got(load(t, body, map[string]string{key: tc.env})); v != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.name, v, tc.want)
+		}
+	}
+	_, err := Load(env(map[string]string{"MOOSE_CONFIG": writeYAML(t, strings.ReplaceAll(yamlHead, "LIVE", "false")), key: "maybe"}))
+	wantErr(t, err, key)
+}
+
+func TestEnvOverridesSendLive(t *testing.T) {
+	liveOverrideCases(t, "email: {provider: gmail, send: {live: LIVE}}\n", "MOOSE_EMAIL_SEND_LIVE",
+		func(c Config) bool { return c.Email.Send.Live })
+	// Without an email: section there is nowhere to put it.
+	if cfg := load(t, "env: dev\n", map[string]string{"MOOSE_EMAIL_SEND_LIVE": "true"}); cfg.Email != nil {
+		t.Fatalf("email section appeared from env alone: %+v", cfg.Email)
+	}
+}
+
+func TestEnvOverridesInviteLive(t *testing.T) {
+	liveOverrideCases(t, "email: {provider: gmail, calendar: {enabled: true, invite: {live: LIVE}}}\n", "MOOSE_CALENDAR_INVITE_LIVE",
+		func(c Config) bool { return c.Email.Calendar.Invite.Live })
+}
