@@ -29,14 +29,16 @@ jobs:
         run: go build ./...
       - name: Vet
         run: go vet ./...
-      - name: Test
-        run: go test ./...
+      # Whole suite plus the dynamodb-local conformance run, merged, against
+      # coverage/go-floors.txt and the base branch copy.
+      - name: Test and coverage ratchet
+        env:
+          COVERAGE_LOWER_OK: ${{ contains(github.event.pull_request.labels.*.name, 'coverage-floor-lower') && '1' || '' }}
+        run: make cover
       - name: Provider matrix (Google-only and microsoft.enabled, fake adapters)
         run: make go-test-providers
       - name: Build the calendar Lambda
         run: make lambda-calendar
-      - name: Store conformance (dynamodb-local)
-        run: make test-store
       - name: License check
         run: make license-check
 
@@ -65,10 +67,17 @@ jobs:
         with:
           persist-credentials: false
       # scripts/node runs the pinned node image; the host needs only Docker.
-      - name: Install, typecheck, test, rebuild, drift and size
-        run: make web-install web-typecheck web-test web-drift web-size
-      - name: Provider matrix (Google-only and microsoft.enabled, fake adapters)
-        run: make web-test-matrix
+      # The ratchet compares floor files with origin/main.
+      - name: Fetch the base branch
+        run: git fetch --no-tags --depth=1 origin main
+      - name: Install, typecheck, rebuild, drift and size
+        run: make web-install web-typecheck web-drift web-size
+      # The vitest suites once per provider set (Google-only and
+      # microsoft.enabled, fake adapters) with the coverage ratchet.
+      - name: Test and coverage ratchet
+        env:
+          COVERAGE_LOWER_OK: ${{ contains(github.event.pull_request.labels.*.name, 'coverage-floor-lower') && '1' || '' }}
+        run: make web-cover
       - name: npm license check
         run: make web-licenses
 
