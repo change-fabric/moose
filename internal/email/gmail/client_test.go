@@ -79,7 +79,7 @@ func TestGetMessageBodyAndAttachments(t *testing.T) {
 			"parts": []map[string]any{
 				{"mimeType": "text/plain", "body": map[string]any{"data": b64("hi there")}},
 				{"mimeType": "text/html", "body": map[string]any{"data": b64("<b>hi</b>")}},
-				{"mimeType": "application/pdf", "filename": "a.pdf", "body": map[string]any{"attachmentId": "att1", "size": 12}},
+				{"partId": "2", "mimeType": "application/pdf", "filename": "a.pdf", "body": map[string]any{"attachmentId": "att1", "size": 12}},
 			},
 		}})
 	}))
@@ -90,32 +90,50 @@ func TestGetMessageBodyAndAttachments(t *testing.T) {
 	if m.BodyText != "hi there" || m.BodyHTML != "<b>hi</b>" {
 		t.Errorf("body %q html %q", m.BodyText, m.BodyHTML)
 	}
-	if len(m.Attachments) != 1 || m.Attachments[0].ID != "att1" || m.Attachments[0].Filename != "a.pdf" {
+	if len(m.Attachments) != 1 || m.Attachments[0].ID != "2" || m.Attachments[0].Filename != "a.pdf" {
 		t.Errorf("attachments %+v", m.Attachments)
 	}
 }
 
+// Two files share a name and one is nested, so only the part id tells them apart.
 func TestOpenAttachment(t *testing.T) {
+	pdf := func(part, att string) map[string]any {
+		return map[string]any{"partId": part, "mimeType": "application/pdf", "filename": "a.pdf", "body": map[string]any{"attachmentId": att, "size": 9}}
+	}
+	payloads := map[string]any{
+		"multi": map[string]any{"mimeType": "multipart/mixed", "parts": []map[string]any{
+			{"partId": "0", "mimeType": "multipart/mixed", "parts": []map[string]any{pdf("0.1", "nested")}},
+			pdf("1", "top"),
+		}},
+		"single": pdf("", "only"),
+	}
 	c := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/attachments/att1") {
-			writeJSON(w, map[string]any{"data": b64("pdf-bytes")})
+		if _, att, ok := strings.Cut(r.URL.Path, "/attachments/"); ok {
+			writeJSON(w, map[string]any{"data": b64("bytes of " + att)})
 			return
 		}
-		writeJSON(w, map[string]any{"id": "m1", "payload": map[string]any{"parts": []map[string]any{
-			{"mimeType": "application/pdf", "filename": "a.pdf", "body": map[string]any{"attachmentId": "att1", "size": 9}},
-		}}})
+		id := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
+		writeJSON(w, map[string]any{"id": id, "payload": payloads[id]})
 	}))
-	rc, meta, err := c.OpenAttachment(context.Background(), "m1", "att1")
-	if err != nil {
-		t.Fatal(err)
+	for _, tc := range []struct{ message, attachment, want string }{
+		{"multi", "0.1", "bytes of nested"},
+		{"multi", "1", "bytes of top"},
+		{"single", "root", "bytes of only"},
+	} {
+		rc, meta, err := c.OpenAttachment(context.Background(), tc.message, tc.attachment)
+		if err != nil {
+			t.Fatalf("%s %s: %v", tc.message, tc.attachment, err)
+		}
+		b, _ := io.ReadAll(rc)
+		rc.Close()
+		if string(b) != tc.want || meta.ID != tc.attachment || meta.Filename != "a.pdf" {
+			t.Errorf("%s %s: got %q %+v", tc.message, tc.attachment, b, meta)
+		}
 	}
-	defer rc.Close()
-	b, _ := io.ReadAll(rc)
-	if string(b) != "pdf-bytes" || meta.Filename != "a.pdf" {
-		t.Errorf("got %q %+v", b, meta)
-	}
-	if _, _, err := c.OpenAttachment(context.Background(), "m1", "nope"); !errors.Is(err, provider.ErrNotFound) {
-		t.Errorf("unknown attachment err = %v", err)
+	for _, id := range []string{"nope", "0", ""} {
+		if _, _, err := c.OpenAttachment(context.Background(), "multi", id); !errors.Is(err, provider.ErrNotFound) {
+			t.Errorf("attachment %q err = %v, want ErrNotFound", id, err)
+		}
 	}
 }
 
