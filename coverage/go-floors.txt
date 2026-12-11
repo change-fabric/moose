@@ -1,0 +1,77 @@
+# Per-package statement coverage floors, enforced by tools/coverfloor.
+# Regenerate with make cover-update; a floor only ever goes up.
+# Packages matching an exclude pattern (path.Match against the import path or
+# its last element) are not ratcheted.
+# exclude: *test
+# exclude: */test/web/fixture
+# margin: inviteflow 3.0
+# margin: cli 1.5
+github.com/change-fabric/moose/cmd/moose 0.0
+github.com/change-fabric/moose/cmd/moose-approver 51.6
+github.com/change-fabric/moose/cmd/moose-attach-sweeper 43.1
+github.com/change-fabric/moose/cmd/moose-calendar 53.4
+github.com/change-fabric/moose/cmd/moose-drive 0.0
+github.com/change-fabric/moose/cmd/moose-drive-lambda 4.1
+github.com/change-fabric/moose/cmd/moose-email 59.8
+github.com/change-fabric/moose/cmd/moose-migrate-colors 41.1
+github.com/change-fabric/moose/cmd/moose-migrate-request-content 19.7
+github.com/change-fabric/moose/cmd/moose-relay-proxy 15.9
+github.com/change-fabric/moose/internal/accounts/accountprov 91.9
+github.com/change-fabric/moose/internal/accounts/accountspage 100.0
+github.com/change-fabric/moose/internal/accounts/connect 87.3
+github.com/change-fabric/moose/internal/accounts/envelope 88.1
+github.com/change-fabric/moose/internal/accounts/fanout 14.6
+github.com/change-fabric/moose/internal/accounts/oauthwire 0.0
+github.com/change-fabric/moose/internal/accounts/palette 93.3
+github.com/change-fabric/moose/internal/accounts/scopes 94.8
+github.com/change-fabric/moose/internal/accounts/store 19.6
+github.com/change-fabric/moose/internal/accounts/store/dynamo 86.2
+github.com/change-fabric/moose/internal/accounts/store/sqlite 81.9
+github.com/change-fabric/moose/internal/approvalsweep 76.3
+github.com/change-fabric/moose/internal/approver/api 37.8
+github.com/change-fabric/moose/internal/approver/pages 2.4
+github.com/change-fabric/moose/internal/approver/receipt 80.9
+github.com/change-fabric/moose/internal/approver/store 80.6
+github.com/change-fabric/moose/internal/approver/view 78.6
+github.com/change-fabric/moose/internal/approver/webauthn 76.1
+github.com/change-fabric/moose/internal/audit 85.0
+github.com/change-fabric/moose/internal/auth 82.7
+github.com/change-fabric/moose/internal/bootstrap 0.0
+github.com/change-fabric/moose/internal/calendar/fake 87.9
+github.com/change-fabric/moose/internal/calendar/google 86.9
+github.com/change-fabric/moose/internal/calendar/graph 85.7
+github.com/change-fabric/moose/internal/calendar/inviteflow 72.5
+github.com/change-fabric/moose/internal/calendar/provider 64.8
+github.com/change-fabric/moose/internal/calendar/tools 92.0
+github.com/change-fabric/moose/internal/cli 69.5
+github.com/change-fabric/moose/internal/config 98.8
+github.com/change-fabric/moose/internal/drive/api 0.0
+github.com/change-fabric/moose/internal/drive/connectors 0.0
+github.com/change-fabric/moose/internal/drive/connectors/fake 0.0
+github.com/change-fabric/moose/internal/drive/connectors/gdrive 83.5
+github.com/change-fabric/moose/internal/drive/connectors/gdrive/cmd/gdrive-probe 0.0
+github.com/change-fabric/moose/internal/drive/core 91.7
+github.com/change-fabric/moose/internal/drive/mcp 84.7
+github.com/change-fabric/moose/internal/drive/wiring 0.0
+github.com/change-fabric/moose/internal/email/attach 84.6
+github.com/change-fabric/moose/internal/email/fake 83.6
+github.com/change-fabric/moose/internal/email/gmail 91.9
+github.com/change-fabric/moose/internal/email/graph 89.1
+github.com/change-fabric/moose/internal/email/mailmsg 82.7
+github.com/change-fabric/moose/internal/email/outbox 81.3
+github.com/change-fabric/moose/internal/email/provider 85.7
+github.com/change-fabric/moose/internal/email/sendflow 79.4
+github.com/change-fabric/moose/internal/email/tools 88.4
+github.com/change-fabric/moose/internal/graphapi 89.1
+github.com/change-fabric/moose/internal/htmltext 100.0
+github.com/change-fabric/moose/internal/mcpkit 89.0
+github.com/change-fabric/moose/internal/oauthas 80.1
+github.com/change-fabric/moose/internal/redact 98.2
+github.com/change-fabric/moose/internal/secheaders 100.0
+github.com/change-fabric/moose/internal/server 100.0
+github.com/change-fabric/moose/internal/store/dynamo 89.2
+github.com/change-fabric/moose/internal/store/sqlite 86.2
+github.com/change-fabric/moose/internal/textextract 85.0
+github.com/change-fabric/moose/internal/webui 83.8
+github.com/change-fabric/moose/internal/workspace/session 57.9
+github.com/change-fabric/moose/tools/coverfloor 83.6

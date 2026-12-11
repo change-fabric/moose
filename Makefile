@@ -20,7 +20,7 @@ OTHER_CMDS := $(filter-out $(addprefix cmd/,$(SERVER_CMDS) $(SPIKE_CMDS)),$(wild
 GOLANGCI_IMAGE ?= golangci/golangci-lint:v2.15.0
 ALLOWED_LICENSES := MIT,BSD-2-Clause,BSD-3-Clause,Apache-2.0,ISC,MPL-2.0
 
-.PHONY: docs-check build test vet lint license-check test-store clean link-secrets up down logs ps lambda-drive lambda-email lambda-calendar lambda-approver lambda-sweeper approver-enroll a11y-approver relay-proxy tf-validate tf-plan e2e web-install web-typecheck web-test web-test-matrix go-test-providers web-build web-prev web-drift web-size web-licenses webfixture e2e-install e2e-web screens a11y-web sandbox sandbox-down
+.PHONY: docs-check build test vet lint license-check test-store clean link-secrets up down logs ps lambda-drive lambda-email lambda-calendar lambda-approver lambda-sweeper approver-enroll a11y-approver relay-proxy tf-validate tf-plan e2e web-install web-typecheck web-test web-test-matrix go-test-providers web-build web-prev web-drift web-size web-licenses webfixture e2e-install e2e-web screens a11y-web sandbox sandbox-down cover cover-update base-floors web-cover web-cover-update
 
 build:
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o dist/ $(addprefix ./,$(OTHER_CMDS))
@@ -47,10 +47,34 @@ DDB_PORT ?= 18000
 
 # Runs the store conformance suite against SQLite and a throwaway dynamodb-local container.
 test-store:
+	mkdir -p dist
 	docker run -d --rm --name moose-ddb-test -p $(DDB_PORT):8000 $(DDB_IMAGE) >/dev/null && \
 	for i in $$(seq 1 60); do curl -s -o /dev/null http://localhost:$(DDB_PORT)/ && break; sleep 1; done && \
-	MOOSE_DYNAMO_ENDPOINT=http://localhost:$(DDB_PORT) $(GO) test -count=1 ./internal/store/... ./internal/accounts/store/... ./internal/approver/store/... ; \
+	MOOSE_DYNAMO_ENDPOINT=http://localhost:$(DDB_PORT) $(GO) test -count=1 -covermode=atomic -coverprofile=dist/cover-store.out ./internal/store/... ./internal/accounts/store/... ./internal/approver/store/... ; \
 	rc=$$?; docker stop moose-ddb-test >/dev/null; exit $$rc
+
+# Coverage ratchet (tools/coverfloor). cover runs the whole suite plus the
+# store conformance run and checks per-package statement coverage against
+# coverage/go-floors.txt; the two profiles are merged. BASE_FLOORS_DIR holds
+# the base branch copies of the floor files (CI fetches them; locally they come
+# from origin/main), so a lowered or removed floor fails unless the owner put
+# the coverage-floor-lower label on the PR (CI sets COVERAGE_LOWER_OK=1).
+BASE_FLOORS_DIR ?= dist/base-floors
+COVERFLOOR_FLAGS := $(if $(COVERAGE_LOWER_OK),-lower-ok)
+
+base-floors:
+	@mkdir -p $(BASE_FLOORS_DIR); \
+	for f in coverage/go-floors.txt web/coverage-floors.json; do \
+	  out=$(BASE_FLOORS_DIR)/$$(basename $$f); rm -f $$out; \
+	  git show origin/main:$$f > $$out 2>/dev/null || rm -f $$out; \
+	done
+
+cover: base-floors test-store
+	$(GO) test -count=1 -covermode=atomic -coverprofile=dist/cover.out ./...
+	$(GO) run ./tools/coverfloor -profile dist/cover.out -profile dist/cover-store.out -floors coverage/go-floors.txt -base $(BASE_FLOORS_DIR)/go-floors.txt $(COVERFLOOR_FLAGS)
+
+cover-update:
+	$(GO) run ./tools/coverfloor -profile dist/cover.out -profile dist/cover-store.out -floors coverage/go-floors.txt -update
 
 # modernc.org/mathutil is BSD-3-Clause, but its LICENSE wording defeats the go-licenses classifier.
 license-check:
@@ -184,6 +208,19 @@ web-typecheck:
 
 web-test:
 	$(NODE) npx vitest run
+
+# Vitest with v8 coverage, once per provider set like web-test-matrix, then the
+# ratchet: thresholds in web/vitest.config.ts come from web/coverage-floors.json
+# and tools/coverfloor -web also fails on an unrecorded rise or a lowered floor.
+web-cover: base-floors
+	@for p in $(PROVIDER_SETS); do \
+	  echo "== web coverage, MOOSE_PROVIDERS=$$p"; \
+	  MOOSE_PROVIDERS=$$p $(NODE) npm run coverage || exit 1; \
+	done
+	$(GO) run ./tools/coverfloor -web -summary web/coverage/coverage-summary.json -floors web/coverage-floors.json -base $(BASE_FLOORS_DIR)/coverage-floors.json $(COVERFLOOR_FLAGS)
+
+web-cover-update:
+	$(GO) run ./tools/coverfloor -web -summary web/coverage/coverage-summary.json -floors web/coverage-floors.json -update
 
 # The suites run once per provider set: a Google-only deployment and one with
 # email.microsoft.enabled, both against fake adapters (no network). The Go
