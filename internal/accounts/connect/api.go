@@ -242,9 +242,10 @@ func (s *Server) apiList(w http.ResponseWriter, r *http.Request) {
 	}
 	s.applyEnables(r.Context(), accts)
 	csrf := s.csrfToken(w, r)
-	rs := rows(accts, s.d.Approver != nil, s.d.CalendarEnabled, s.adapters)
+	listed := store.Connected(accts)
+	rs := rows(listed, s.d.Approver != nil, s.d.CalendarEnabled, s.adapters)
 	resp := AccountsResponse{
-		Accounts: s.accountViews(rs, accts), Catalog: s.adapters.Catalog(), CSRF: csrf,
+		Accounts: s.accountViews(rs, listed), Catalog: s.adapters.Catalog(), CSRF: csrf,
 		ApproverReady: s.d.Approver != nil, CalendarEnabled: s.d.CalendarEnabled,
 		Summary: summary(rs), Notice: notice(r.URL.Query(), accts),
 	}

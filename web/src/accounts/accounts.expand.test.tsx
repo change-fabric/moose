@@ -225,11 +225,9 @@ describe("accounts list", () => {
 });
 
 describe("account health in the collapsed row", () => {
-  it("shows a disconnected account muted, without the warning used for faults", async () => {
+  it("leaves a disconnected account out and flags faults with a warning", async () => {
     await renderAccounts(fix);
-    const s = row("hello@old-shop.example").querySelector(".status") as HTMLElement;
-    expect(s.className).toBe("status off");
-    expect(s.querySelector("svg")).toBeNull();
+    expect(screen.queryByText("hello@old-shop.example")).toBeNull();
     const bad = row("bookings@whitfield.example").querySelector(".status") as HTMLElement;
     expect(bad.className).toBe("status bad");
     expect(bad.querySelector("svg")).not.toBeNull();

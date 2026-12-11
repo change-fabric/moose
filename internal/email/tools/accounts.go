@@ -72,7 +72,7 @@ func (d Deps) registerListAccounts(s *sdk.Server) {
 		if err != nil {
 			return mcpkit.ErrorResult(ctx, "internal", "could not list accounts"), ListAccountsOut{}, nil
 		}
-		picked, err := fanout.Resolve(accts, in.Account)
+		picked, err := fanout.Resolve(store.Connected(accts), in.Account)
 		if err != nil {
 			return resolveError(ctx, err), ListAccountsOut{}, nil
 		}
