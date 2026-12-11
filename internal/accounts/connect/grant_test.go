@@ -503,3 +503,52 @@ func containsShort(list []string, s string) bool {
 	}
 	return false
 }
+
+// personalWithCalendar connects a personal account and grants it calendar.
+func personalWithCalendar(t *testing.T) (*msRig, store.Account) {
+	m := newMSRig(t)
+	m.tid = scopes.MicrosoftPersonalTenant
+	m.connectMS(nil)
+	a := m.accounts()[0]
+	m.scope = msMail + " https://graph.microsoft.com/Calendars.ReadWrite"
+	state, _, _ := m.grantMS(a.ID)
+	res, _ := m.finishMS(state)
+	m.wantStatus(res, http.StatusSeeOther)
+	return m, a
+}
+
+func TestMicrosoftReconnectAsksForTheCalendarScopeItHolds(t *testing.T) {
+	m, a := personalWithCalendar(t)
+	_, loc := m.start(url.Values{"account_id": {a.ID}})
+	got := strings.Fields(loc.Query().Get("scope"))
+	for _, want := range []string{"Mail.ReadWrite", "Mail.Send", "offline_access", "User.Read", "Calendars.ReadWrite"} {
+		if !containsShort(got, want) {
+			t.Errorf("reconnect scope %v lacks %s", got, want)
+		}
+	}
+}
+
+// Connect does not know which account will sign in, so it asks for mail only.
+// The refresh must not then name a calendar scope the new token never had.
+func TestMicrosoftConnectDropsACalendarGrantTheNewTokenLacks(t *testing.T) {
+	m, a := personalWithCalendar(t)
+	m.scope = msMail
+	res, _ := m.connectMS(nil)
+	m.wantStatus(res, http.StatusSeeOther)
+	got := m.account(a.ID)
+	if cal, ok := got.Services[store.ServiceCalendar]; ok {
+		t.Errorf("calendar grant survived a token without it: %+v", cal)
+	}
+	if len(got.Services[store.ServiceMail].Scopes) != 2 {
+		t.Errorf("mail grant = %+v", got.Services)
+	}
+}
+
+func TestMicrosoftConnectKeepsACalendarGrantTheNewTokenCovers(t *testing.T) {
+	m, a := personalWithCalendar(t)
+	res, _ := m.connectMS(nil)
+	m.wantStatus(res, http.StatusSeeOther)
+	if cal := m.account(a.ID).Services[store.ServiceCalendar]; len(cal.Scopes) != 1 {
+		t.Errorf("calendar grant = %+v, want it kept", cal)
+	}
+}
