@@ -23,6 +23,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -75,8 +76,8 @@ type Source struct {
 	// Empty means the public API.
 	GoogleCalendarBaseURL string
 	Now                   func() time.Time
-	// Log receives write-back failures. Nil discards them. It never receives a
-	// token.
+	// Log receives write-back failures and the codes of refused refreshes and
+	// Graph requests. Nil discards them. It never receives a token.
 	Log *slog.Logger
 
 	mu      sync.Mutex
@@ -103,6 +104,7 @@ func (s *Source) Provider(ctx context.Context, a store.Account) (provider.Provid
 		// interaction_required answer into provider.ErrAuth; token-endpoint
 		// failures are mapped in Token.
 		g := graphapi.New(tokenFunc(func() (*oauth2.Token, error) { return s.Token(ctx, a) }))
+		g.Log = s.logger().With("account", a.ID, "service", store.ServiceMail)
 		if s.GraphBaseURL != "" {
 			g.BaseURL = s.GraphBaseURL
 		}
@@ -125,6 +127,7 @@ func (s *Source) CalendarProvider(ctx context.Context, a store.Account) (calprov
 		return c, nil
 	case store.ProviderMicrosoft:
 		g := graphapi.New(ts)
+		g.Log = s.logger().With("account", a.ID, "service", store.ServiceCalendar)
 		if s.GraphBaseURL != "" {
 			g.BaseURL = s.GraphBaseURL
 		}
@@ -215,7 +218,10 @@ func (s *Source) Token(ctx context.Context, a store.Account) (*oauth2.Token, err
 	}
 	if err != nil {
 		var re *oauth2.RetrieveError
-		if errors.As(err, &re) && revoked(re) {
+		if errors.As(err, &re) {
+			s.logRefused(ctx, a, re)
+		}
+		if re != nil && revoked(re) {
 			s.markReauth(ctx, a)
 			return nil, fmt.Errorf("%w: the provider no longer accepts this account's credential", provider.ErrAuth)
 		}
@@ -247,6 +253,21 @@ func (s *Source) freshest(ctx context.Context, a store.Account) store.Account {
 		a.RefreshToken, a.Version = cur.RefreshToken, cur.Version
 	}
 	return a
+}
+
+// aadstsCode finds Entra's specific error number, which tells apart the many
+// causes it reports as invalid_grant.
+var aadstsCode = regexp.MustCompile(`AADSTS\d+`)
+
+// logRefused records why a token endpoint refused a refresh. Only codes are
+// logged: the description can name the account.
+func (s *Source) logRefused(ctx context.Context, a store.Account, re *oauth2.RetrieveError) {
+	status := 0
+	if re.Response != nil {
+		status = re.Response.StatusCode
+	}
+	s.logger().WarnContext(ctx, "accountprov: token refresh refused", "account", a.ID, "provider", a.Provider,
+		"status", status, "code", re.ErrorCode, "aadsts", string(aadstsCode.Find(re.Body)))
 }
 
 // revoked reports whether a token endpoint error means the credential is gone
