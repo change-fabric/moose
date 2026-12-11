@@ -91,6 +91,7 @@ func TestErrorMapping(t *testing.T) {
 		{name: "AADSTS700082 is auth", status: 400, body: `{"error":{"code":"x","message":"AADSTS700082: The refresh token has expired due to inactivity."}}`, is: provider.ErrAuth},
 		{name: "interaction_required is auth", status: 403, body: `{"error":{"code":"interaction_required","message":"x"}}`, is: provider.ErrAuth},
 		{name: "404 is not found", status: 404, body: "fixture:error_item_not_found.json", is: provider.ErrNotFound},
+		{name: "a missing mailbox is no mailbox, not not found", status: 404, body: `{"error":{"code":"MailboxNotEnabledForRESTAPI","message":"x"}}`, is: provider.ErrNoMailbox},
 		{name: "ErrorInvalidIdMalformed is not found", status: 400, body: "fixture:error_id_malformed.json", is: provider.ErrNotFound},
 		{name: "429 with Retry-After", status: 429, headers: map[string]string{"Retry-After": "7"}, body: "fixture:error_throttled.json", is: provider.ErrRateLimited, retry: 7 * time.Second},
 		{name: "429 without Retry-After", status: 429, body: `{}`, is: provider.ErrRateLimited},

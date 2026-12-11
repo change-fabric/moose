@@ -806,6 +806,46 @@ func MarkNeedsReauth(ctx context.Context, s Store, a Account, reason string) {
 	_ = s.UpdateAccount(ctx, a.Owner, a.ID, AccountPatch{Status: Ptr(StatusNeedsReauth), LastError: Ptr(reason)})
 }
 
+// Reasons a call failed that say something about the account itself. They are
+// recorded in LastError while the stored status stays ok, so calls keep
+// reaching the account and the first one that works clears them.
+const (
+	FailProviderError = "provider_error"
+	FailNoMailbox     = "no_mailbox"
+)
+
+// Failing reports whether a is ok but its last call failed with one of the
+// Fail reasons. Tools and the accounts page show such an account as an error.
+func Failing(a Account) bool {
+	return a.Status == StatusOK && (a.LastError == FailProviderError || a.LastError == FailNoMailbox)
+}
+
+// MarkFailing records reason on an ok account. Any other status already says
+// more and is left alone. A failure to record it is not fatal.
+func MarkFailing(ctx context.Context, s Store, a Account, reason string) {
+	if s == nil {
+		return
+	}
+	cur, err := s.GetAccount(ctx, a.Owner, a.ID)
+	if err != nil || cur.Status != StatusOK || cur.LastError == reason {
+		return
+	}
+	_ = s.UpdateAccount(ctx, a.Owner, a.ID, AccountPatch{LastError: Ptr(reason)})
+}
+
+// ClearFailing removes a Fail reason after a call on the account worked. It
+// costs a read only when a, as the caller loaded it, was failing.
+func ClearFailing(ctx context.Context, s Store, a Account) {
+	if s == nil || !Failing(a) {
+		return
+	}
+	cur, err := s.GetAccount(ctx, a.Owner, a.ID)
+	if err != nil || !Failing(cur) {
+		return
+	}
+	_ = s.UpdateAccount(ctx, a.Owner, a.ID, AccountPatch{LastError: Ptr("")})
+}
+
 // normalizeLook validates and canonicalises the stored color and pattern. Empty
 // is allowed (legacy accounts); anything else must be a valid hex and pattern.
 func normalizeLook(color, pattern string) (string, string, error) {

@@ -118,6 +118,10 @@ func accountOut(a store.Account, sent int) AccountOut {
 		Groups: groups, IsDefault: a.IsDefault, ColorIndex: a.ColorIndex, ColorHex: c.Hex, ColorName: c.Name, Status: a.Status,
 		LastSyncAt: a.LastSyncAt, LastError: a.LastError, SendEnabled: a.SendEnabled, Capabilities: a.Caps,
 	}
+	if store.Failing(a) {
+		// Stored ok so calls keep trying it, but its last call failed.
+		out.Status = store.StatusError
+	}
 	if a.SendEnabled {
 		cap := a.HourlyCap
 		out.HourlyCap, out.SentThisHour = &cap, &sent

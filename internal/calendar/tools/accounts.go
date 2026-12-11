@@ -127,9 +127,14 @@ func accountOut(a store.Account) AccountOut {
 	if groups == nil {
 		groups = []string{}
 	}
+	status := a.Status
+	if store.Failing(a) {
+		// Stored ok so calls keep trying it, but its last call failed.
+		status = store.StatusError
+	}
 	return AccountOut{
 		AccountID: a.ID, Provider: a.Provider, Address: a.Address, DisplayName: a.DisplayName,
-		Groups: groups, IsDefault: a.IsDefault, ColorIndex: a.ColorIndex, ColorHex: c.Hex, ColorName: c.Name, Status: a.Status,
+		Groups: groups, IsDefault: a.IsDefault, ColorIndex: a.ColorIndex, ColorHex: c.Hex, ColorName: c.Name, Status: status,
 		LastError: a.LastError, Calendar: calendarOut(a),
 	}
 }

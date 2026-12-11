@@ -92,11 +92,11 @@ func (d Deps) registerListMailboxes(s *sdk.Server) {
 		results, reports, _ := fanout.Run(ctx, d.Fanout, picked, func(ctx context.Context, a store.Account) (fanout.PerAccountResult[MailboxOut], error) {
 			p, err := d.provider(ctx, a)
 			if err != nil {
-				return fanout.PerAccountResult[MailboxOut]{}, d.noteAuth(ctx, a, err)
+				return fanout.PerAccountResult[MailboxOut]{}, d.noteResult(ctx, a, err)
 			}
 			var boxes []provider.Mailbox
-			if err := d.retry429(ctx, func() (e error) { boxes, e = p.ListMailboxes(ctx); return }); err != nil {
-				return fanout.PerAccountResult[MailboxOut]{}, d.noteAuth(ctx, a, err)
+			if err := d.noteResult(ctx, a, d.retry429(ctx, func() (e error) { boxes, e = p.ListMailboxes(ctx); return })); err != nil {
+				return fanout.PerAccountResult[MailboxOut]{}, err
 			}
 			var r fanout.PerAccountResult[MailboxOut]
 			for _, b := range boxes {
@@ -231,13 +231,13 @@ func (d Deps) search(ctx context.Context, req *sdk.CallToolRequest, in SearchIn)
 	results, reports, keep := fanout.Run(ctx, d.Fanout, targets, func(ctx context.Context, a store.Account) (fanout.PerAccountResult[MessageSummary], error) {
 		p, err := d.provider(ctx, a)
 		if err != nil {
-			return fanout.PerAccountResult[MessageSummary]{}, d.noteAuth(ctx, a, err)
+			return fanout.PerAccountResult[MessageSummary]{}, d.noteResult(ctx, a, err)
 		}
 		qa := q
 		qa.Cursor, qa.Limit = pos[a.ID], per
 		var res provider.SearchResult
-		if err := d.retry429(ctx, func() (e error) { res, e = p.Search(ctx, qa); return }); err != nil {
-			return fanout.PerAccountResult[MessageSummary]{}, d.noteAuth(ctx, a, err)
+		if err := d.noteResult(ctx, a, d.retry429(ctx, func() (e error) { res, e = p.Search(ctx, qa); return })); err != nil {
+			return fanout.PerAccountResult[MessageSummary]{}, err
 		}
 		tr := d.newTrust(a, nil)
 		r := fanout.PerAccountResult[MessageSummary]{Next: res.NextCursor}
@@ -398,6 +398,7 @@ func (d Deps) registerGetMessage(s *sdk.Server) {
 		if err := d.retry429(ctx, func() (e error) { m, e = p.GetMessage(ctx, raw); return }); err != nil {
 			return d.providerError(ctx, a, err), MessageOut{}, nil
 		}
+		store.ClearFailing(ctx, d.Store, a)
 		tr := d.newTrust(a, p)
 		d.recordSent(ctx, a, m)
 		return nil, buildMessage(a, m, tr.of(ctx, m.From.Email), MaxBody), nil
@@ -439,6 +440,7 @@ func (d Deps) registerGetThread(s *sdk.Server) {
 		if err := d.retry429(ctx, func() (e error) { t, e = p.GetThread(ctx, raw); return }); err != nil {
 			return d.providerError(ctx, a, err), ThreadOut{}, nil
 		}
+		store.ClearFailing(ctx, d.Store, a)
 		out := ThreadOut{ID: compositeID(a.ID, t.ID), Account: refOf(a), Messages: []MessageOut{}}
 		tr := d.newTrust(a, p)
 		remaining := MaxResult
@@ -593,11 +595,20 @@ func (d Deps) provider(ctx context.Context, a store.Account) (provider.Provider,
 	return p, err
 }
 
-// noteAuth records needs_reauth when a fan-out provider call fails auth, so
-// the accounts page offers Reconnect, and returns err unchanged.
-func (d Deps) noteAuth(ctx context.Context, a store.Account, err error) error {
-	if errors.Is(err, provider.ErrAuth) {
+// noteResult records what a provider call says about the account and returns err
+// unchanged: needs_reauth on an auth failure, so the accounts page offers
+// Reconnect; a Fail reason on a failure about the account; and nothing left
+// over once a call works.
+func (d Deps) noteResult(ctx context.Context, a store.Account, err error) error {
+	switch {
+	case err == nil:
+		store.ClearFailing(ctx, d.Store, a)
+	case errors.Is(err, provider.ErrAuth):
 		store.MarkNeedsReauth(ctx, d.Store, a, "provider_auth_failed")
+	default:
+		if reason := fanout.FailureReason(err); reason != "" {
+			store.MarkFailing(ctx, d.Store, a, reason)
+		}
 	}
 	return err
 }
@@ -633,6 +644,12 @@ func (d Deps) providerError(ctx context.Context, a store.Account, err error) *sd
 		return mcpkit.ErrorResult(ctx, "rate_limited", "the provider is limiting requests for this account; try again shortly")
 	case errors.Is(err, context.DeadlineExceeded):
 		return mcpkit.ErrorResult(ctx, "timeout", "the provider did not answer in time")
+	case errors.Is(err, provider.ErrNoMailbox):
+		store.MarkFailing(ctx, d.Store, a, store.FailNoMailbox)
+		return mcpkit.ErrorResult(ctx, store.FailNoMailbox, a.Address+" has no mailbox the provider will serve; on a work account, the tenant admin must assign an Exchange Online licence")
+	}
+	if reason := fanout.FailureReason(err); reason != "" {
+		store.MarkFailing(ctx, d.Store, a, reason)
 	}
 	return mcpkit.ErrorResult(ctx, "provider_error", "the provider returned an error")
 }

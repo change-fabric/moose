@@ -31,6 +31,11 @@ var (
 	// ErrRejected means the provider definitely refused the request (an HTTP 4xx
 	// that is not an auth, not-found or rate-limit answer), so nothing was done.
 	ErrRejected = errors.New("provider: request rejected")
+	// ErrNoMailbox means the account signed in but has no mailbox the provider
+	// will serve, such as a Microsoft work user without an Exchange Online
+	// licence (Graph MailboxNotEnabledForRESTAPI). Every mail call fails until
+	// the tenant admin fixes it; a reconnect does not.
+	ErrNoMailbox = errors.New("provider: account has no mailbox")
 	// ErrSendRejected means a send call was answered with a response that
 	// proves the provider refused it, so nothing was delivered. It is returned
 	// together with ErrRejected, and only for the enumerated rejection answers
