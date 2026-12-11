@@ -395,10 +395,9 @@ func (d Deps) registerGetMessage(s *sdk.Server) {
 		ctx, cancel := context.WithTimeout(ctx, d.Fanout.Overall)
 		defer cancel()
 		var m provider.Message
-		if err := d.retry429(ctx, func() (e error) { m, e = p.GetMessage(ctx, raw); return }); err != nil {
+		if err := d.noteResult(ctx, a, d.retry429(ctx, func() (e error) { m, e = p.GetMessage(ctx, raw); return })); err != nil {
 			return d.providerError(ctx, a, err), MessageOut{}, nil
 		}
-		store.ClearFailing(ctx, d.Store, a)
 		tr := d.newTrust(a, p)
 		d.recordSent(ctx, a, m)
 		return nil, buildMessage(a, m, tr.of(ctx, m.From.Email), MaxBody), nil
@@ -437,10 +436,9 @@ func (d Deps) registerGetThread(s *sdk.Server) {
 		ctx, cancel := context.WithTimeout(ctx, d.Fanout.Overall)
 		defer cancel()
 		var t provider.Thread
-		if err := d.retry429(ctx, func() (e error) { t, e = p.GetThread(ctx, raw); return }); err != nil {
+		if err := d.noteResult(ctx, a, d.retry429(ctx, func() (e error) { t, e = p.GetThread(ctx, raw); return })); err != nil {
 			return d.providerError(ctx, a, err), ThreadOut{}, nil
 		}
-		store.ClearFailing(ctx, d.Store, a)
 		out := ThreadOut{ID: compositeID(a.ID, t.ID), Account: refOf(a), Messages: []MessageOut{}}
 		tr := d.newTrust(a, p)
 		remaining := MaxResult
@@ -645,11 +643,7 @@ func (d Deps) providerError(ctx context.Context, a store.Account, err error) *sd
 	case errors.Is(err, context.DeadlineExceeded):
 		return mcpkit.ErrorResult(ctx, "timeout", "the provider did not answer in time")
 	case errors.Is(err, provider.ErrNoMailbox):
-		store.MarkFailing(ctx, d.Store, a, store.FailNoMailbox)
 		return mcpkit.ErrorResult(ctx, store.FailNoMailbox, a.Address+" has no mailbox the provider will serve; on a work account, the tenant admin must assign an Exchange Online licence")
-	}
-	if reason := fanout.FailureReason(err); reason != "" {
-		store.MarkFailing(ctx, d.Store, a, reason)
 	}
 	return mcpkit.ErrorResult(ctx, "provider_error", "the provider returned an error")
 }
