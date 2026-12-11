@@ -64,6 +64,8 @@ module "email" {
     MOOSE_EMAIL_RP_ID                = var.domain_name
     MOOSE_EMAIL_RECEIPT_PUBLIC_KEY   = data.aws_kms_public_key.receipt.public_key_pem
     MOOSE_EMAIL_APPROVER_SECRET_ARN  = aws_secretsmanager_secret.service_hmac.arn
+    MOOSE_EMAIL_SEND_LIVE            = tostring(var.email_send_live)
+    MOOSE_CALENDAR_INVITE_LIVE       = tostring(var.calendar_invite_live)
     },
     var.microsoft_client_id == "" ? {} : { MOOSE_MICROSOFT_CLIENT_ID = var.microsoft_client_id },
   )
@@ -130,6 +132,8 @@ module "calendar" {
     MOOSE_EMAIL_RP_ID                = var.domain_name
     MOOSE_EMAIL_RECEIPT_PUBLIC_KEY   = data.aws_kms_public_key.receipt.public_key_pem
     MOOSE_EMAIL_APPROVER_SECRET_ARN  = aws_secretsmanager_secret.service_hmac.arn
+    MOOSE_EMAIL_SEND_LIVE            = tostring(var.email_send_live)
+    MOOSE_CALENDAR_INVITE_LIVE       = tostring(var.calendar_invite_live)
     },
     var.microsoft_client_id == "" ? {} : { MOOSE_MICROSOFT_CLIENT_ID = var.microsoft_client_id },
   )

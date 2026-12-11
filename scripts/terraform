@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Run Terraform inside a digest-pinned container. Terraform is never installed on the host.
+# The repo is mounted at /src, ~/.aws read-only (except sso/cache, so a refreshed SSO
+# token can be cached), and AWS_PROFILE passes through.
+set -euo pipefail
+
+TF_IMAGE="${MOOSE_TF_IMAGE:-hashicorp/terraform:1.15.8@sha256:7ae513256f7ce67879e218ae8593d6fbe216ec9e123abe6c94e4e10704857963}"
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+env_args=()
+for v in AWS_PROFILE AWS_REGION AWS_DEFAULT_REGION TF_DATA_DIR TF_IN_AUTOMATION; do
+  if [[ -n "${!v:-}" ]]; then env_args+=(-e "$v=${!v}"); fi
+done
+while IFS= read -r v; do
+  env_args+=(-e "$v=${!v}")
+done < <(compgen -e | grep '^TF_VAR_' || true)
+
+tty_args=()
+if [[ -t 0 ]]; then tty_args=(-i); fi
+if [[ -t 0 && -t 1 ]]; then tty_args=(-it); fi
+
+exec docker run --rm ${tty_args[@]+"${tty_args[@]}"} \
+  -v "$repo:/src" \
+  -v "$HOME/.aws:/root/.aws:ro" \
+  -v "$HOME/.aws/sso/cache:/root/.aws/sso/cache" \
+  -w /src \
+  ${env_args[@]+"${env_args[@]}"} \
+  "$TF_IMAGE" "$@"

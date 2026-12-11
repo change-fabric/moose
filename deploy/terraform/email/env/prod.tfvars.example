@@ -1,4 +1,5 @@
 # Copy to env/<env>.tfvars (gitignored), for example env/prod.tfvars.
+aws_profile          = "REPLACE-with-your-profile"
 env                  = "prod"
 region               = "us-east-1"
 domain_name          = "moose.changefabric.org"
@@ -7,6 +8,13 @@ owner                = "patrick"
 github_repository_id = "1428537494" # gh api repos/change-fabric/moose --jq .id
 budget_emails        = ["you@example.com"]
 budget_limit_usd     = 25
+
+# Live switches carried into the Lambdas as MOOSE_EMAIL_SEND_LIVE and
+# MOOSE_CALENDAR_INVITE_LIVE. They must agree with the bundled yaml
+# (send.live true, invite.live false) or the plan flips prod.
+github_oidc_enabled  = true
+email_send_live      = true
+calendar_invite_live = false
 
 # Microsoft (leave unset until the Entra app is registered; see docs/email-tenant.md).
 # microsoft_client_id                = "00000000-0000-0000-0000-000000000000"

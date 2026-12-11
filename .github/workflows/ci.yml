@@ -128,4 +128,4 @@ jobs:
       - name: Format
         run: terraform -chdir=deploy/terraform fmt -check -recursive
       - name: Validate
-        run: make tf-validate
+        run: make TF=terraform tf-validate

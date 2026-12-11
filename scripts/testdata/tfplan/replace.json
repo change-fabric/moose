@@ -1,0 +1,14 @@
+{
+  "resource_changes": [
+    {
+      "address": "aws_kms_key.data",
+      "type": "aws_kms_key",
+      "change": {
+        "actions": [
+          "delete",
+          "create"
+        ]
+      }
+    }
+  ]
+}

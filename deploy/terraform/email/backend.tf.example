@@ -1,12 +1,12 @@
-# Copy to backend.tf (gitignored). The state bucket is created outside moose and
-# this root never creates it. There is no DynamoDB lock table: use_lockfile
-# needs Terraform >= 1.11. Confirm the region against the bucket.
+# Copy to backend.tf (gitignored). The state bucket is created outside moose,
+# owned by the maintainer, and this root never creates it. There is no DynamoDB
+# lock table: use_lockfile needs Terraform >= 1.11. One state key per env.
 terraform {
   backend "s3" {
-    bucket       = "changefabric-tfstate-554340864373"
-    key          = "moose/email/terraform.tfstate"
-    region       = "us-east-1"
-    profile      = "change-fabric"
+    bucket       = "REPLACE-with-your-tfstate-bucket"
+    key          = "moose/email-<env>/terraform.tfstate" # for example moose/email-prod/...; prod's existing key is moose/email/terraform.tfstate
+    region       = "us-east-1"                           # the bucket's region
+    profile      = "REPLACE-with-your-profile"
     use_lockfile = true
   }
 }
