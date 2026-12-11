@@ -121,7 +121,9 @@ func (c *Client) Search(ctx context.Context, q provider.Query) (provider.SearchR
 		if err != nil {
 			return provider.SearchResult{}, mapErr(err)
 		}
-		out.Messages = append(out.Messages, convert(m))
+		msg := convert(m)
+		msg.HasAttachments = q.HasAttachment || (m.Payload != nil && m.Payload.MimeType == "multipart/mixed")
+		out.Messages = append(out.Messages, msg)
 	}
 	return out, nil
 }

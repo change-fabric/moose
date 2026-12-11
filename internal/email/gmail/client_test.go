@@ -36,6 +36,39 @@ func writeJSON(w http.ResponseWriter, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+// A search reads headers only, so has_attachments comes from the filter
+// or a multipart/mixed payload, not from counted parts (#143).
+func TestSearchMarksHitsWithAttachments(t *testing.T) {
+	c := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/gmail/v1/users/me/messages":
+			writeJSON(w, map[string]any{"messages": []map[string]string{{"id": "mixed"}, {"id": "plain"}}})
+		case "/gmail/v1/users/me/messages/mixed":
+			writeJSON(w, map[string]any{"id": "mixed", "payload": map[string]any{"mimeType": "multipart/mixed"}})
+		case "/gmail/v1/users/me/messages/plain":
+			writeJSON(w, map[string]any{"id": "plain", "payload": map[string]any{"mimeType": "text/plain"}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	res, err := c.Search(context.Background(), provider.Query{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Messages[0].HasAttachments || res.Messages[1].HasAttachments {
+		t.Errorf("unfiltered: mixed=%v plain=%v", res.Messages[0].HasAttachments, res.Messages[1].HasAttachments)
+	}
+	res, err = c.Search(context.Background(), provider.Query{HasAttachment: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range res.Messages {
+		if !m.HasAttachments {
+			t.Errorf("has_attachment search hit %s not marked", m.ID)
+		}
+	}
+}
+
 func TestSearchSendsCompiledQueryAndCursor(t *testing.T) {
 	var gotQ, gotToken, gotMax string
 	c := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
