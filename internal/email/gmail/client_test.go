@@ -36,6 +36,58 @@ func writeJSON(w http.ResponseWriter, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+// A search reads headers only, so has_attachments comes from the filter
+// or a multipart/mixed payload, not from counted parts (#143).
+func TestSearchMarksHitsWithAttachments(t *testing.T) {
+	c := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/gmail/v1/users/me/messages":
+			writeJSON(w, map[string]any{"messages": []map[string]string{{"id": "mixed"}, {"id": "plain"}, {"id": "signed"}, {"id": "textonly"}}})
+		case "/gmail/v1/users/me/messages/signed":
+			writeJSON(w, map[string]any{"id": "signed", "payload": map[string]any{"mimeType": "multipart/signed", "parts": []map[string]any{
+				{"mimeType": "multipart/mixed", "parts": []map[string]any{
+					{"mimeType": "text/plain"},
+					{"mimeType": "application/pdf", "filename": "a.pdf", "body": map[string]any{"attachmentId": "x"}},
+				}},
+				{"mimeType": "application/pkcs7-signature", "filename": "smime.p7s"},
+			}}})
+		case "/gmail/v1/users/me/messages/textonly":
+			writeJSON(w, map[string]any{"id": "textonly", "payload": map[string]any{"mimeType": "multipart/mixed", "parts": []map[string]any{
+				{"mimeType": "text/plain"}, {"mimeType": "text/html"},
+			}}})
+		case "/gmail/v1/users/me/messages/mixed":
+			writeJSON(w, map[string]any{"id": "mixed", "payload": map[string]any{"mimeType": "multipart/mixed"}})
+		case "/gmail/v1/users/me/messages/plain":
+			writeJSON(w, map[string]any{"id": "plain", "payload": map[string]any{"mimeType": "text/plain"}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	res, err := c.Search(context.Background(), provider.Query{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, m := range res.Messages {
+		got[m.ID] = m.HasAttachments
+	}
+	want := map[string]bool{"mixed": true, "plain": false, "signed": true, "textonly": false}
+	for id, w := range want {
+		if got[id] != w {
+			t.Errorf("unfiltered %s: has_attachments=%v, want %v", id, got[id], w)
+		}
+	}
+	res, err = c.Search(context.Background(), provider.Query{HasAttachment: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range res.Messages {
+		if !m.HasAttachments {
+			t.Errorf("has_attachment search hit %s not marked", m.ID)
+		}
+	}
+}
+
 func TestSearchSendsCompiledQueryAndCursor(t *testing.T) {
 	var gotQ, gotToken, gotMax string
 	c := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

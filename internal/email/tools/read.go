@@ -335,7 +335,7 @@ func summarize(a store.Account, m provider.Message, trust string) MessageSummary
 	body := "Subject: " + oneLine(clip(m.Subject, summaryField)) + "\nSnippet: " + oneLine(clip(m.Snippet, summaryField))
 	return MessageSummary{
 		ID: compositeID(a.ID, m.ID), ThreadID: threadID(a, m), Account: refOf(a), Date: m.Date, Unread: m.Unread,
-		Mailboxes: m.Mailboxes, From: plainAddr(m.From.Email), SenderTrust: trust, HasAttachments: len(m.Attachments) > 0,
+		Mailboxes: m.Mailboxes, From: plainAddr(m.From.Email), SenderTrust: trust, HasAttachments: m.HasAttachments || len(m.Attachments) > 0,
 		Content: mcpkit.Untrusted(prov, body),
 	}
 }

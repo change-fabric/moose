@@ -188,6 +188,9 @@ type Message struct {
 	BodyHTML    string           `json:"body_html,omitempty"`
 	Unread      bool             `json:"unread"`
 	Attachments []AttachmentMeta `json:"attachments,omitempty"`
+	// HasAttachments is set by a search, which reads headers only and so
+	// has no Attachments to count.
+	HasAttachments bool `json:"has_attachments,omitempty"`
 }
 
 // Thread is a conversation, oldest message first.
