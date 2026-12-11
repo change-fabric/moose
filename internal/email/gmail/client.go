@@ -122,10 +122,39 @@ func (c *Client) Search(ctx context.Context, q provider.Query) (provider.SearchR
 			return provider.SearchResult{}, mapErr(err)
 		}
 		msg := convert(m)
-		msg.HasAttachments = q.HasAttachment || (m.Payload != nil && m.Payload.MimeType == "multipart/mixed")
+		msg.HasAttachments = q.HasAttachment || payloadHasAttachment(m.Payload)
 		out.Messages = append(out.Messages, msg)
 	}
 	return out, nil
+}
+
+// payloadHasAttachment reads a metadata payload. When the part tree is
+// present, any part with a filename or attachment id counts, signatures
+// excepted. Without parts, a top-level multipart/mixed is the best guess.
+func payloadHasAttachment(p *gmail.MessagePart) bool {
+	if p == nil {
+		return false
+	}
+	if len(p.Parts) == 0 {
+		return p.MimeType == "multipart/mixed"
+	}
+	var walk func(*gmail.MessagePart) bool
+	walk = func(part *gmail.MessagePart) bool {
+		switch part.MimeType {
+		case "application/pkcs7-signature", "application/x-pkcs7-signature", "application/pgp-signature":
+			return false
+		}
+		if part.Filename != "" || (part.Body != nil && part.Body.AttachmentId != "") {
+			return true
+		}
+		for _, c := range part.Parts {
+			if walk(c) {
+				return true
+			}
+		}
+		return false
+	}
+	return walk(p)
 }
 
 func (c *Client) GetMessage(ctx context.Context, id string) (provider.Message, error) {
