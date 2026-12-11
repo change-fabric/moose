@@ -296,57 +296,6 @@
     {
       "actions": [
         {
-          "id": "reconnect",
-          "label": "Reconnect"
-        }
-      ],
-      "address": "hello@old-shop.example",
-      "attention": false,
-      "can_disconnect": false,
-      "capabilities": [
-        {
-          "actions": [],
-          "id": "read",
-          "state": "off",
-          "summary": "Disconnected"
-        },
-        {
-          "actions": [],
-          "id": "send",
-          "state": "off",
-          "summary": "Off"
-        },
-        {
-          "actions": [],
-          "id": "calendar",
-          "state": "unavailable",
-          "summary": "Disconnected"
-        }
-      ],
-      "color": {
-        "border": "#9aa5b4",
-        "hex": "#64748b",
-        "ink": "#ffffff",
-        "name": "Slate",
-        "overlay": "#000000",
-        "pattern": "dots",
-        "preset": true,
-        "ring": "#64748b",
-        "tint": "#eceef1",
-        "tint_dark": "#21242a"
-      },
-      "id": "acct-gone",
-      "is_default": false,
-      "last_used": "Not used by Claude yet",
-      "nickname": "shop",
-      "provider": "google",
-      "states": [],
-      "status": "disconnected",
-      "status_label": "Disconnected"
-    },
-    {
-      "actions": [
-        {
           "id": "refresh-consent",
           "label": "Reconnect with Microsoft"
         }
@@ -598,5 +547,5 @@
       "name": "Rose"
     }
   ],
-  "summary": "8 accounts, 1 can send, 1 has lost access."
+  "summary": "7 accounts, 1 can send, 1 has lost access."
 }

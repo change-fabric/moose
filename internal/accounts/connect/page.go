@@ -307,7 +307,7 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.applyEnables(r.Context(), accts)
-	v := pageView{CSRF: csrf, Rows: rows(accts, s.d.Approver != nil, s.d.CalendarEnabled, s.adapters)}
+	v := pageView{CSRF: csrf, Rows: rows(store.Connected(accts), s.d.Approver != nil, s.d.CalendarEnabled, s.adapters)}
 	v.Summary = summary(v.Rows)
 	for _, name := range s.order {
 		if ad, err := s.adapters.Get(name); err == nil {

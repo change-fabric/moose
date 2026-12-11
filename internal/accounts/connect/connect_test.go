@@ -665,13 +665,13 @@ func TestPageRowsAndControls(t *testing.T) {
 	_, body := r.get(connect.PagePath)
 
 	pos := func(s string) int { return strings.Index(body, s) }
-	if !(pos("charlie@") < pos("alpha@") && pos("alpha@") < pos("bravo@") && pos("bravo@") < pos("delta@")) || pos("charlie@") < 0 {
+	if !(pos("charlie@") < pos("alpha@") && pos("alpha@") < pos("bravo@")) || pos("charlie@") < 0 {
 		t.Errorf("row order wrong: needs_reauth must sort first, then connect order")
 	}
 	for _, want := range []string{
-		"alpha@x.example", palette.LegacyAt(0).Name, palette.LegacyAt(1).Name, palette.LegacyAt(2).Name, palette.LegacyAt(3).Name, // address and colour name per row
-		`<dt>Access</dt><dd class="bad">Needs reconnect</dd>`, `<dt>Access</dt><dd class="ok">Working</dd>`, `<dt>Sending</dt><dd class="ok">On</dd>`, `<dt>Sending</dt><dd class="off">Off</dd>`, "Disconnected", "Not used by Claude yet",
-		"4 accounts, 1 can send, 1 has lost access.",
+		"alpha@x.example", palette.LegacyAt(0).Name, palette.LegacyAt(1).Name, palette.LegacyAt(2).Name, // address and colour name per row
+		`<dt>Access</dt><dd class="bad">Needs reconnect</dd>`, `<dt>Access</dt><dd class="ok">Working</dd>`, `<dt>Sending</dt><dd class="ok">On</dd>`, `<dt>Sending</dt><dd class="off">Off</dd>`, "Not used by Claude yet",
+		"3 accounts, 1 can send, 1 has lost access.",
 		">Reconnect<",
 		"/connect/accounts/" + ok.ID + "/enable-send", "/connect/accounts/" + sendOn.ID + "/disable-send",
 		"/connect/accounts/" + reauth.ID + "/disconnect", "Type <b>alpha@x.example</b> to confirm",
@@ -691,16 +691,14 @@ func TestPageRowsAndControls(t *testing.T) {
 	if strings.Count(body, "Reconnect Alpha") != 0 {
 		t.Error("a healthy account offers Reconnect")
 	}
-	for _, id := range []string{reauth.ID, delta.ID} {
-		if !strings.Contains(body, `name="account_id" value="`+id+`"`) {
-			t.Errorf("account %s (needs_reauth or disconnected) lacks Reconnect", id)
-		}
+	if !strings.Contains(body, `name="account_id" value="`+reauth.ID+`"`) {
+		t.Error("a needs_reauth account lacks Reconnect")
 	}
 	if !strings.Contains(body, ">Reconnect with ") {
 		t.Error("a healthy account lacks the quiet Reconnect with link")
 	}
-	if strings.Contains(body, "/connect/accounts/"+delta.ID+"/disconnect") {
-		t.Error("a disconnected account offers Disconnect")
+	if strings.Contains(body, "delta@x.example") || strings.Contains(body, delta.ID) {
+		t.Error("a disconnected account is still listed")
 	}
 }
 

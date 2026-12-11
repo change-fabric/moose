@@ -15,6 +15,19 @@ func GateProviders(st Store, enabled func(provider string) bool) Store {
 	return &gated{Store: st, enabled: enabled}
 }
 
+// Connected drops disconnected accounts. Listings (list_accounts, the accounts
+// page and its API) show only these; the stored row is kept so a reconnect
+// gets the same id back.
+func Connected(accts []Account) []Account {
+	out := make([]Account, 0, len(accts))
+	for _, a := range accts {
+		if a.Status != StatusDisconnected {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
 type gated struct {
 	Store
 	enabled func(provider string) bool

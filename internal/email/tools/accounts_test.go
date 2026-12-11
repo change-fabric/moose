@@ -220,3 +220,17 @@ func TestMCPColorHexAndCustomName(t *testing.T) {
 		t.Errorf("legacy account = hex %q name %q, want #1010f8 Blue", a.ColorHex, a.ColorName)
 	}
 }
+
+func TestListAccountsHidesADisconnectedAccount(t *testing.T) {
+	st := seed(t)
+	if err := st.DisconnectAccount(context.Background(), "pat", "acc_two", now); err != nil {
+		t.Fatal(err)
+	}
+	d := tools.Deps{Store: st, FallbackOwner: "pat"}
+	if _, out := call(t, d, nil); len(out.Accounts) != 1 || out.Accounts[0].AccountID != "acc_one" {
+		t.Fatalf("accounts = %+v, want only acc_one", out.Accounts)
+	}
+	if res, _ := call(t, d, map[string]any{"account": "home@example.com"}); !res.IsError {
+		t.Error("a disconnected account still resolves by address")
+	}
+}
