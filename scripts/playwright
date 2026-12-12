@@ -8,7 +8,8 @@
 #   ./scripts/playwright npx playwright test --project chromium-google
 #
 # The browsers talk only to the fixture stack the config starts on loopback, so
-# the container has no network unless MOOSE_PLAYWRIGHT_NETWORK=1 (npm ci).
+# the container has no network unless MOOSE_PLAYWRIGHT_NETWORK=1 (npm ci) or
+# MOOSE_E2E_BASE_URL is set (a run against a deployed environment).
 # MOOSE_* variables other than MOOSE_PLAYWRIGHT_* pass through (the commit label
 # on screenshots, MOOSE_E2E_*).
 set -euo pipefail
@@ -22,7 +23,8 @@ while IFS= read -r v; do
 done < <(compgen -e | grep '^MOOSE_' | grep -v '^MOOSE_PLAYWRIGHT_' || true)
 
 net=(--network none)
-if [[ "${MOOSE_PLAYWRIGHT_NETWORK:-}" == "1" ]]; then net=(); fi
+# A deployed run (MOOSE_E2E_BASE_URL) has to reach the deployed environment.
+if [[ "${MOOSE_PLAYWRIGHT_NETWORK:-}" == "1" || -n "${MOOSE_E2E_BASE_URL:-}" ]]; then net=(); fi
 
 exec docker run --rm --init --ipc=host \
   -u "$(id -u):$(id -g)" \

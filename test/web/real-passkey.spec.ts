@@ -1,3 +1,4 @@
+import { attachVirtualAuthenticator } from "./deployed/webauthn";
 import { expect, test, WIDE } from "./lib";
 
 // The one spec that does not use the software passkey stand-in: Chromium's own
@@ -10,11 +11,7 @@ test("a passkey enrolled in the browser's authenticator signs in to the workspac
   const info = await stack.reset({ corpus: "empty", enrolled: false });
   expect(info.enroll_url).toBeTruthy();
 
-  const cdp = await context.newCDPSession(page);
-  await cdp.send("WebAuthn.enable");
-  await cdp.send("WebAuthn.addVirtualAuthenticator", {
-    options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
-  });
+  await attachVirtualAuthenticator(context, page);
 
   await page.goto(info.enroll_url as string);
   await page.getByRole("button", { name: "Create passkey" }).click();
@@ -29,11 +26,7 @@ test("a passkey enrolled in the browser's authenticator signs in to the workspac
 test("the dashboard sign-in page signs in with one tap and creates nothing on load", async ({ page, context, stack, browserName }) => {
   test.skip(browserName !== "chromium", "WebKit has no virtual authenticator");
   const info = await stack.reset({ corpus: "empty", enrolled: false });
-  const cdp = await context.newCDPSession(page);
-  await cdp.send("WebAuthn.enable");
-  await cdp.send("WebAuthn.addVirtualAuthenticator", {
-    options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
-  });
+  await attachVirtualAuthenticator(context, page);
   await page.goto(info.enroll_url as string);
   await page.getByRole("button", { name: "Create passkey" }).click();
   await expect(page.locator("#status")).toContainText("Passkey saved.", { timeout: 10_000 });

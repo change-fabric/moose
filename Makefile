@@ -20,7 +20,7 @@ OTHER_CMDS := $(filter-out $(addprefix cmd/,$(SERVER_CMDS) $(SPIKE_CMDS)),$(wild
 GOLANGCI_IMAGE ?= golangci/golangci-lint:v2.15.0
 ALLOWED_LICENSES := MIT,BSD-2-Clause,BSD-3-Clause,Apache-2.0,ISC,MPL-2.0
 
-.PHONY: docs-check qa-inbox-test build test vet lint license-check test-store clean link-secrets up down logs ps lambda-drive lambda-email lambda-calendar lambda-approver lambda-sweeper approver-enroll a11y-approver relay-proxy tf-validate tf-plan e2e web-install web-typecheck web-test web-test-matrix go-test-providers web-build web-prev web-drift web-size web-licenses webfixture e2e-install e2e-web screens a11y-web sandbox sandbox-down qa-mail-up qa-mail-down qa-mail-test qa-mail-host-test qa-mail-start qa-mail-stop qa-mail-status cover cover-update base-floors web-cover web-cover-update
+.PHONY: docs-check qa-inbox-test build test vet lint license-check test-store clean link-secrets up down logs ps lambda-drive lambda-email lambda-calendar lambda-approver lambda-sweeper approver-enroll a11y-approver relay-proxy tf-validate tf-plan e2e web-install web-typecheck web-test web-test-matrix go-test-providers web-build web-prev web-drift web-size web-licenses webfixture e2e-install e2e-web e2e-deployed screens a11y-web sandbox sandbox-down qa-mail-up qa-mail-down qa-mail-test qa-mail-host-test qa-mail-start qa-mail-stop qa-mail-status cover cover-update base-floors web-cover web-cover-update
 
 build:
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o dist/ $(addprefix ./,$(OTHER_CMDS))
@@ -298,6 +298,11 @@ e2e-install:
 # test/web/test-results (traces and failure screenshots).
 e2e-web: webfixture e2e-install
 	MOOSE_FIXTURE_COMMIT=$(FIXTURE_COMMIT) $(PLAYWRIGHT) npx playwright test $(E2E_FLAGS)
+
+# The @deployed specs against a deployed environment (MOOSE_E2E_BASE_URL and the
+# MOOSE_E2E_* variables in docs/qa-environment.md), Chromium only.
+e2e-deployed: e2e-install
+	MOOSE_PLAYWRIGHT_NETWORK=1 $(PLAYWRIGHT) npx playwright test --project chromium-deployed
 
 # The screenshot matrix: every screen at 320, 390, 768, 1280, 1440 and 2000 in light
 # and dark. Output: test/web/screenshots/<commit>/<project>-<width>-<scheme>-<state>.png

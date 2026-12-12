@@ -31,20 +31,43 @@ const projects = (["chromium", "webkit"] as const).flatMap((b) =>
 // every other spec.
 const screens = process.env.MOOSE_E2E_SET === "screens";
 
+// MOOSE_E2E_BASE_URL points the run at a deployed environment: no fixture
+// stacks, only the @deployed specs in Chromium, after deployed-setup enrolls a
+// virtual passkey. Unset, the fixture projects below are the whole config.
+const DEPLOYED = process.env.MOOSE_E2E_BASE_URL;
+
+const deployedProjects = DEPLOYED
+  ? [
+      {
+        name: "deployed-setup",
+        testMatch: /deployed\/setup\.ts$/,
+        use: { ...browsers.chromium, baseURL: DEPLOYED },
+      },
+      {
+        name: "chromium-deployed",
+        testMatch: /deployed\/.*\.deployed\.spec\.ts$/,
+        grep: /@deployed/,
+        dependencies: ["deployed-setup"],
+        retries: 0,
+        use: { ...browsers.chromium, baseURL: DEPLOYED, storageState: "results/deployed-auth.json", trace: "on" as const },
+      },
+    ]
+  : [];
+
 export default defineConfig({
   testDir: ".",
   testMatch: screens ? "screens.spec.ts" : "*.spec.ts",
-  testIgnore: screens ? [] : ["screens.spec.ts"],
+  testIgnore: [...(screens ? [] : ["screens.spec.ts"]), ...(DEPLOYED ? [] : ["deployed/**"])],
   outputDir: "test-results",
   // One worker: the specs share one stack per provider set and reset it first.
   workers: 1,
   fullyParallel: false,
-  retries: process.env.CI ? 1 : 0,
+  retries: process.env.CI && !DEPLOYED ? 1 : 0,
   timeout: 30_000,
   expect: { timeout: 8_000 },
   reporter: [["list"], ["json", { outputFile: "results/report.json" }]],
   use: { trace: "retain-on-failure", screenshot: "only-on-failure" },
-  webServer: (Object.keys(STACKS) as Set[]).map((set) => ({
+  webServer: DEPLOYED ? undefined : (Object.keys(STACKS) as Set[]).map((set) => ({
     command: `${FIXTURE} -listen 127.0.0.1:${STACKS[set].port} -providers ${STACKS[set].providers}`,
     url: `http://localhost:${STACKS[set].port}/__fixture/info`,
     reuseExistingServer: false,
@@ -52,5 +75,5 @@ export default defineConfig({
     stderr: "pipe" as const,
     env: { MOOSE_FIXTURE_COMMIT: process.env.MOOSE_FIXTURE_COMMIT ?? "unknown" },
   })),
-  projects,
+  projects: DEPLOYED ? deployedProjects : projects,
 });
