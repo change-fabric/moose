@@ -278,3 +278,13 @@ func TestSMTPIMAPCatalogRowAndAccountView(t *testing.T) {
 		t.Errorf("grant-calendar = %d, want a refusal", res.StatusCode)
 	}
 }
+
+func TestSMTPIMAPOversizedFormIsRefused(t *testing.T) {
+	r := newSMTPRig(t)
+	f := r.form(aliceAddr, "alice-pw")
+	f.Set("padding", strings.Repeat("x", 1<<20))
+	res, _ := r.post(connect.SMTPIMAPPath, f)
+	if res.StatusCode == http.StatusSeeOther || len(r.storedAccounts()) != 0 {
+		t.Fatalf("an oversized form was accepted: %d, %d accounts", res.StatusCode, len(r.storedAccounts()))
+	}
+}

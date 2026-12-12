@@ -154,6 +154,8 @@ func readSMTPIMAPForm(r *http.Request) (smtpimapForm, string) {
 // STARTTLS and AUTH and one IMAP LOGIN and LIST, and only then seals and stores
 // the credential. Connecting the same address again replaces the credential.
 func (s *Server) connectSMTPIMAP(w http.ResponseWriter, r *http.Request) {
+	// The limit goes first: ownerPost parses the form to read the CSRF field.
+	r.Body = http.MaxBytesReader(w, r.Body, maxSMTPIMAPForm)
 	owner, ok := s.ownerPost(w, r)
 	if !ok {
 		return
@@ -163,7 +165,6 @@ func (s *Server) connectSMTPIMAP(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, http.StatusNotFound, "Provider not available", "That account provider is not available on this moose.")
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxSMTPIMAPForm)
 	f, msg := readSMTPIMAPForm(r)
 	if msg != "" {
 		s.fail(w, http.StatusBadRequest, "Check the form", msg)
