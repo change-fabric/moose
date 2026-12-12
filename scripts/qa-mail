@@ -1,0 +1,232 @@
+#!/usr/bin/env bash
+# Lifecycle of the QA mail host (one stop-when-idle t4g.micro, see
+# deploy/terraform/email/qa_mail.tf). Every AWS call goes through scripts/aws
+# (containerized CLI) and every host action through SSM Run Command: no ssh,
+# no key pair, no maintainer credentials on the host.
+#
+#   start       start the instance, reconcile deploy/qa-mail, create credentials
+#               on first boot, issue or renew the certificate, then wait for
+#               authoritative DNS and verified TLS before returning
+#   reconcile   sync deploy/qa-mail to the host (idempotent, by sha256 digest)
+#   touch       reset the 30 minute idle timer (the only thing that does)
+#   heartbeat   touch every 5 minutes while --owner-pid lives
+#   stop        remove the A record, stop the instance
+#   status      instance state, A record, digest, idle age
+#   creds       print the secret ARN (never the values)
+#
+# Environment: QA_ENV_DIR (default deploy/terraform/email) supplies the
+# terraform outputs; QA_MAIL_INSTANCE_ID, QA_MAIL_HOSTNAME and QA_MAIL_SECRET_ARN
+# override them; AWS_PROFILE and AWS_REGION pass through to scripts/aws.
+set -euo pipefail
+
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$repo"
+QA_ENV_DIR="${QA_ENV_DIR:-deploy/terraform/email}"
+RUN_DIR="${QA_MAIL_RUN_DIR:-dist/qa-run}"
+NET_IMAGE="${QA_MAIL_NET_IMAGE:-alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f}"
+INTERVAL="${QA_MAIL_INTERVAL:-300}"
+HOUR_SECONDS="${QA_MAIL_HOUR_SECONDS:-3600}"
+WAIT_SECONDS="${QA_MAIL_WAIT_SECONDS:-600}"
+
+die() { echo "qa-mail: $*" >&2; exit 1; }
+aws_() { ./scripts/aws "$@"; }
+
+tf_out() {
+  local override="QA_MAIL_$1" name="$2"
+  if [[ -n "${!override:-}" ]]; then printf '%s' "${!override}"; return; fi
+  local v
+  v="$(./scripts/terraform -chdir="$QA_ENV_DIR" output -raw "$name" 2>/dev/null)" || v=""
+  [[ -n "$v" && "$v" != null ]] || die "terraform output $name is empty; apply with qa_mail_enabled = true (or set $override)"
+  printf '%s' "$v"
+}
+instance_id() { tf_out INSTANCE_ID qa_mail_instance_id; }
+hostname_() { tf_out HOSTNAME qa_mail_hostname; }
+secret_arn() { tf_out SECRET_ARN qa_mail_secret_arn; }
+
+# ssm_run INSTANCE COMMAND: run one shell command on the host, print its stdout.
+# Returns nonzero on failure so callers choose: start dies, heartbeat retries,
+# stop still stops the instance.
+ssm_run() {
+  local id="$1" cmd="$2" dir="dist/qa-mail" cid status payload
+  mkdir -p "$dir"
+  # One payload file per call: the heartbeat runs beside start, status and stop.
+  payload="$(mktemp "$dir/ssm.XXXXXX")"
+  ruby -rjson -e 'puts JSON.generate({"commands" => [ARGV[0]]})' "$cmd" > "$payload"
+  cid="$(aws_ ssm send-command --instance-ids "$id" --document-name AWS-RunShellScript \
+    --parameters "file://$payload" --query Command.CommandId --output text | tr -d '\r')"
+  rm -f "$payload"
+  local i=0
+  while :; do
+    status="$(aws_ ssm get-command-invocation --command-id "$cid" --instance-id "$id" --query Status --output text 2>/dev/null | tr -d '\r' || true)"
+    case "$status" in
+      Success) break ;;
+      Failed|Cancelled|TimedOut|Cancelling)
+        aws_ ssm get-command-invocation --command-id "$cid" --instance-id "$id" --query StandardErrorContent --output text >&2 || true
+        echo "qa-mail: SSM command $status" >&2; return 1 ;;
+    esac
+    i=$((i + 1)); [[ $i -lt 300 ]] || { echo "qa-mail: SSM command did not finish" >&2; return 1; }
+    sleep 2
+  done
+  aws_ ssm get-command-invocation --command-id "$cid" --instance-id "$id" --query StandardOutputContent --output text | tr -d '\r'
+}
+
+wait_ssm_online() {
+  local id="$1" i=0
+  until [[ "$(aws_ ssm describe-instance-information --filters "Key=InstanceIds,Values=$id" --query 'InstanceInformationList[0].PingStatus' --output text | tr -d '\r')" == Online ]]; do
+    i=$((i + 1)); [[ $i -lt 90 ]] || die "instance $id never came online in SSM"
+    sleep 5
+  done
+}
+
+public_ip() {
+  aws_ ec2 describe-instances --instance-ids "$1" --query 'Reservations[0].Instances[0].PublicIpAddress' --output text | tr -d '\r'
+}
+state() {
+  aws_ ec2 describe-instances --instance-ids "$1" --query 'Reservations[0].Instances[0].State.Name' --output text | tr -d '\r'
+}
+
+# pack: write dist/qa-mail/tree.tgz and print its tree digest.
+# shellcheck disable=SC1091
+. "$repo/deploy/qa-mail/host/digest.sh"
+pack() {
+  mkdir -p dist/qa-mail
+  local files
+  files="$(qa_mail_files deploy/qa-mail)"
+  # shellcheck disable=SC2086
+  COPYFILE_DISABLE=1 tar -czf dist/qa-mail/tree.tgz -C deploy/qa-mail $files
+  qa_mail_digest deploy/qa-mail
+}
+
+reconcile() {
+  local id digest b64
+  id="$(instance_id)"
+  digest="$(pack)"
+  b64="$(base64 < dist/qa-mail/tree.tgz | tr -d '\n')"
+  [[ ${#b64} -lt 40000 ]] || die "deploy/qa-mail is ${#b64} bytes encoded; SSM parameters stop at 48 KB"
+  ssm_run "$id" "set -euo pipefail
+d=\$(mktemp -d)
+trap 'rm -rf \$d' EXIT
+echo '$b64' | base64 -d > \$d/in.tgz
+mkdir \$d/tree && tar -xzf \$d/in.tgz -C \$d/tree
+bash \$d/tree/host/reconcile.sh $digest \$d/tree" || die "reconcile failed"
+}
+
+touch_() {
+  if [[ -n "${QA_MAIL_TOUCH_CMD:-}" ]]; then "$QA_MAIL_TOUCH_CMD"; return; fi
+  ssm_run "$(instance_id)" 'touch /var/lib/qa-mail/last-activity' >/dev/null
+}
+
+# net_check: inside a throwaway container, wait until the zone's authoritative
+# name server answers with the instance's current IP, then verify TLS on 587
+# (STARTTLS) and 993 against the certificate chain and the host name.
+net_check() {
+  local host="$1" ip="$2"
+  docker run --rm -e HOST="$host" -e IP="$ip" -e NS="${QA_MAIL_NS:-}" -e WAIT="$WAIT_SECONDS" "$NET_IMAGE" sh -c '
+    set -eu
+    apk add -q --no-cache bind-tools openssl ca-certificates >/dev/null
+    domain="${HOST#*.}"
+    end=$(( $(date +%s) + WAIT ))
+    ns="$NS"
+    until [ -n "$ns" ] || ns="$(dig +short NS "$domain" | head -1)"; [ -n "$ns" ]; do
+      [ "$(date +%s)" -lt "$end" ] || { echo "no name server for $domain" >&2; exit 1; }; sleep 3
+    done
+    until [ "$(dig +short A "$HOST" "@$ns" | head -1)" = "$IP" ]; do
+      [ "$(date +%s)" -lt "$end" ] || { echo "$HOST does not resolve to $IP at $ns" >&2; exit 1; }; sleep 3
+    done
+    echo "dns: $HOST -> $IP at $ns"
+    for port in 587 993; do
+      mode=""; [ "$port" = 587 ] && mode="-starttls smtp"
+      until echo | openssl s_client -connect "$IP:$port" $mode -servername "$HOST" -verify_hostname "$HOST" -verify_return_error -brief 2>&1 | grep -q "Verification: OK"; do
+        [ "$(date +%s)" -lt "$end" ] || { echo "no verified TLS on $port" >&2; exit 1; }; sleep 3
+      done
+      echo "tls: verified on $port"
+    done'
+}
+
+start() {
+  local id host arn ip
+  id="$(instance_id)"; host="$(hostname_)"; arn="$(secret_arn)"
+  if [[ "$(state "$id")" != running ]]; then
+    aws_ ec2 start-instances --instance-ids "$id" >/dev/null
+    aws_ ec2 wait instance-running --instance-ids "$id"
+  fi
+  wait_ssm_online "$id"
+  # SSM comes up before first-boot user data finishes; wait for it, and for the
+  # unit the reconcile and ensure steps depend on.
+  ssm_run "$id" 'cloud-init status --wait >/dev/null 2>&1 || true; test -e /etc/systemd/system/qa-mail-idle.timer' >/dev/null \
+    || die "first-boot provisioning did not complete (see /var/log/qa-mail-firstboot.log on the host)"
+  reconcile
+  ssm_run "$id" "AWS_DEFAULT_REGION=\$(curl -fsS -H \"X-aws-ec2-metadata-token: \$(curl -fsS -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 60')\" http://169.254.169.254/latest/meta-data/placement/region) bash /opt/qa-mail/host/ensure.sh '$arn' '$host'" || die "ensure failed"
+  ip="$(public_ip "$id")"
+  net_check "$host" "$ip"
+  echo "qa-mail: up at $host ($ip); idle stop in 30 minutes without a touch"
+}
+
+stop() {
+  local id
+  id="$(instance_id)"
+  if [[ "$(state "$id")" == running ]]; then
+    ssm_run "$id" 'systemctl stop qa-mail-dns' >/dev/null 2>&1 || echo "qa-mail: could not delete the A record over SSM; the next boot reconciles it" >&2
+  fi
+  aws_ ec2 stop-instances --instance-ids "$id" >/dev/null
+  aws_ ec2 wait instance-stopped --instance-ids "$id"
+  echo "qa-mail: stopped"
+}
+
+status() {
+  local id host st
+  id="$(instance_id)"; host="$(hostname_)"; st="$(state "$id")"
+  echo "instance: $id $st"
+  echo "host:     $host"
+  local a
+  a="$(docker run --rm "$NET_IMAGE" sh -c "apk add -q --no-cache bind-tools >/dev/null; dig +short A $host @\$(dig +short NS ${host#*.} | head -1) | head -1")"
+  echo "a record: ${a:-none}"
+  if [[ "$st" == running ]]; then
+    ssm_run "$id" 'echo "digest:   $(cat /opt/qa-mail/VERSION 2>/dev/null || echo none)"; echo "idle age: $(( ($(date +%s) - $(stat -c %Y /var/lib/qa-mail/last-activity)) / 60 )) min"'
+  fi
+}
+
+# ppid_of PID: parent pid, portable across procps, BSD and busybox ps.
+ppid_of() { ps -o pid= -o ppid= | awk -v p="$1" '$1 == p { print $2 }'; }
+
+heartbeat() {
+  local owner="" max_hours=4
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --owner-pid) owner="${2:-}"; shift 2 ;;
+      --max-hours) max_hours="${2:-}"; shift 2 ;;
+      *) die "heartbeat: unknown argument $1" ;;
+    esac
+  done
+  [[ "$owner" =~ ^[0-9]+$ ]] || die "heartbeat: --owner-pid <pid> is required"
+  [[ "$max_hours" =~ ^[0-9]+$ ]] || die "heartbeat: --max-hours must be a whole number"
+  mkdir -p "$RUN_DIR"
+  echo $$ > "$RUN_DIR/heartbeat.pid"
+  local parent started last now
+  parent="$(ppid_of $$)"
+  started="$(date +%s)"; last=0
+  while :; do
+    now="$(date +%s)"
+    kill -0 "$owner" 2>/dev/null || { echo "qa-mail heartbeat: owner $owner is gone" >&2; return 0; }
+    # A killed owner leaves us re-parented (to 1, or to a subreaper).
+    [[ "$(ppid_of $$)" == "$parent" ]] || { echo "qa-mail heartbeat: orphaned" >&2; return 0; }
+    (( now - started < max_hours * HOUR_SECONDS )) || { echo "qa-mail heartbeat: reached --max-hours $max_hours" >&2; return 0; }
+    if (( now - last >= INTERVAL )); then
+      touch_ || echo "qa-mail heartbeat: touch failed, will retry" >&2
+      last="$now"
+    fi
+    sleep 1
+  done
+}
+
+cmd="${1:-}"; shift || true
+case "$cmd" in
+  start) start ;;
+  reconcile) reconcile ;;
+  touch) touch_ ;;
+  heartbeat) heartbeat "$@" ;;
+  stop) stop ;;
+  status) status ;;
+  creds) secret_arn; echo ;;
+  *) sed -n '2,19p' "${BASH_SOURCE[0]}" >&2; exit 2 ;;
+esac

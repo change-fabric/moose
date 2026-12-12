@@ -24,3 +24,21 @@ apply. The host starts on first apply and runs the first-boot user data only.
 | 9. Idle stop | instance stops after 30 idle minutes; A record removed | not run |
 
 Record one block per run: date, account (redacted), and the result of each step.
+
+## Phase 9: host lifecycle (`make qa-mail-start`, `-stop`, `-status`)
+
+Status: NOT RUN against AWS. No QA account was available. CI proves the pieces
+that need no account (`make qa-mail-host-test`): the idle rule with a fake
+clock, the reconcile digest behavior (unchanged does nothing, a `maddy.conf`
+change restarts once, a rerun does not), and the heartbeat under SIGTERM,
+SIGKILL and `--max-hours`. These rows need a QA account and stay `not run`.
+
+| Step | Expected | Result |
+| --- | --- | --- |
+| 1. `make qa-mail-start` on a fresh host | credentials generated on the host into the secret, certificate issued, DNS matches the instance, verified TLS on 587 and 993, all before any login | not run |
+| 2. Change a marker comment in `deploy/qa-mail/maddy.conf`, `make qa-mail-start` | `scripts/qa-mail status` shows the new digest; the maddy container restarted | not run |
+| 3. `make qa-mail-start` again, no change | same digest; no restart | not run |
+| 4. Kill `qa-run` with SIGTERM mid-run | touches stop; instance stops within 31 minutes; A record removed; public IP released | not run |
+| 5. Same with SIGKILL | same | not run |
+| 6. Restart after a stop | DNS points at the new IP; round trip passes | not run |
+| 7. Unauthenticated connects to 587 in a loop for 35 minutes from a container | the instance still stops | not run |
