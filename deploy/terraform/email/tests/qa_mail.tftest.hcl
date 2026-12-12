@@ -83,6 +83,10 @@ run "enabled_instance_shape" {
     condition     = aws_instance.qa_mail[0].root_block_device[0].encrypted == true && aws_instance.qa_mail[0].root_block_device[0].volume_size == 8 && aws_instance.qa_mail[0].root_block_device[0].volume_type == "gp3"
     error_message = "encrypted 8 GiB gp3 root volume"
   }
+  assert {
+    condition     = var.qa_mail_enabled && strcontains(file("qa_mail_user_data.sh.tftpl"), "josepy==1.15.0 pyOpenSSL==24.2.1 cryptography==43.0.3")
+    error_message = "certbot dependencies must stay pinned (an unpinned pyOpenSSL broke the first start)"
+  }
 }
 
 run "enabled_network_exposure" {

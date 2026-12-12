@@ -24,8 +24,10 @@ echo "0c4591cf3b1ed039adcd803dbbeddf757375fc08c11245b0154135f838495a2f  /usr/loc
 chmod 0755 /usr/local/lib/docker/cli-plugins/docker-compose
 
 # certbot with the dns-route53 plugin on the host, not in the mail container.
+# certbot 3.3.0 imports josepy 1.x, which needs pyOpenSSL X509Req; the unpinned
+# pyOpenSSL 26 removed it and certbot crashed on the first start. Keep these three pinned.
 python3 -m venv /opt/certbot
-/opt/certbot/bin/pip install --no-cache-dir certbot==3.3.0 certbot-dns-route53==3.3.0
+/opt/certbot/bin/pip install --no-cache-dir certbot==3.3.0 certbot-dns-route53==3.3.0 josepy==1.15.0 pyOpenSSL==24.2.1 cryptography==43.0.3
 
 # The repo's deploy/qa-mail files, rendered in by Terraform (no git clone).
 install -d -m 0755 /opt/qa-mail /var/lib/qa-mail /var/lib/qa-mail/tls
