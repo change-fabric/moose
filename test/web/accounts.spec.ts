@@ -129,8 +129,8 @@ test.describe("accounts: provider states", () => {
     }
     await expect(ms).toHaveCount(2);
     const work = page.locator('[data-account="acct-ms-work"]');
-    await work.getByRole("button", { name: /pat@contoso\.example/ }).click();
-    const wp = page.getByRole("region", { name: "pat@contoso.example details" });
+    await work.getByRole("button", { name: /owner@contoso\.example/ }).click();
+    const wp = page.getByRole("region", { name: "owner@contoso.example details" });
     // ReadOnly send: the Send capability explains it cannot send.
     await expect(wp.locator('[data-state="read_only"]')).toHaveCount(1);
     await expect(wp.getByText(/read-only|read only/i).first()).toBeVisible();
@@ -139,8 +139,8 @@ test.describe("accounts: provider states", () => {
     await expect(wp.getByText(/admin/i).first()).toBeVisible();
 
     const personal = page.locator('[data-account="acct-ms-personal"]');
-    await personal.getByRole("button", { name: /pat@outlook\.example/ }).click();
-    const pp = page.getByRole("region", { name: "pat@outlook.example details" });
+    await personal.getByRole("button", { name: /owner@outlook\.example/ }).click();
+    const pp = page.getByRole("region", { name: "owner@outlook.example details" });
     await expect(pp.getByText(/personal/i).first()).toBeVisible();
   });
 });

@@ -45,10 +45,10 @@ func (m *Microsoft) Profile(context.Context, *oauth2.Token) (connect.Profile, er
 var ReadOnlyCaps = provider.Capabilities{ReadOnly: true}
 
 // GoogleOnly is a Registry configured as a Google-only deployment.
-func GoogleOnly() *connect.Registry { return connect.NewRegistry(Google("pat@example.com")) }
+func GoogleOnly() *connect.Registry { return connect.NewRegistry(Google("owner@example.com")) }
 
 // WithMicrosoft is a Registry configured as email.microsoft.enabled: Google and
 // Microsoft both registered.
 func WithMicrosoft() *connect.Registry {
-	return connect.NewRegistry(Google("pat@example.com"), NewMicrosoft(connect.Profile{Address: "pat@contoso.example", ProviderUID: "11111111-aaaa-bbbb-cccc-222222222222.33333333-dddd-eeee-ffff-444444444444"}))
+	return connect.NewRegistry(Google("owner@example.com"), NewMicrosoft(connect.Profile{Address: "owner@contoso.example", ProviderUID: "11111111-aaaa-bbbb-cccc-222222222222.33333333-dddd-eeee-ffff-444444444444"}))
 }

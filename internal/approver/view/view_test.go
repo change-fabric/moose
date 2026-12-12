@@ -84,7 +84,7 @@ func (f *fake) add(id, kind string, a acct, payload any, pv api.Preview, status 
 		panic(err)
 	}
 	r := store.Request{
-		ID: id, Owner: "pat", Kind: kind, AccountID: a.ID, FromAddress: a.Addr, PayloadSHA256: api.SHA256(canon),
+		ID: id, Owner: "owner", Kind: kind, AccountID: a.ID, FromAddress: a.Addr, PayloadSHA256: api.SHA256(canon),
 		Payload: canon, Status: status, Created: now.Add(-10 * time.Minute), Expires: now.Add(time.Hour),
 	}
 	f.reqs[id] = r
@@ -115,7 +115,7 @@ func (f *fake) mail(id string, a acct, o mailOpts) store.Request {
 	}
 	all := append(append(append([]string{}, o.To...), o.Cc...), o.Bcc...)
 	return f.add(id, api.KindEmailSend, a, api.EmailSendPayload{
-		Owner: "pat", AccountID: a.ID, FromAddress: a.Addr, DraftID: o.Draft, RFC822SHA256: sum(o.Draft + o.Body),
+		Owner: "owner", AccountID: a.ID, FromAddress: a.Addr, DraftID: o.Draft, RFC822SHA256: sum(o.Draft + o.Body),
 		Recipients: all, SoftFlags: o.Flags, TrustChanges: o.Trust,
 	}, api.Preview{
 		Siblings: o.Siblings, LastSent: o.Last, SemanticMatch: o.Semantic,
@@ -180,7 +180,7 @@ func cases() []goldenCase {
 		{"calendar-invite", func(f *fake) store.Request {
 			ev := calEvent("Kickoff", "Agenda:\n- scope\n- dates", "alice@example.com", "bob@elsewhere.example")
 			p := api.CalendarInvitePayload{
-				Owner: "pat", AccountID: work.ID, FromAddress: work.Addr, Operation: api.CalOpCreate, OrganizerRole: api.CalRoleOrganizer,
+				Owner: "owner", AccountID: work.ID, FromAddress: work.Addr, Operation: api.CalOpCreate, OrganizerRole: api.CalRoleOrganizer,
 				Target: api.CalTarget{CalendarID: "cal-primary"}, Proposed: ev, SnapshotSHA256: sum("snap"),
 			}
 			p.Recipients = api.RecipientsFor(work.Addr, api.CalOpCreate, nil, ev)
@@ -188,16 +188,16 @@ func cases() []goldenCase {
 		}},
 		{"enable-send", func(f *fake) store.Request {
 			return f.add("apr_enable", api.KindAccountSendEnable, personal,
-				api.SendEnablePayload{Owner: "pat", AccountID: personal.ID, FromAddress: personal.Addr}, api.Preview{Action: "Enable sending"}, store.StatusPending)
+				api.SendEnablePayload{Owner: "owner", AccountID: personal.ID, FromAddress: personal.Addr}, api.Preview{Action: "Enable sending"}, store.StatusPending)
 		}},
 		{"trust-contact", func(f *fake) store.Request {
 			return f.add("apr_trust", api.KindContactTrustBatch, work,
-				api.ContactTrustPayload{Owner: "pat", AccountID: work.ID, Changes: []api.TrustChange{{Address: "bob@elsewhere.example", To: "trusted"}}},
+				api.ContactTrustPayload{Owner: "owner", AccountID: work.ID, Changes: []api.TrustChange{{Address: "bob@elsewhere.example", To: "trusted"}}},
 				api.Preview{Action: "Trust contacts"}, store.StatusPending)
 		}},
 		{"dashboard-session", func(f *fake) store.Request {
 			return f.add("apr_dash", api.KindDashboardSession, acct{},
-				api.DashboardSessionPayload{Owner: "pat", ClientID: "moose-dashboard", ClientName: "moose dashboard", RedirectURIHost: "moose.example.org", TxnHash: sum("txn")},
+				api.DashboardSessionPayload{Owner: "owner", ClientID: "moose-dashboard", ClientName: "moose dashboard", RedirectURIHost: "moose.example.org", TxnHash: sum("txn")},
 				api.Preview{}, store.StatusPending)
 		}},
 		{"batch", func(f *fake) store.Request {
@@ -207,7 +207,7 @@ func cases() []goldenCase {
 				items = append(items, api.BatchItem{RequestID: c.ID, PayloadSHA256: c.PayloadSHA256})
 			}
 			return f.add("apr_batch", api.KindEmailSendBatch, work,
-				api.BatchPayload{Owner: "pat", AccountID: work.ID, FromAddress: work.Addr, Items: items}, api.Preview{}, store.StatusPending)
+				api.BatchPayload{Owner: "owner", AccountID: work.ID, FromAddress: work.Addr, Items: items}, api.Preview{}, store.StatusPending)
 		}},
 		{"expired", func(f *fake) store.Request {
 			r := f.mail("apr_expired", work, mailOpts{})

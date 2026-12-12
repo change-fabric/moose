@@ -82,7 +82,7 @@ func TestLocalConnectServesBehindASession(t *testing.T) {
 
 func TestDevIdentitySignsTheConnectPageIn(t *testing.T) {
 	cfg := devConfig(t)
-	cfg.DevIdentity = "pat"
+	cfg.DevIdentity = "owner"
 	w, err := buildConnect(context.Background(), cfg, quiet, noAWS)
 	if err != nil {
 		t.Fatal(err)
@@ -186,7 +186,7 @@ func oauthConfig(t *testing.T) config.Config {
 		t.Fatal(err)
 	}
 	cfg := devConfig(t)
-	cfg.Email.Owner, cfg.Email.RPID, cfg.Email.ReceiptPublicKey = "pat", "localhost", string(pub)
+	cfg.Email.Owner, cfg.Email.RPID, cfg.Email.ReceiptPublicKey = "owner", "localhost", string(pub)
 	cfg.Email.ApproverSecret = strings.Repeat("s", 32)
 	return cfg
 }
@@ -270,10 +270,10 @@ func TestCalendarResourceAndGrantButtonFollowTheFlag(t *testing.T) {
 		t.Fatalf("resources with calendar on = %+v", got)
 	}
 
-	cfg.DevIdentity = "pat"
+	cfg.DevIdentity = "owner"
 	page := func(enabled bool) string {
 		c := devConfig(t)
-		c.DevIdentity = "pat"
+		c.DevIdentity = "owner"
 		c.Email.Calendar.Enabled = enabled
 		w, err := buildConnect(context.Background(), c, quiet, noAWS)
 		if err != nil {
@@ -298,7 +298,7 @@ func TestCalendarResourceAndGrantButtonFollowTheFlag(t *testing.T) {
 // A standalone moose-email serves the shell it hands out, assets included.
 func TestStandaloneServesShellAssets(t *testing.T) {
 	cfg := devConfig(t)
-	cfg.DevIdentity = "pat"
+	cfg.DevIdentity = "owner"
 	w, err := buildConnect(context.Background(), cfg, quiet, noAWS)
 	if err != nil {
 		t.Fatal(err)

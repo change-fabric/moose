@@ -7,7 +7,7 @@
   "title": "Denied",
   "heading": "Denied",
   "message": "This request was denied. Nothing was sent or changed.",
-  "payload_sha256": "2a72258383caf5f696411268e5d0f636a04d080a5c86f05df5e2c13b03aaab76",
+  "payload_sha256": "2ed4a13152b10aac7ba8d1c87a3c7506c128b78fec9bc78c73195e4f369a490f",
   "needs_from": true,
   "requires_ack": false
 }

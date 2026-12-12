@@ -43,7 +43,7 @@ func newRig(t *testing.T) *rig {
 	t.Cleanup(func() { st.Close() })
 	now := time.Now().UTC()
 	ap := flowtest.New()
-	acct := store.Account{Owner: "pat", ID: "acc_one", Provider: store.ProviderGoogle, ProviderUID: "me@example.com", Address: "me@example.com",
+	acct := store.Account{Owner: "owner", ID: "acc_one", Provider: store.ProviderGoogle, ProviderUID: "me@example.com", Address: "me@example.com",
 		Nickname: "Me", Status: store.StatusOK, SendEnabled: true, HourlyCap: 10, Created: now, Updated: now,
 		Services: map[string]store.ServiceGrant{store.ServiceCalendar: {Scopes: []string{
 			"https://www.googleapis.com/auth/calendar.events", "https://www.googleapis.com/auth/calendar.readonly"}, GrantedAt: now}}}

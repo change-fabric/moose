@@ -205,7 +205,7 @@ func TestAttendeeOnlyEventsAreRejectedBeforeARequestExists(t *testing.T) {
 
 func TestAttendeeWritesStayInvitesNotEnabledWhenTheAccountOrServerIsNotReady(t *testing.T) {
 	r := newInviteRig(t)
-	if err := r.st.UpdateAccount(context.Background(), "pat", "acc_full", store.AccountPatch{InviteEnabled: store.Ptr(false)}); err != nil {
+	if err := r.st.UpdateAccount(context.Background(), "owner", "acc_full", store.AccountPatch{InviteEnabled: store.Ptr(false)}); err != nil {
 		t.Fatal(err)
 	}
 	_, errText := run[tools.WriteOut](t, r.d, tools.ToolCreateEvent, create("attendees", attendeesArg("bob@other.example")))
@@ -264,7 +264,7 @@ func TestInviteStatusOfSomeoneElsesRequestIsNotFound(t *testing.T) {
 
 func TestEnableInvitesNeedsAPasskeyApprovalAndDisablingIsDirect(t *testing.T) {
 	r := newInviteRig(t)
-	if err := r.st.UpdateAccount(context.Background(), "pat", "acc_full", store.AccountPatch{InviteEnabled: store.Ptr(false)}); err != nil {
+	if err := r.st.UpdateAccount(context.Background(), "owner", "acc_full", store.AccountPatch{InviteEnabled: store.Ptr(false)}); err != nil {
 		t.Fatal(err)
 	}
 	args := map[string]any{"account": "full@example.com", "from_address": "full@example.com", "enable": true}
@@ -279,7 +279,7 @@ func TestEnableInvitesNeedsAPasskeyApprovalAndDisablingIsDirect(t *testing.T) {
 		t.Errorf("kind = %s", kind)
 	}
 	// Still off until the owner approves.
-	if a, _ := r.st.GetAccount(context.Background(), "pat", "acc_full"); a.InviteEnabled {
+	if a, _ := r.st.GetAccount(context.Background(), "owner", "acc_full"); a.InviteEnabled {
 		t.Fatal("invites were enabled without an approval")
 	}
 	r.ap.Approve(out.RequestID)
@@ -296,7 +296,7 @@ func TestEnableInvitesNeedsAPasskeyApprovalAndDisablingIsDirect(t *testing.T) {
 	if errText != "" || off.Status != "disabled" || off.InviteEnabled {
 		t.Fatalf("disable = %+v %q", off, errText)
 	}
-	if a, _ := r.st.GetAccount(context.Background(), "pat", "acc_full"); a.InviteEnabled {
+	if a, _ := r.st.GetAccount(context.Background(), "owner", "acc_full"); a.InviteEnabled {
 		t.Fatal("disable did not turn invites off")
 	}
 	// After a disable the used approval does nothing, and a write is refused again.
@@ -308,7 +308,7 @@ func TestEnableInvitesNeedsAPasskeyApprovalAndDisablingIsDirect(t *testing.T) {
 
 func TestEnableInvitesRefusals(t *testing.T) {
 	r := newInviteRig(t)
-	if err := r.st.UpdateAccount(context.Background(), "pat", "acc_full", store.AccountPatch{InviteEnabled: store.Ptr(false)}); err != nil {
+	if err := r.st.UpdateAccount(context.Background(), "owner", "acc_full", store.AccountPatch{InviteEnabled: store.Ptr(false)}); err != nil {
 		t.Fatal(err)
 	}
 	cases := map[string]struct {

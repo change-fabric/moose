@@ -42,7 +42,7 @@ func devConfig(t *testing.T) config.Config {
 	return config.Config{
 		Env: config.EnvDev, Store: config.Store{Kind: config.StoreSQLite, SQLitePath: filepath.Join(t.TempDir(), "approver.db")},
 		Approver: &config.Approver{
-			RPID: "moose.example.org", Origin: "https://moose.example.org", Owner: "pat",
+			RPID: "moose.example.org", Origin: "https://moose.example.org", Owner: "owner",
 			DevKey: devKey, HMACSecret: hmacSecret,
 		},
 	}
@@ -130,7 +130,7 @@ func TestEnrollCommandPrintsASingleUseLinkThatRegistersAPasskey(t *testing.T) {
 	if rec := do(http.MethodPost, path+"/finish", a.Register(&creation)); rec.Code != 200 {
 		t.Fatalf("finish: %d %s", rec.Code, rec.Body)
 	}
-	if ok, _ := w.wa.HasCredentials(context.Background(), "pat"); !ok {
+	if ok, _ := w.wa.HasCredentials(context.Background(), "owner"); !ok {
 		t.Fatal("no passkey stored")
 	}
 	if rec := do(http.MethodGet, path, nil); rec.Code != http.StatusNotFound {
@@ -160,7 +160,7 @@ func TestSweepCommandExpiresOverdueRequests(t *testing.T) {
 	ctx := context.Background()
 	past := time.Now().Add(-time.Hour)
 	_, _, err := w.store.CreateRequest(ctx, store.Request{
-		ID: "apr_old", Owner: "pat", Kind: api.KindAccountSendEnable, IdempotencyKey: "k", PayloadSHA256: "s", Payload: json.RawMessage(`{}`),
+		ID: "apr_old", Owner: "owner", Kind: api.KindAccountSendEnable, IdempotencyKey: "k", PayloadSHA256: "s", Payload: json.RawMessage(`{}`),
 		Created: past, Expires: past.Add(store.RequestLifetime),
 	}, []byte(`{"x":1}`))
 	if err != nil {
@@ -190,7 +190,7 @@ func TestLambdaHandlerRunsTheSweepOnScheduledEvents(t *testing.T) {
 	ctx := context.Background()
 	past := time.Now().Add(-time.Hour)
 	_, _, _ = w.store.CreateRequest(ctx, store.Request{
-		ID: "apr_old", Owner: "pat", Kind: api.KindAccountSendEnable, IdempotencyKey: "k", PayloadSHA256: "s", Payload: json.RawMessage(`{}`),
+		ID: "apr_old", Owner: "owner", Kind: api.KindAccountSendEnable, IdempotencyKey: "k", PayloadSHA256: "s", Payload: json.RawMessage(`{}`),
 		Created: past, Expires: past.Add(store.RequestLifetime),
 	}, []byte(`{}`))
 	h := lambdaHandler(w, w.handler(), slog.New(slog.NewTextHandler(io.Discard, nil)))

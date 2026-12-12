@@ -14,7 +14,7 @@ const open = (address: string) => {
 describe("microsoft enabled", () => {
   it("shows ReadOnly send honestly, with no way to enable it", async () => {
     await renderAccounts(MICROSOFT_ENABLED);
-    const region = open("pat@contoso.example");
+    const region = open("owner@contoso.example");
     const send = within(region).getByRole("heading", { name: "Send email" }).closest("li") as HTMLElement;
     expect(within(send).getByText("Read only")).toBeTruthy();
     expect(within(send).queryByRole("button")).toBeNull();
@@ -24,11 +24,11 @@ describe("microsoft enabled", () => {
 
   it("tells a work or school tenant from a personal account", async () => {
     await renderAccounts(MICROSOFT_ENABLED);
-    expect(within(open("pat@contoso.example")).getByText(/Work or school account\./)).toBeTruthy();
-    expect(within(open("pat@outlook.example")).getByText(/Personal account\./)).toBeTruthy();
-    expect(within(screen.getByRole("region", { name: "pat@outlook.example details" })).queryByText(/Work or school account\./)).toBeNull();
+    expect(within(open("owner@contoso.example")).getByText(/Work or school account\./)).toBeTruthy();
+    expect(within(open("owner@outlook.example")).getByText(/Personal account\./)).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "owner@outlook.example details" })).queryByText(/Work or school account\./)).toBeNull();
     // An ordinary Microsoft account can enable send like any other provider.
-    expect(within(screen.getByRole("region", { name: "pat@outlook.example details" })).getByRole("button", { name: "Enable sending" })).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "owner@outlook.example details" })).getByRole("button", { name: "Enable sending" })).toBeTruthy();
   });
 
   it("explains admin consent in the picker, from the catalog", async () => {
@@ -44,7 +44,7 @@ describe("microsoft enabled", () => {
 
   it("carries no Google wording on a Microsoft account", async () => {
     await renderAccounts(MICROSOFT_ENABLED);
-    for (const a of ["pat@contoso.example", "pat@outlook.example"]) {
+    for (const a of ["owner@contoso.example", "owner@outlook.example"]) {
       const text = open(a).textContent ?? "";
       expect(text).not.toMatch(/google|gmail/i);
     }
@@ -54,7 +54,7 @@ describe("microsoft enabled", () => {
 describe("microsoft off (google-only deployment)", () => {
   it("shows a stored Microsoft account as turned off, with nothing to click", async () => {
     await renderAccounts(GOOGLE_ONLY);
-    const region = open("pat@contoso.example");
+    const region = open("owner@contoso.example");
     expect(within(region).getAllByText("Provider turned off").length).toBeGreaterThan(0);
     expect(within(region).queryByRole("button", { name: /Enable sending|Grant|Reconnect/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Connect" }));

@@ -59,7 +59,7 @@ func TestProposeTrustCollectsEverythingIntoOneRequest(t *testing.T) {
 	}
 	ap := r.approval(p.RequestID)
 	pp, err := api.ParsePayload(api.KindContactTrustBatch, ap.Payload)
-	if err != nil || pp.Trust.AccountID != r.acct.ID || pp.Trust.Owner != "pat" || len(pp.Trust.Changes) != 2 ||
+	if err != nil || pp.Trust.AccountID != r.acct.ID || pp.Trust.Owner != "owner" || len(pp.Trust.Changes) != 2 ||
 		pp.Trust.Changes[0].Address != "a@x.com" || pp.Trust.Changes[1].Address != "b@x.com" || pp.Trust.Changes[0].To != "trusted" {
 		t.Fatalf("payload = %+v, %v", pp.Trust, err)
 	}
@@ -98,7 +98,7 @@ func TestContactsStatusAppliesAnApprovedBatchOnce(t *testing.T) {
 	r := newRig(t, true)
 	p := r.propose("a@x.com", "b@x.com")
 	// Pending first.
-	out, err := r.svc.ContactsStatus(ctx, "pat", p.RequestID)
+	out, err := r.svc.ContactsStatus(ctx, "owner", p.RequestID)
 	if err != nil || out.Status != sendflow.StatusPending || out.ApprovalURL == "" {
 		t.Fatalf("pending: %+v, %v", out, err)
 	}
@@ -106,7 +106,7 @@ func TestContactsStatusAppliesAnApprovedBatchOnce(t *testing.T) {
 		t.Fatal("applied before approval")
 	}
 	r.ap.Approve(p.RequestID)
-	out, err = r.svc.ContactsStatus(ctx, "pat", p.RequestID)
+	out, err = r.svc.ContactsStatus(ctx, "owner", p.RequestID)
 	if err != nil || out.Status != sendflow.ContactsApplied || strings.Join(out.Applied, ",") != "a@x.com,b@x.com" {
 		t.Fatalf("applied: %+v, %v", out, err)
 	}
@@ -127,7 +127,7 @@ func TestContactsStatusAppliesAnApprovedBatchOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	consumes := r.ap.ConsumeCalls
-	again, err := r.svc.ContactsStatus(ctx, "pat", p.RequestID)
+	again, err := r.svc.ContactsStatus(ctx, "owner", p.RequestID)
 	if err != nil || again.Status != sendflow.ContactsApplied || strings.Join(again.Applied, ",") != "a@x.com,b@x.com" {
 		t.Fatalf("replay: %+v, %v", again, err)
 	}
@@ -146,7 +146,7 @@ func TestContactsStatusSkipsAddressesBlockedAfterTheRequest(t *testing.T) {
 	if err := r.st.PutContact(ctx, store.Contact{AccountID: r.acct.ID, Address: "b@x.com", Trust: store.TrustBlocked}); err != nil {
 		t.Fatal(err)
 	}
-	out, err := r.svc.ContactsStatus(ctx, "pat", p.RequestID)
+	out, err := r.svc.ContactsStatus(ctx, "owner", p.RequestID)
 	if err != nil || out.Status != sendflow.ContactsApplied || strings.Join(out.Applied, ",") != "a@x.com" || strings.Join(out.Skipped, ",") != "b@x.com" {
 		t.Fatalf("out = %+v, %v", out, err)
 	}
@@ -159,16 +159,16 @@ func TestContactsStatusDeniedAndExpired(t *testing.T) {
 	r := newRig(t, true)
 	p := r.propose("a@x.com")
 	r.ap.Deny(p.RequestID)
-	out, err := r.svc.ContactsStatus(ctx, "pat", p.RequestID)
+	out, err := r.svc.ContactsStatus(ctx, "owner", p.RequestID)
 	if err != nil || out.Status != "denied" {
 		t.Fatalf("denied: %+v, %v", out, err)
 	}
-	if again, _ := r.svc.ContactsStatus(ctx, "pat", p.RequestID); again.Status != "denied" {
+	if again, _ := r.svc.ContactsStatus(ctx, "owner", p.RequestID); again.Status != "denied" {
 		t.Fatalf("denied again: %+v", again)
 	}
 	q := r.propose("b@x.com")
 	r.clk.Advance(time.Hour)
-	out, err = r.svc.ContactsStatus(ctx, "pat", q.RequestID)
+	out, err = r.svc.ContactsStatus(ctx, "owner", q.RequestID)
 	if err != nil || out.Status != "expired" {
 		t.Fatalf("expired: %+v, %v", out, err)
 	}
@@ -188,7 +188,7 @@ func TestContactsStatusRejectsSubstitutedReceipts(t *testing.T) {
 	exp := now.Add(15 * time.Minute)
 	check := func(label string) {
 		t.Helper()
-		_, err := r.svc.ContactsStatus(ctx, "pat", p.RequestID)
+		_, err := r.svc.ContactsStatus(ctx, "owner", p.RequestID)
 		var e *sendflow.Error
 		if err == nil || !asErr(err, &e) || e.Code != sendflow.CodeReceipt {
 			t.Errorf("%s: err = %v, want receipt_invalid", label, err)
@@ -213,7 +213,7 @@ func TestContactsStatusRejectsSubstitutedReceipts(t *testing.T) {
 	}
 	// The genuine receipt works.
 	r.ap.Tamper(p.RequestID, r.ap.SignFor(p.RequestID, api.KindContactTrustBatch, sha, now, exp))
-	if out, err := r.svc.ContactsStatus(ctx, "pat", p.RequestID); err != nil || out.Status != sendflow.ContactsApplied {
+	if out, err := r.svc.ContactsStatus(ctx, "owner", p.RequestID); err != nil || out.Status != sendflow.ContactsApplied {
 		t.Fatalf("genuine: %+v, %v", out, err)
 	}
 	if r.trustOf(r.acct.ID, "evil@x.com") != store.TrustNew {
@@ -228,7 +228,7 @@ func TestContactsStatusIsPerOwnerAndKind(t *testing.T) {
 	if _, err := r.svc.ContactsStatus(ctx, "mallory", p.RequestID); err == nil || !asErr(err, &e) || e.Code != sendflow.CodeNotFound {
 		t.Errorf("another owner: %v", err)
 	}
-	if _, err := r.svc.ContactsStatus(ctx, "pat", "nope"); err == nil || !asErr(err, &e) || e.Code != sendflow.CodeNotFound {
+	if _, err := r.svc.ContactsStatus(ctx, "owner", "nope"); err == nil || !asErr(err, &e) || e.Code != sendflow.CodeNotFound {
 		t.Errorf("unknown request: %v", err)
 	}
 	a := r.offAccount()
@@ -236,7 +236,7 @@ func TestContactsStatusIsPerOwnerAndKind(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.svc.ContactsStatus(ctx, "pat", en.RequestID); err == nil || !asErr(err, &e) || e.Code != sendflow.CodeNotFound {
+	if _, err := r.svc.ContactsStatus(ctx, "owner", en.RequestID); err == nil || !asErr(err, &e) || e.Code != sendflow.CodeNotFound {
 		t.Errorf("another kind of request: %v", err)
 	}
 }
@@ -246,7 +246,7 @@ func TestContactsStatusApproverDownChangesNothing(t *testing.T) {
 	p := r.propose("a@x.com")
 	r.ap.Approve(p.RequestID)
 	r.ap.Down = true
-	_, err := r.svc.ContactsStatus(ctx, "pat", p.RequestID)
+	_, err := r.svc.ContactsStatus(ctx, "owner", p.RequestID)
 	var e *sendflow.Error
 	if err == nil || !asErr(err, &e) || e.Code != sendflow.CodeApprover {
 		t.Fatalf("err = %v", err)
@@ -255,7 +255,7 @@ func TestContactsStatusApproverDownChangesNothing(t *testing.T) {
 		t.Fatal("changed while the approver was down")
 	}
 	r.ap.Down = false
-	if out, err := r.svc.ContactsStatus(ctx, "pat", p.RequestID); err != nil || out.Status != sendflow.ContactsApplied {
+	if out, err := r.svc.ContactsStatus(ctx, "owner", p.RequestID); err != nil || out.Status != sendflow.ContactsApplied {
 		t.Fatalf("retry: %+v, %v", out, err)
 	}
 }
@@ -266,7 +266,7 @@ func TestContactsStatusConsumeFailureResumes(t *testing.T) {
 	r.ap.Approve(p.RequestID)
 	// The approval service goes away between the apply and the consume.
 	r.svc.Approver = &downAfterStatus{Approver: r.ap}
-	out, err := r.svc.ContactsStatus(ctx, "pat", p.RequestID)
+	out, err := r.svc.ContactsStatus(ctx, "owner", p.RequestID)
 	if err != nil || out.Status != sendflow.ContactsApplied || !strings.Contains(out.Note, "call again") {
 		t.Fatalf("first call: %+v, %v", out, err)
 	}
@@ -277,7 +277,7 @@ func TestContactsStatusConsumeFailureResumes(t *testing.T) {
 		t.Fatal("consume reached the approver")
 	}
 	r.svc.Approver = r.ap
-	out, err = r.svc.ContactsStatus(ctx, "pat", p.RequestID)
+	out, err = r.svc.ContactsStatus(ctx, "owner", p.RequestID)
 	if err != nil || out.Status != sendflow.ContactsApplied || strings.Contains(out.Note, "call again") {
 		t.Fatalf("resume: %+v, %v", out, err)
 	}
@@ -305,7 +305,7 @@ func TestConcurrentContactsStatusAppliesOnce(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			results[i], errs[i] = r.svc.ContactsStatus(ctx, "pat", p.RequestID)
+			results[i], errs[i] = r.svc.ContactsStatus(ctx, "owner", p.RequestID)
 		}()
 	}
 	wg.Wait()
@@ -324,7 +324,7 @@ func TestTrustIsPerAccount(t *testing.T) {
 	two, _ := r.addAccount("acc_two", "two@example.com")
 	p := r.propose("a@x.com")
 	r.ap.Approve(p.RequestID)
-	if _, err := r.svc.ContactsStatus(ctx, "pat", p.RequestID); err != nil {
+	if _, err := r.svc.ContactsStatus(ctx, "owner", p.RequestID); err != nil {
 		t.Fatal(err)
 	}
 	if r.trustOf(r.acct.ID, "a@x.com") != store.TrustTrusted || r.trustOf(two.ID, "a@x.com") != store.TrustNew {
@@ -422,7 +422,7 @@ func TestAPartialFailureAppliesNoChange(t *testing.T) {
 			t.Errorf("race write: %v", err)
 		}
 	}
-	_, err := r.svc.ContactsStatus(ctx, "pat", p.RequestID)
+	_, err := r.svc.ContactsStatus(ctx, "owner", p.RequestID)
 	var e *sendflow.Error
 	if err == nil || !asErr(err, &e) || e.Code != sendflow.CodeInternal {
 		t.Fatalf("err = %v, want an internal refusal", err)
@@ -446,7 +446,7 @@ func TestAPartialFailureAppliesNoChange(t *testing.T) {
 	rb.mu.Lock()
 	rb.always, rb.hit = false, 1
 	rb.mu.Unlock()
-	out, err := r.svc.ContactsStatus(ctx, "pat", p.RequestID)
+	out, err := r.svc.ContactsStatus(ctx, "owner", p.RequestID)
 	if err != nil || out.Status != sendflow.ContactsApplied || len(out.Applied) != 3 {
 		t.Fatalf("retry: %+v, %v", out, err)
 	}
@@ -467,7 +467,7 @@ func TestAContactChangedMidApplyIsReadAgainAndStillBlockWins(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	out, err := r.svc.ContactsStatus(ctx, "pat", p.RequestID)
+	out, err := r.svc.ContactsStatus(ctx, "owner", p.RequestID)
 	if err != nil || out.Status != sendflow.ContactsApplied || strings.Join(out.Applied, ",") != "a@x.com" || strings.Join(out.Skipped, ",") != "b@x.com" {
 		t.Fatalf("out = %+v, %v", out, err)
 	}
@@ -501,13 +501,13 @@ func TestContactsStatusAfterAnotherCallConsumedReportsApplied(t *testing.T) {
 	plain := *r.svc
 	late := &lateLedger{Store: r.svc.Store}
 	late.other = func() {
-		if out, err := plain.ContactsStatus(ctx, "pat", p.RequestID); err != nil || out.Status != sendflow.ContactsApplied {
+		if out, err := plain.ContactsStatus(ctx, "owner", p.RequestID); err != nil || out.Status != sendflow.ContactsApplied {
 			t.Errorf("the other call: %+v, %v", out, err)
 		}
 	}
 	slow := *r.svc
 	slow.Store = late
-	out, err := slow.ContactsStatus(ctx, "pat", p.RequestID)
+	out, err := slow.ContactsStatus(ctx, "owner", p.RequestID)
 	if err != nil || out.Status != sendflow.ContactsApplied || len(out.Applied) != 2 {
 		t.Fatalf("the late call: %+v, %v", out, err)
 	}
@@ -547,13 +547,13 @@ func TestSendStatusAfterAnotherPollSentReportsTheSend(t *testing.T) {
 	late := &lateSend{Store: r.svc.Store}
 	late.other = func() {
 		var err error
-		if first, err = plain.Status(ctx, "pat", id); err != nil {
+		if first, err = plain.Status(ctx, "owner", id); err != nil {
 			t.Errorf("the other poll: %v", err)
 		}
 	}
 	slow := *r.svc
 	slow.Store = late
-	out, err := slow.Status(ctx, "pat", id)
+	out, err := slow.Status(ctx, "owner", id)
 	if err != nil {
 		t.Fatal(err)
 	}

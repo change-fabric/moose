@@ -12,7 +12,7 @@ import (
 
 func (r *rig) account() store.Account {
 	r.t.Helper()
-	a, err := r.st.GetAccount(ctx, "pat", r.acct.ID)
+	a, err := r.st.GetAccount(ctx, "owner", r.acct.ID)
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -34,7 +34,7 @@ func TestEnableNeedsAnApprovedReceiptBoundToThisAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	p, err := api.ParsePayload(api.KindAccountInviteEnable, ap.Payload)
-	if err != nil || p.InviteEnable.AccountID != a.ID || p.InviteEnable.FromAddress != a.Address || p.InviteEnable.Owner != "pat" {
+	if err != nil || p.InviteEnable.AccountID != a.ID || p.InviteEnable.FromAddress != a.Address || p.InviteEnable.Owner != "owner" {
 		t.Fatalf("payload = %+v, %v", p.InviteEnable, err)
 	}
 	if pv := r.ap.Preview(res.RequestID); pv.AccountID != a.ID || pv.FromAddress != a.Address || pv.Nickname == "" || pv.CalendarGranted == nil || !*pv.CalendarGranted {
@@ -146,7 +146,7 @@ func TestDisableIsDirectAndCancelsAnOutstandingEnableRequest(t *testing.T) {
 		t.Fatalf("after a disable: %+v %v", again, err)
 	}
 	// Disabling an enabled account is immediate and needs no approver.
-	must(t, r.st.UpdateAccount(ctx, "pat", r.acct.ID, store.AccountPatch{InviteEnabled: store.Ptr(true)}))
+	must(t, r.st.UpdateAccount(ctx, "owner", r.acct.ID, store.AccountPatch{InviteEnabled: store.Ptr(true)}))
 	r.ap.Down = true
 	if err := r.svc.Disable(ctx, r.account()); err != nil || r.account().InviteEnabled {
 		t.Fatalf("disable with the approver down: %v enabled=%v", err, r.account().InviteEnabled)
@@ -181,7 +181,7 @@ func TestEnableIsRefusedAtApplyWhenTheCalendarGrantWasWithdrawn(t *testing.T) {
 	}
 	r.ap.Approve(res.RequestID)
 	g := map[string]store.ServiceGrant{store.ServiceMail: {Scopes: []string{"gmail.readonly"}, GrantedAt: r.clk.Now()}}
-	must(t, r.st.UpdateAccount(ctx, "pat", r.acct.ID, store.AccountPatch{Services: &g}))
+	must(t, r.st.UpdateAccount(ctx, "owner", r.acct.ID, store.AccountPatch{Services: &g}))
 	_, applied, err := r.svc.ApplyEnable(ctx, a)
 	if applied || err == nil || !strings.Contains(err.Error(), inviteflow.CodeNotGranted) {
 		t.Fatalf("applied=%v err=%v", applied, err)

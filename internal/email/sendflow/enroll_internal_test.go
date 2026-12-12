@@ -69,7 +69,7 @@ func TestEnrollAppliesALegacyRequestOverTheCapInBatches(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	a := store.Account{Owner: "pat", ID: "acc_one", Address: "me@example.com"}
+	a := store.Account{Owner: "owner", ID: "acc_one", Address: "me@example.com"}
 	var pl api.EmailSendPayload
 	for i := range 100 {
 		addr := fmt.Sprintf("u%03d@x.org", i)
@@ -126,7 +126,7 @@ func TestEnrollFallsBackToSplitBatchesWhenOneIsTooLarge(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	a := store.Account{Owner: "pat", ID: "acc_one", Address: "me@example.com"}
+	a := store.Account{Owner: "owner", ID: "acc_one", Address: "me@example.com"}
 	var pl api.EmailSendPayload
 	for i := range 50 {
 		addr := fmt.Sprintf("t%03d@x.org", i)

@@ -295,7 +295,7 @@
     },
     {
       "actions": [],
-      "address": "pat@contoso.example",
+      "address": "owner@contoso.example",
       "attention": false,
       "can_disconnect": true,
       "capabilities": [
@@ -344,7 +344,7 @@
     },
     {
       "actions": [],
-      "address": "pat@outlook.example",
+      "address": "owner@outlook.example",
       "attention": false,
       "can_disconnect": true,
       "capabilities": [

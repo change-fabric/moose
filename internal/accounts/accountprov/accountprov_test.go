@@ -66,12 +66,12 @@ func newFixture(t *testing.T, tokenStatus int, tokenBody string) *fixture {
 	}))
 	t.Cleanup(gmailSrv.Close)
 
-	sealed, err := seal.Seal(ctx, []byte("the-refresh-token"), envelope.Context{Owner: "pat", AccountID: "acc_one"})
+	sealed, err := seal.Seal(ctx, []byte("the-refresh-token"), envelope.Context{Owner: "owner", AccountID: "acc_one"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	f.acct = store.Account{Owner: "pat", ID: "acc_one", Provider: store.ProviderGoogle, ProviderUID: "a@example.com", Address: "a@example.com",
+	f.acct = store.Account{Owner: "owner", ID: "acc_one", Provider: store.ProviderGoogle, ProviderUID: "a@example.com", Address: "a@example.com",
 		Nickname: "A", Status: store.StatusOK, HourlyCap: 10, RefreshToken: sealed, Created: now, Updated: now}
 	if err := st.CreateAccount(ctx, f.acct); err != nil {
 		t.Fatal(err)
@@ -139,7 +139,7 @@ func TestInvalidGrantMovesTheAccountToNeedsReauth(t *testing.T) {
 	if !errors.Is(err, provider.ErrAuth) {
 		t.Fatalf("err = %v, want ErrAuth", err)
 	}
-	got, err := f.st.GetAccount(context.Background(), "pat", "acc_one")
+	got, err := f.st.GetAccount(context.Background(), "owner", "acc_one")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +153,7 @@ func TestOtherRefreshFailuresLeaveTheAccountAlone(t *testing.T) {
 	if _, err := f.src.Token(context.Background(), f.acct); err == nil || errors.Is(err, provider.ErrAuth) {
 		t.Fatalf("err = %v, want a plain refresh error", err)
 	}
-	got, _ := f.st.GetAccount(context.Background(), "pat", "acc_one")
+	got, _ := f.st.GetAccount(context.Background(), "owner", "acc_one")
 	if got.Status != store.StatusOK {
 		t.Fatalf("status = %s", got.Status)
 	}

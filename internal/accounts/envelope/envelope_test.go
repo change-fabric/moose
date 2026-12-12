@@ -56,7 +56,7 @@ func (f *fakeKMS) Decrypt(_ context.Context, in *kms.DecryptInput, _ ...func(*km
 	return &kms.DecryptOutput{Plaintext: bytes.Clone(e.dek)}, nil
 }
 
-var ec = envelope.Context{Owner: "pat", AccountID: "acc_aaaa"}
+var ec = envelope.Context{Owner: "owner", AccountID: "acc_aaaa"}
 
 func sealers(t *testing.T) map[string]envelope.Sealer {
 	t.Helper()
@@ -116,7 +116,7 @@ func TestContextIsRequired(t *testing.T) {
 	ctx := context.Background()
 	for name, s := range sealers(t) {
 		t.Run(name, func(t *testing.T) {
-			for _, bad := range []envelope.Context{{}, {Owner: "pat"}, {AccountID: "acc_aaaa"}} {
+			for _, bad := range []envelope.Context{{}, {Owner: "owner"}, {AccountID: "acc_aaaa"}} {
 				if _, err := s.Seal(ctx, []byte("x"), bad); err == nil {
 					t.Errorf("Seal accepted context %+v", bad)
 				}
@@ -172,7 +172,7 @@ func TestKMSReceivesOwnerAndAccountContextAndFreshKeys(t *testing.T) {
 	if f.generated != 3 {
 		t.Fatalf("GenerateDataKey called %d times for 3 seals, want one data key per blob", f.generated)
 	}
-	want := map[string]string{"owner": "pat", "account_id": "acc_aaaa"}
+	want := map[string]string{"owner": "owner", "account_id": "acc_aaaa"}
 	if !maps.Equal(f.lastCtx, want) {
 		t.Fatalf("encryption context = %v, want exactly %v", f.lastCtx, want)
 	}

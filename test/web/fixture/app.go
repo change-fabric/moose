@@ -36,7 +36,7 @@ import (
 	"github.com/change-fabric/moose/internal/workspace/session"
 )
 
-const owner = "pat"
+const owner = "owner"
 
 // Options pick what a stack is seeded with.
 type Options struct {

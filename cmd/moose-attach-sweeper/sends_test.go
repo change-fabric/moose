@@ -20,7 +20,7 @@ func TestTheLambdaSendSweeperDefersRowsNearTheDeadline(t *testing.T) {
 	}
 	defer st.Close()
 	sent := time.Now().UTC().Add(-time.Hour)
-	if err := st.ClaimSend(ctx, store.SendRow{RequestID: "r1", Owner: "pat", AccountID: "acc_1", Created: sent}, 9); err != nil {
+	if err := st.ClaimSend(ctx, store.SendRow{RequestID: "r1", Owner: "owner", AccountID: "acc_1", Created: sent}, 9); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.AdvanceSend(ctx, "r1", store.SendClaimed, store.SendSent, "m1", sent); err != nil {
@@ -57,19 +57,19 @@ func TestTheLambdaSendSweeperSettlesPostSendWorkWithoutProviders(t *testing.T) {
 	}
 	defer st.Close()
 	now := time.Now().UTC()
-	acct := store.Account{Owner: "pat", ID: "acc_1", Provider: store.ProviderGoogle, ProviderUID: "me@x.org", Address: "me@x.org",
+	acct := store.Account{Owner: "owner", ID: "acc_1", Provider: store.ProviderGoogle, ProviderUID: "me@x.org", Address: "me@x.org",
 		Nickname: "me", Status: store.StatusOK, Created: now, Updated: now}
 	if err := st.CreateAccount(ctx, acct); err != nil {
 		t.Fatal(err)
 	}
 	sent := now.Add(-time.Hour)
-	if err := st.ClaimSend(ctx, store.SendRow{RequestID: "r-sent", Owner: "pat", AccountID: "acc_1", Created: sent}, 9); err != nil {
+	if err := st.ClaimSend(ctx, store.SendRow{RequestID: "r-sent", Owner: "owner", AccountID: "acc_1", Created: sent}, 9); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.AdvanceSend(ctx, "r-sent", store.SendClaimed, store.SendSent, "m1", sent); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.ClaimSend(ctx, store.SendRow{RequestID: "r-staged", Owner: "pat", AccountID: "acc_1", Created: now}, 9); err != nil {
+	if err := st.ClaimSend(ctx, store.SendRow{RequestID: "r-staged", Owner: "owner", AccountID: "acc_1", Created: now}, 9); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.PatchSend(ctx, "r-staged", store.SendClaimed, store.SendClaimed, store.SendPatch{StagingID: "s1"}, now); err != nil {

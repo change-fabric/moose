@@ -52,7 +52,7 @@ func activeProviders(t *testing.T, w *wiring) map[string]bool {
 
 func msConfig(t *testing.T, providers ...string) config.Config {
 	cfg := devConfig(t)
-	cfg.DevIdentity = "pat"
+	cfg.DevIdentity = "owner"
 	cfg.Email.Providers = providers
 	cfg.Email.Microsoft = config.EmailMicrosoft{Enabled: true, ClientID: "ms-id", ClientSecret: "ms-secret"}
 	return cfg
@@ -68,7 +68,7 @@ func TestMicrosoftIsOffByDefault(t *testing.T) {
 		"on, not listed2": func(c *config.Config) { c.Email.Providers = []string{"google"}; c.Email.Microsoft.Enabled = true },
 	} {
 		cfg := devConfig(t)
-		cfg.DevIdentity = "pat"
+		cfg.DevIdentity = "owner"
 		mutate(&cfg)
 		w, err := buildConnect(context.Background(), cfg, quiet, noAWS)
 		if err != nil {
@@ -130,7 +130,7 @@ func TestSwitchedOffProviderAccountsAreHiddenFromTheTools(t *testing.T) {
 		cfg  func(*testing.T) config.Config
 		want string
 	}{
-		{"off", func(t *testing.T) config.Config { c := devConfig(t); c.DevIdentity = "pat"; return c }, store.StatusProviderDisabled},
+		{"off", func(t *testing.T) config.Config { c := devConfig(t); c.DevIdentity = "owner"; return c }, store.StatusProviderDisabled},
 		{"on", func(t *testing.T) config.Config { return msConfig(t, "google", "microsoft") }, store.StatusOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -140,15 +140,15 @@ func TestSwitchedOffProviderAccountsAreHiddenFromTheTools(t *testing.T) {
 			}
 			defer w.store.Close()
 			now := time.Now().UTC()
-			if err := w.store.CreateAccount(ctx, store.Account{Owner: "pat", ID: "acc_ms", Provider: store.ProviderMicrosoft, ProviderUID: "t.o",
+			if err := w.store.CreateAccount(ctx, store.Account{Owner: "owner", ID: "acc_ms", Provider: store.ProviderMicrosoft, ProviderUID: "t.o",
 				Address: "m@contoso.example", Nickname: "ms", Status: store.StatusOK, HourlyCap: 10, RefreshToken: []byte("sealed"), Created: now, Updated: now}); err != nil {
 				t.Fatal(err)
 			}
-			got, err := w.tools.GetAccount(ctx, "pat", "acc_ms")
+			got, err := w.tools.GetAccount(ctx, "owner", "acc_ms")
 			if err != nil || got.Status != tc.want {
 				t.Fatalf("tools see %q (%v), want %q", got.Status, err, tc.want)
 			}
-			raw, _ := w.store.GetAccount(ctx, "pat", "acc_ms")
+			raw, _ := w.store.GetAccount(ctx, "owner", "acc_ms")
 			if raw.Status != store.StatusOK || string(raw.RefreshToken) != "sealed" {
 				t.Fatalf("stored account changed: %+v", raw)
 			}

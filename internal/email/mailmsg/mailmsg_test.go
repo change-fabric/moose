@@ -13,7 +13,7 @@ var at = time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
 
 func TestBuildThenParseRoundTrips(t *testing.T) {
 	raw, err := mailmsg.Build(mailmsg.Message{
-		From: "Pat <pat@example.com>", To: []string{"Ann <ann@example.com>", "bob@example.com"}, Cc: []string{"cy@example.com"},
+		From: "Pat <owner@example.com>", To: []string{"Ann <ann@example.com>", "bob@example.com"}, Cc: []string{"cy@example.com"},
 		Bcc: []string{"dee@example.com"}, Subject: "Café plans", Body: "Hi,\nline two with ünïcode and a very long line " + strings.Repeat("x", 200) + "\n",
 		InReplyTo: "<a@b>", References: "<z@b> <a@b>",
 	}, at)
@@ -24,7 +24,7 @@ func TestBuildThenParseRoundTrips(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.From.Address != "pat@example.com" || p.Subject != "Café plans" || !strings.Contains(p.Body, "ünïcode") ||
+	if p.From.Address != "owner@example.com" || p.Subject != "Café plans" || !strings.Contains(p.Body, "ünïcode") ||
 		p.InReplyTo != "<a@b>" || p.References != "<z@b> <a@b>" {
 		t.Fatalf("parsed = %+v", p)
 	}

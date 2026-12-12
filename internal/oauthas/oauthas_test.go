@@ -252,7 +252,7 @@ func newEnvWith(t *testing.T, resources []oauthas.Resource) *env {
 	mgr.Now = e.clock.Now
 	e.guard = &session.Guard{Manager: mgr, Revocations: session.StoreRevocations{Store: st}, Insecure: true}
 	e.as, err = oauthas.New(oauthas.Deps{
-		Store: hookStore{st, e}, Seal: seal, Approver: e.ap, ReceiptKey: pub, RPID: testRPID, Owner: "pat",
+		Store: hookStore{st, e}, Seal: seal, Approver: e.ap, ReceiptKey: pub, RPID: testRPID, Owner: "owner",
 		BaseURL: e.base, InsecureCookies: true, Now: e.clock.Now, Resources: resources, Guard: e.guard,
 		Log: slog.New(slog.NewTextHandler(lockedWriter{e}, nil)),
 	})
@@ -819,7 +819,7 @@ func TestTokenForAnotherResourceIsRejectedAtMCP(t *testing.T) {
 
 	raw := "mat_minted-for-another-resource"
 	err := e.st.CreateSession(context.Background(), store.Session{
-		Hash: store.HashSecret(raw), Kind: store.SessionAccess, Owner: "pat", ClientID: "c",
+		Hash: store.HashSecret(raw), Kind: store.SessionAccess, Owner: "owner", ClientID: "c",
 		Audience: "https://other.example/mcp", Scope: "mcp", Created: time.Now(), Expires: time.Now().Add(time.Hour),
 	})
 	if err != nil {
@@ -829,21 +829,21 @@ func TestTokenForAnotherResourceIsRejectedAtMCP(t *testing.T) {
 
 	noAud := "mat_no-audience"
 	_ = e.st.CreateSession(context.Background(), store.Session{
-		Hash: store.HashSecret(noAud), Kind: store.SessionAccess, Owner: "pat", Scope: "mcp",
+		Hash: store.HashSecret(noAud), Kind: store.SessionAccess, Owner: "owner", Scope: "mcp",
 		Created: time.Now(), Expires: time.Now().Add(time.Hour),
 	})
 	wantStatus(t, "token with no audience", e.mcpStatus(noAud), 401)
 
 	dash := "dashboard-cookie-value"
 	_ = e.st.CreateSession(context.Background(), store.Session{
-		Hash: store.HashSecret(dash), Kind: store.SessionDashboard, Owner: "pat", Audience: e.base + "/email/mcp",
+		Hash: store.HashSecret(dash), Kind: store.SessionDashboard, Owner: "owner", Audience: e.base + "/email/mcp",
 		Scope: "mcp", Created: time.Now(), Expires: time.Now().Add(time.Hour),
 	})
 	wantStatus(t, "a dashboard session used as a bearer token", e.mcpStatus(dash), 401)
 
 	expired := "mat_expired"
 	_ = e.st.CreateSession(context.Background(), store.Session{
-		Hash: store.HashSecret(expired), Kind: store.SessionAccess, Owner: "pat", Audience: e.base + "/email/mcp",
+		Hash: store.HashSecret(expired), Kind: store.SessionAccess, Owner: "owner", Audience: e.base + "/email/mcp",
 		Scope: "mcp", Created: time.Now().Add(-2 * time.Hour), Expires: time.Now().Add(-time.Hour),
 	})
 	wantStatus(t, "expired token", e.mcpStatus(expired), 401)
@@ -926,7 +926,7 @@ func TestTransactionCookieAttributes(t *testing.T) {
 	clientID := e.register()
 	_, challenge := pkce()
 	secure, err := oauthas.New(oauthas.Deps{
-		Store: e.st, Seal: mustSealer(t), Approver: e.ap, ReceiptKey: mustPub(t, e.ap), RPID: testRPID, Owner: "pat",
+		Store: e.st, Seal: mustSealer(t), Approver: e.ap, ReceiptKey: mustPub(t, e.ap), RPID: testRPID, Owner: "owner",
 		BaseURL: "https://moose.example.org", Now: e.clock.Now,
 	})
 	if err != nil {
@@ -1082,7 +1082,7 @@ func TestConsentPayloadAndPageShowTheClient(t *testing.T) {
 	wantStatus(t, "authorize", res.StatusCode, 200)
 
 	pl := e.ap.payload(t, e.ap.last().id)
-	if pl.Owner != "pat" || pl.ClientID != clientID || pl.RedirectURIHost != "claude.ai" || pl.TxnHash == "" {
+	if pl.Owner != "owner" || pl.ClientID != clientID || pl.RedirectURIHost != "claude.ai" || pl.TxnHash == "" {
 		t.Fatalf("payload = %+v", pl)
 	}
 	if strings.ContainsRune(pl.ClientName, '‮') {

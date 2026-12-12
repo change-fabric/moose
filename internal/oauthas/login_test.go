@@ -73,7 +73,7 @@ func TestDashboardLoginMintsASessionTheConnectPageAccepts(t *testing.T) {
 		t.Fatalf("start = %d", res.StatusCode)
 	}
 	pl := e.ap.payload(t, e.ap.last().id)
-	if pl.ClientID != oauthas.DashboardClientID || pl.Owner != "pat" || pl.ClientName == "" || pl.RedirectURIHost == "" {
+	if pl.ClientID != oauthas.DashboardClientID || pl.Owner != "owner" || pl.ClientName == "" || pl.RedirectURIHost == "" {
 		t.Fatalf("approval payload = %+v", pl)
 	}
 	var handle *http.Cookie
@@ -112,7 +112,7 @@ func TestDashboardLoginMintsASessionTheConnectPageAccepts(t *testing.T) {
 	req.AddCookie(sess)
 	auth := connect.SessionAuth{Guard: e.guard}
 	owner, ok := auth.Owner(req)
-	if !ok || owner != "pat" {
+	if !ok || owner != "owner" {
 		t.Fatalf("SessionAuth = %q, %v", owner, ok)
 	}
 	// It expires after an idle hour.

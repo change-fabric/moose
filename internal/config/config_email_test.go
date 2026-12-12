@@ -88,7 +88,7 @@ func TestEmailConnectRefusalsInProd(t *testing.T) {
 const testPubKeyPEM = "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE\n-----END PUBLIC KEY-----\n"
 
 func oauthSection(extra string) string {
-	return "email: {provider: gmail, base_url: 'https://x.example', kms_key_id: k, owner: pat, rp_id: x.example, receipt_public_key: \"" +
+	return "email: {provider: gmail, base_url: 'https://x.example', kms_key_id: k, owner: owner, rp_id: x.example, receipt_public_key: \"" +
 		strings.ReplaceAll(testPubKeyPEM, "\n", `\n`) + "\"" + extra + "}\n"
 }
 
@@ -116,7 +116,7 @@ func TestEmailOAuthRequirements(t *testing.T) {
 	both := with("MOOSE_EMAIL_APPROVER_SECRET", strings.Repeat("s", 32))
 	both["MOOSE_EMAIL_APPROVER_SECRET_ARN"] = "arn:a"
 	wantErr(t, load(t, oauthSection(""), both).ValidateEmail(), "not both")
-	wantErr(t, load(t, strings.Replace(oauthSection(""), "owner: pat, ", "", 1), with("MOOSE_EMAIL_APPROVER_SECRET_ARN", "arn:a")).ValidateEmail(), "email.owner")
+	wantErr(t, load(t, strings.Replace(oauthSection(""), "owner: owner, ", "", 1), with("MOOSE_EMAIL_APPROVER_SECRET_ARN", "arn:a")).ValidateEmail(), "email.owner")
 	wantErr(t, load(t, strings.Replace(oauthSection(""), "rp_id: x.example, ", "", 1), with("MOOSE_EMAIL_APPROVER_SECRET_ARN", "arn:a")).ValidateEmail(), "email.rp_id")
 	wantErr(t, load(t, strings.Replace(oauthSection(""), "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE", "x", 1), with("MOOSE_EMAIL_APPROVER_SECRET_ARN", "arn:a")).ValidateEmail(), "receipt_public_key")
 	wantErr(t, load(t, oauthSection(", approver_url: 'nope'"), with("MOOSE_EMAIL_APPROVER_SECRET_ARN", "arn:a")).ValidateEmail(), "approver_url")

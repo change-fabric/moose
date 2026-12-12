@@ -23,7 +23,7 @@ var devKey = base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32)))
 func providerConfig(t *testing.T) config.Config {
 	t.Helper()
 	cfg := baseConfig(t)
-	cfg.DevIdentity = "pat"
+	cfg.DevIdentity = "owner"
 	cfg.Email.DevKey = devKey
 	cfg.Email.GoogleClientID, cfg.Email.GoogleClientSecret = "gid", "gsecret"
 	return cfg
@@ -57,7 +57,7 @@ func TestProvidersAreBuiltOnlyWhereStoredCredentialsCanBeOpened(t *testing.T) {
 
 	// No key at all: no providers, and the tools say so rather than failing obscurely.
 	bare := baseConfig(t)
-	bare.DevIdentity = "pat"
+	bare.DevIdentity = "owner"
 	wb, err := buildWiring(ctx, bare, quiet, noAWS)
 	if err != nil {
 		t.Fatal(err)
@@ -151,13 +151,13 @@ func TestListEventsReadsThroughTheStoredCredentialToTheProvider(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sealed, err := seal.Seal(ctx, []byte("the-refresh-token"), envelope.Context{Owner: "pat", AccountID: "acc_g"})
+	sealed, err := seal.Seal(ctx, []byte("the-refresh-token"), envelope.Context{Owner: "owner", AccountID: "acc_g"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
 	err = w.store.CreateAccount(ctx, store.Account{
-		Owner: "pat", ID: "acc_g", Provider: store.ProviderGoogle, ProviderUID: "me@example.com", Address: "me@example.com", Nickname: "Me",
+		Owner: "owner", ID: "acc_g", Provider: store.ProviderGoogle, ProviderUID: "me@example.com", Address: "me@example.com", Nickname: "Me",
 		Status: store.StatusOK, HourlyCap: 10, RefreshToken: sealed, Created: now, Updated: now,
 		Services: map[string]store.ServiceGrant{store.ServiceCalendar: {
 			Scopes:    []string{"https://www.googleapis.com/auth/calendar.events", "https://www.googleapis.com/auth/calendar.readonly"},

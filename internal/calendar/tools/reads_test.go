@@ -30,7 +30,7 @@ type source struct {
 func newSource(t *testing.T, st store.Store) *source {
 	t.Helper()
 	s := &source{byID: map[string]*fake.Provider{}, busyAsked: map[string][]provider.FreeBusyQuery{}}
-	accts, err := st.ListAccounts(context.Background(), "pat")
+	accts, err := st.ListAccounts(context.Background(), "owner")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func deps(t *testing.T) (tools.Deps, *source, store.Store) {
 	st := seed(t)
 	src := newSource(t, st)
 	d := tools.Deps{
-		Store: st, Providers: src, FallbackOwner: "pat", CursorKey: []byte("k-0123456789abcdef0123456789abcd"),
+		Store: st, Providers: src, FallbackOwner: "owner", CursorKey: []byte("k-0123456789abcdef0123456789abcd"),
 		Sleep: func(context.Context, time.Duration) error { return nil },
 	}
 	return d, src, st
@@ -190,7 +190,7 @@ func TestListCalendarsPrimaryFirstAndReportsEveryAccount(t *testing.T) {
 func TestReadToolsFailCleanlyWithoutProvidersOrOwner(t *testing.T) {
 	st := seed(t)
 	for _, name := range []string{tools.ToolListCalendars, tools.ToolListEvents, tools.ToolFreeBusy} {
-		_, errText := run[map[string]any](t, tools.Deps{Store: st, FallbackOwner: "pat"}, name, with(window()))
+		_, errText := run[map[string]any](t, tools.Deps{Store: st, FallbackOwner: "owner"}, name, with(window()))
 		if !strings.Contains(errText, "internal") || !strings.Contains(errText, "not configured") {
 			t.Errorf("%s without providers = %q", name, errText)
 		}

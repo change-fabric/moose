@@ -300,7 +300,7 @@
           "label": "Reconnect with Microsoft"
         }
       ],
-      "address": "pat@contoso.example",
+      "address": "owner@contoso.example",
       "attention": false,
       "can_disconnect": true,
       "capabilities": [
@@ -360,7 +360,7 @@
           "label": "Reconnect with Microsoft"
         }
       ],
-      "address": "pat@outlook.example",
+      "address": "owner@outlook.example",
       "attention": false,
       "can_disconnect": true,
       "capabilities": [

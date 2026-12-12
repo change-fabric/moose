@@ -240,7 +240,7 @@ func TestNewRejectsBadResourceLists(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t)
-			_, err := oauthas.New(oauthas.Deps{Store: e.st, Seal: mustSealer(t), Approver: e.ap, ReceiptKey: mustPub(t, e.ap), RPID: testRPID, Owner: "pat", BaseURL: e.base, Resources: rs})
+			_, err := oauthas.New(oauthas.Deps{Store: e.st, Seal: mustSealer(t), Approver: e.ap, ReceiptKey: mustPub(t, e.ap), RPID: testRPID, Owner: "owner", BaseURL: e.base, Resources: rs})
 			if err == nil {
 				t.Errorf("New accepted %v", rs)
 			}

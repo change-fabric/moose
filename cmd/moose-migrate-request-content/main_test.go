@@ -31,7 +31,7 @@ func TestRunReportsAndFailsOnLegacyContentAfterTheDrain(t *testing.T) {
 	st := store.NewWithClock(b, seal, func() time.Time { return now })
 	legacy := func(id string) {
 		r := store.Request{
-			ID: id, Owner: "pat", Kind: "email-send", IdempotencyKey: "k-" + id, PayloadSHA256: "sha-" + id,
+			ID: id, Owner: "owner", Kind: "email-send", IdempotencyKey: "k-" + id, PayloadSHA256: "sha-" + id,
 			Created: now, Expires: now.Add(store.RequestLifetime), Status: store.StatusPending,
 			Payload: json.RawMessage(`{"recipients":["legacy@secret.example"]}`),
 		}

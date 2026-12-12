@@ -45,18 +45,18 @@ func seed(t *testing.T) store.Store {
 		return out
 	}
 	for i, a := range []store.Account{
-		{Owner: "pat", ID: "acc_full", Provider: store.ProviderGoogle, ProviderUID: "full@example.com", Address: "full@example.com", DisplayName: "Pat Full",
+		{Owner: "owner", ID: "acc_full", Provider: store.ProviderGoogle, ProviderUID: "full@example.com", Address: "full@example.com", DisplayName: "Owner Full",
 			Nickname: "Full", Groups: []string{"jobs"}, Status: store.StatusOK, HourlyCap: 10, InviteEnabled: true, RefreshToken: []byte("sealed-secret"),
 			Services: with(map[string]store.ServiceGrant{store.ServiceCalendar: {Scopes: []string{calEvents, calRead}, GrantedAt: now}})},
-		{Owner: "pat", ID: "acc_part", Provider: store.ProviderGoogle, ProviderUID: "part@example.com", Address: "part@example.com",
+		{Owner: "owner", ID: "acc_part", Provider: store.ProviderGoogle, ProviderUID: "part@example.com", Address: "part@example.com",
 			Nickname: "Part", ColorIndex: 1, Status: store.StatusOK, HourlyCap: 10,
 			Services: with(map[string]store.ServiceGrant{store.ServiceCalendar: {Scopes: []string{calRead}, GrantedAt: now}})},
-		{Owner: "pat", ID: "acc_mail", Provider: store.ProviderGoogle, ProviderUID: "mail@example.com", Address: "mail@example.com",
+		{Owner: "owner", ID: "acc_mail", Provider: store.ProviderGoogle, ProviderUID: "mail@example.com", Address: "mail@example.com",
 			Nickname: "Mail", ColorIndex: 2, Status: store.StatusNeedsReauth, LastError: "invalid_grant", HourlyCap: 10, Services: mail},
-		{Owner: "pat", ID: "acc_msp", Provider: store.ProviderMicrosoft, ProviderUID: scopes.MicrosoftPersonalTenant + ".oid1", Address: "me@outlook.example",
+		{Owner: "owner", ID: "acc_msp", Provider: store.ProviderMicrosoft, ProviderUID: scopes.MicrosoftPersonalTenant + ".oid1", Address: "me@outlook.example",
 			Nickname: "Outlook", ColorIndex: 3, Status: store.StatusOK, HourlyCap: 10,
 			Services: with(map[string]store.ServiceGrant{store.ServiceCalendar: {Scopes: []string{"https://graph.microsoft.com/Calendars.ReadWrite"}, GrantedAt: now}})},
-		{Owner: "pat", ID: "acc_msw", Provider: store.ProviderMicrosoft, ProviderUID: workTenant + ".oid2", Address: "me@contoso.example",
+		{Owner: "owner", ID: "acc_msw", Provider: store.ProviderMicrosoft, ProviderUID: workTenant + ".oid2", Address: "me@contoso.example",
 			Nickname: "Contoso", ColorIndex: 4, Status: store.StatusOK, HourlyCap: 10,
 			Services: with(map[string]store.ServiceGrant{store.ServiceCalendar: {Scopes: []string{"Calendars.ReadWrite", "Calendars.Read.Shared"}, GrantedAt: now}})},
 		{Owner: "other", ID: "acc_theirs", Provider: store.ProviderGoogle, ProviderUID: "x@example.com", Address: "x@example.com", Nickname: "Theirs", Status: store.StatusOK, HourlyCap: 10},
@@ -114,7 +114,7 @@ func byID(out tools.ListAccountsOut) map[string]tools.AccountOut {
 }
 
 func TestListAccountsReportsEachAccountsCalendarGrant(t *testing.T) {
-	res, out := call(t, tools.Deps{Store: seed(t), FallbackOwner: "pat"}, nil)
+	res, out := call(t, tools.Deps{Store: seed(t), FallbackOwner: "owner"}, nil)
 	if res.IsError || len(out.Accounts) != 5 {
 		t.Fatalf("res = %+v, accounts = %+v", res, out.Accounts)
 	}
@@ -122,7 +122,7 @@ func TestListAccountsReportsEachAccountsCalendarGrant(t *testing.T) {
 
 	full := got["acc_full"]
 	if full.Calendar.Status != tools.CalendarGranted || len(full.Calendar.Scopes) != 2 || len(full.Calendar.MissingScopes) != 0 ||
-		!full.Calendar.InviteEnabled || full.Calendar.GrantedAt == nil || full.Status != "ok" || full.DisplayName != "Pat Full" ||
+		!full.Calendar.InviteEnabled || full.Calendar.GrantedAt == nil || full.Status != "ok" || full.DisplayName != "Owner Full" ||
 		full.ColorName != "Blue" || len(full.Groups) != 1 || full.Provider != store.ProviderGoogle {
 		t.Errorf("full = %+v", full)
 	}
@@ -145,7 +145,7 @@ func TestListAccountsReportsEachAccountsCalendarGrant(t *testing.T) {
 }
 
 func TestListAccountsNeverLeaksCredentials(t *testing.T) {
-	res, _ := call(t, tools.Deps{Store: seed(t), FallbackOwner: "pat"}, nil)
+	res, _ := call(t, tools.Deps{Store: seed(t), FallbackOwner: "owner"}, nil)
 	raw, _ := json.Marshal(res.StructuredContent)
 	for _, banned := range []string{"sealed-secret", "refresh_token", "c2VhbGVkLXNlY3JldA", "provider_uid", "ProviderUID"} {
 		if strings.Contains(string(raw), banned) {
@@ -162,7 +162,7 @@ func TestListAccountsOnlyShowsTheOwnersAccounts(t *testing.T) {
 }
 
 func TestListAccountsResolvesIDsAddressesAndGroupsAndNeverGuesses(t *testing.T) {
-	d := tools.Deps{Store: seed(t), FallbackOwner: "pat"}
+	d := tools.Deps{Store: seed(t), FallbackOwner: "owner"}
 	for _, ref := range []string{"acc_part", "PART@example.com", " part@example.com "} {
 		_, out := call(t, d, map[string]any{"account": ref})
 		if len(out.Accounts) != 1 || out.Accounts[0].AccountID != "acc_part" {
@@ -196,7 +196,7 @@ func TestListAccountsWithoutAnOwnerIsUnauthorized(t *testing.T) {
 }
 
 func TestServerCarriesInstructionsAndOnlyTheWriteToolsAreNotReadOnly(t *testing.T) {
-	cs := connect(t, tools.Deps{Store: seed(t), FallbackOwner: "pat"})
+	cs := connect(t, tools.Deps{Store: seed(t), FallbackOwner: "owner"})
 	if init := cs.InitializeResult(); init == nil || !strings.Contains(init.Instructions, "address") || !strings.Contains(init.Instructions, "not_granted") {
 		t.Errorf("instructions = %+v", init)
 	}
@@ -234,11 +234,11 @@ func TestMCPColorHexAndCustomName(t *testing.T) {
 	st := seed(t)
 	ctx := context.Background()
 	for id, hex := range map[string]string{"acc_full": "#4C7950", "acc_msp": "#010203"} { // a Google preset, a Microsoft custom
-		if err := st.UpdateAccount(ctx, "pat", id, store.AccountPatch{Color: store.Ptr(hex)}); err != nil {
+		if err := st.UpdateAccount(ctx, "owner", id, store.AccountPatch{Color: store.Ptr(hex)}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	_, out := call(t, tools.Deps{Store: st, FallbackOwner: "pat"}, nil)
+	_, out := call(t, tools.Deps{Store: st, FallbackOwner: "owner"}, nil)
 	got := byID(out)
 	if a := got["acc_full"]; a.ColorHex != "#4c7950" || a.ColorName != "Green" {
 		t.Errorf("preset account = hex %q name %q, want #4c7950 Green", a.ColorHex, a.ColorName)
@@ -253,10 +253,10 @@ func TestMCPColorHexAndCustomName(t *testing.T) {
 
 func TestListAccountsHidesADisconnectedAccount(t *testing.T) {
 	st := seed(t)
-	if err := st.DisconnectAccount(context.Background(), "pat", "acc_mail", time.Now()); err != nil {
+	if err := st.DisconnectAccount(context.Background(), "owner", "acc_mail", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	d := tools.Deps{Store: st, FallbackOwner: "pat"}
+	d := tools.Deps{Store: st, FallbackOwner: "owner"}
 	_, out := call(t, d, nil)
 	if _, ok := byID(out)["acc_mail"]; ok || len(out.Accounts) != 4 {
 		t.Fatalf("accounts = %+v, want the four connected ones", out.Accounts)

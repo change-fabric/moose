@@ -128,7 +128,7 @@ func TestCalendarEndpointAcceptsOnlyCalendarTokens(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now()
 	for _, a := range []store.Account{
-		{Owner: "pat", ID: "acc_one", Provider: store.ProviderGoogle, ProviderUID: "a@example.com", Address: "a@example.com", Nickname: "One", Status: store.StatusOK, HourlyCap: 10,
+		{Owner: "owner", ID: "acc_one", Provider: store.ProviderGoogle, ProviderUID: "a@example.com", Address: "a@example.com", Nickname: "One", Status: store.StatusOK, HourlyCap: 10,
 			Services: map[string]store.ServiceGrant{store.ServiceCalendar: {Scopes: []string{"https://www.googleapis.com/auth/calendar.events", "https://www.googleapis.com/auth/calendar.readonly"}, GrantedAt: now}}},
 		{Owner: "other", ID: "acc_two", Provider: store.ProviderGoogle, ProviderUID: "b@example.com", Address: "b@example.com", Nickname: "Two", Status: store.StatusOK, HourlyCap: 10},
 	} {
@@ -137,9 +137,9 @@ func TestCalendarEndpointAcceptsOnlyCalendarTokens(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	mintToken(t, w.store, "mat_calendar", "pat", base+"/calendar/mcp")
-	mintToken(t, w.store, "mat_email", "pat", base+"/email/mcp")
-	mintToken(t, w.store, "mat_none", "pat", "")
+	mintToken(t, w.store, "mat_calendar", "owner", base+"/calendar/mcp")
+	mintToken(t, w.store, "mat_email", "owner", base+"/email/mcp")
+	mintToken(t, w.store, "mat_none", "owner", "")
 
 	status := func(token string) (int, string) {
 		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/calendar/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`))
@@ -195,13 +195,13 @@ func TestCalendarEndpointAcceptsOnlyCalendarTokens(t *testing.T) {
 		}
 	}
 	if !strings.Contains(text.String(), "a@example.com") || strings.Contains(text.String(), "b@example.com") || !strings.Contains(text.String(), `"granted"`) {
-		t.Errorf("accounts = %s, want only pat's account with a granted calendar", text.String())
+		t.Errorf("accounts = %s, want only the owner's account with a granted calendar", text.String())
 	}
 }
 
 func TestBuildWiringServesOpenOnlyInDevWithoutAnOrigin(t *testing.T) {
 	cfg := baseConfig(t)
-	cfg.DevIdentity = "pat"
+	cfg.DevIdentity = "owner"
 	w, err := buildWiring(context.Background(), cfg, quiet, noAWS)
 	if err != nil {
 		t.Fatal(err)

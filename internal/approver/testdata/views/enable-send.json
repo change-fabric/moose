@@ -7,7 +7,7 @@
   "title": "Enable sending",
   "heading": "Enable sending from this account",
   "verb": "Enable sending",
-  "payload_sha256": "3d6119787c28bf98b92ad6611170c4c1546e01abacf533052b2af5706430789d",
+  "payload_sha256": "bf02d611dec50023d0936da1e15d494bdef4fbe80dca004624c60807045153a1",
   "expires_at": "2026-03-01T13:00:00Z",
   "needs_from": true,
   "requires_ack": false,

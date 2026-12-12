@@ -74,7 +74,7 @@ func TestContactBatchRollsBackEveryWriteOnAFaultInsideTheTransaction(t *testing.
 		}
 		rolledBack = true
 	}
-	row, err := store.New(hook).ApplyContactBatch(ctx, store.ContactBatchRow{RequestID: "send1", Owner: "pat", AccountID: "acc_1", Known: []string{"z-late@x.com"}}, []string{"a@x.com", "b@x.com"})
+	row, err := store.New(hook).ApplyContactBatch(ctx, store.ContactBatchRow{RequestID: "send1", Owner: "owner", AccountID: "acc_1", Known: []string{"z-late@x.com"}}, []string{"a@x.com", "b@x.com"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestContactBatchKeepsABlockSetBetweenItsReadAndWrite(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	row, err := store.New(hook).ApplyContactBatch(ctx, store.ContactBatchRow{RequestID: "send1", Owner: "pat", AccountID: "acc_1"}, []string{"race@x.com"})
+	row, err := store.New(hook).ApplyContactBatch(ctx, store.ContactBatchRow{RequestID: "send1", Owner: "owner", AccountID: "acc_1"}, []string{"race@x.com"})
 	if err != nil {
 		t.Fatal(err)
 	}

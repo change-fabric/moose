@@ -7,7 +7,7 @@
   "title": "Approve invitation",
   "heading": "Approve this invitation",
   "verb": "Approve event",
-  "payload_sha256": "ebb55433af819842e7a23c1c0f600238ec52af331b6fe3bda7e13d1842b0a1ac",
+  "payload_sha256": "d701affa6ed9257237ddda7dc80362810e041314834d7056760c2e5e8d78ea64",
   "expires_at": "2026-03-01T13:00:00Z",
   "needs_from": true,
   "requires_ack": false,

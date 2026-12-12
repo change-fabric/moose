@@ -19,9 +19,9 @@ func TestGateProvidersHidesAccountsOfASwitchedOffProvider(t *testing.T) {
 	defer st.Close()
 	now := time.Now()
 	for _, a := range []store.Account{
-		{Owner: "pat", ID: "acc_g", Provider: store.ProviderGoogle, ProviderUID: "g@x.com", Address: "g@x.com", Nickname: "g", Status: store.StatusOK, RefreshToken: []byte("sealed-g")},
-		{Owner: "pat", ID: "acc_m", Provider: store.ProviderMicrosoft, ProviderUID: "t.o", Address: "m@x.com", Nickname: "m", Status: store.StatusOK, RefreshToken: []byte("sealed-m")},
-		{Owner: "pat", ID: "acc_d", Provider: store.ProviderMicrosoft, ProviderUID: "t.p", Address: "d@x.com", Nickname: "d", Status: store.StatusDisconnected},
+		{Owner: "owner", ID: "acc_g", Provider: store.ProviderGoogle, ProviderUID: "g@x.com", Address: "g@x.com", Nickname: "g", Status: store.StatusOK, RefreshToken: []byte("sealed-g")},
+		{Owner: "owner", ID: "acc_m", Provider: store.ProviderMicrosoft, ProviderUID: "t.o", Address: "m@x.com", Nickname: "m", Status: store.StatusOK, RefreshToken: []byte("sealed-m")},
+		{Owner: "owner", ID: "acc_d", Provider: store.ProviderMicrosoft, ProviderUID: "t.p", Address: "d@x.com", Nickname: "d", Status: store.StatusDisconnected},
 	} {
 		a.Created, a.Updated = now, now
 		if err := st.CreateAccount(ctx, a); err != nil {
@@ -32,7 +32,7 @@ func TestGateProvidersHidesAccountsOfASwitchedOffProvider(t *testing.T) {
 	gated := store.GateProviders(st, func(p string) bool { return p == store.ProviderGoogle || (p == store.ProviderMicrosoft && microsoftOn) })
 
 	status := func(s store.Store) map[string]string {
-		accts, err := s.ListAccounts(ctx, "pat")
+		accts, err := s.ListAccounts(ctx, "owner")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -46,17 +46,17 @@ func TestGateProvidersHidesAccountsOfASwitchedOffProvider(t *testing.T) {
 	if got["acc_g"] != store.StatusOK || got["acc_m"] != store.StatusProviderDisabled || got["acc_d"] != store.StatusDisconnected {
 		t.Fatalf("gated statuses = %v", got)
 	}
-	a, err := gated.GetAccount(ctx, "pat", "acc_m")
+	a, err := gated.GetAccount(ctx, "owner", "acc_m")
 	if err != nil || a.Status != store.StatusProviderDisabled {
 		t.Fatalf("GetAccount = %+v, %v", a, err)
 	}
-	if a, err := gated.FindAccountByAddress(ctx, "pat", "m@x.com"); err != nil || a.Status != store.StatusProviderDisabled {
+	if a, err := gated.FindAccountByAddress(ctx, "owner", "m@x.com"); err != nil || a.Status != store.StatusProviderDisabled {
 		t.Fatalf("FindAccountByAddress = %+v, %v", a, err)
 	}
 
 	// Nothing is stored: the real store and the credential are untouched, and
 	// turning the provider on restores the account.
-	raw, _ := st.GetAccount(ctx, "pat", "acc_m")
+	raw, _ := st.GetAccount(ctx, "owner", "acc_m")
 	if raw.Status != store.StatusOK || string(raw.RefreshToken) != "sealed-m" {
 		t.Fatalf("stored account changed: %+v", raw)
 	}

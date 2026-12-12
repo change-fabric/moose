@@ -28,10 +28,10 @@ func seed(t *testing.T) store.Store {
 	t.Cleanup(func() { st.Close() })
 	sync := now.Add(-time.Hour)
 	for i, a := range []store.Account{
-		{Owner: "pat", ID: "acc_one", Provider: store.ProviderGoogle, ProviderUID: "work@example.com", Address: "work@example.com", DisplayName: "Pat Work",
+		{Owner: "owner", ID: "acc_one", Provider: store.ProviderGoogle, ProviderUID: "work@example.com", Address: "work@example.com", DisplayName: "Owner Work",
 			Nickname: "Work", Groups: []string{"jobs"}, ColorIndex: 0, Status: store.StatusOK, LastSyncAt: &sync, HourlyCap: 10, SendEnabled: true,
 			Caps: provider.Capabilities{Threads: true, Labels: true, SearchDialect: "gmail"}, RefreshToken: []byte("sealed-secret")},
-		{Owner: "pat", ID: "acc_two", Provider: store.ProviderGoogle, ProviderUID: "home@example.com", Address: "home@example.com",
+		{Owner: "owner", ID: "acc_two", Provider: store.ProviderGoogle, ProviderUID: "home@example.com", Address: "home@example.com",
 			Nickname: "Home Base", ColorIndex: 1, Status: store.StatusNeedsReauth, LastError: "invalid_grant", HourlyCap: 10,
 			Caps: provider.Capabilities{Threads: true}},
 		{Owner: "other", ID: "acc_three", Provider: store.ProviderGoogle, ProviderUID: "x@example.com", Address: "x@example.com", Nickname: "Theirs", Status: store.StatusOK, HourlyCap: 10},
@@ -79,12 +79,12 @@ func call(t *testing.T, d tools.Deps, args map[string]any) (*sdk.CallToolResult,
 }
 
 func TestListAccountsReturnsEveryR1AndR6Field(t *testing.T) {
-	res, out := call(t, tools.Deps{Store: seed(t), FallbackOwner: "pat"}, nil)
+	res, out := call(t, tools.Deps{Store: seed(t), FallbackOwner: "owner"}, nil)
 	if res.IsError || len(out.Accounts) != 2 {
 		t.Fatalf("res = %+v, accounts = %+v", res, out.Accounts)
 	}
 	a := out.Accounts[0]
-	if a.AccountID != "acc_one" || a.Address != "work@example.com" || a.DisplayName != "Pat Work" ||
+	if a.AccountID != "acc_one" || a.Address != "work@example.com" || a.DisplayName != "Owner Work" ||
 		len(a.Groups) != 1 || a.ColorName != "Blue" || a.Status != "ok" || !a.SendEnabled || a.HourlyCap == nil || *a.HourlyCap != 10 ||
 		a.SentThisHour == nil || *a.SentThisHour != 1 || !a.Capabilities.Threads || a.LastSyncAt == nil || a.Provider != store.ProviderGoogle {
 		t.Fatalf("account = %+v", a)
@@ -109,7 +109,7 @@ func TestListAccountsOnlyShowsTheOwnersAccounts(t *testing.T) {
 }
 
 func TestListAccountsAcceptsIDAndAddressNotNickname(t *testing.T) {
-	d := tools.Deps{Store: seed(t), FallbackOwner: "pat"}
+	d := tools.Deps{Store: seed(t), FallbackOwner: "owner"}
 	for _, ref := range []string{"acc_two", "HOME@example.com", " home@example.com "} {
 		_, out := call(t, d, map[string]any{"account": ref})
 		if len(out.Accounts) != 1 || out.Accounts[0].AccountID != "acc_two" {
@@ -136,7 +136,7 @@ func TestListAccountsAcceptsIDAndAddressNotNickname(t *testing.T) {
 }
 
 func TestListAccountsNeverGuesses(t *testing.T) {
-	res, _ := call(t, tools.Deps{Store: seed(t), FallbackOwner: "pat"}, map[string]any{"account": "wrk"})
+	res, _ := call(t, tools.Deps{Store: seed(t), FallbackOwner: "owner"}, map[string]any{"account": "wrk"})
 	if !res.IsError {
 		t.Fatal("a near miss must not resolve")
 	}
@@ -160,7 +160,7 @@ func TestListAccountsNeedsAnOwner(t *testing.T) {
 
 func TestListAccountsIsAnnotatedReadOnly(t *testing.T) {
 	srv := sdk.NewServer(&sdk.Implementation{Name: "t", Version: "1"}, nil)
-	tools.Register(srv, tools.Deps{Store: seed(t), FallbackOwner: "pat"})
+	tools.Register(srv, tools.Deps{Store: seed(t), FallbackOwner: "owner"})
 	ct, stp := sdk.NewInMemoryTransports()
 	ctx := context.Background()
 	ss, err := srv.Connect(ctx, stp, nil)
@@ -200,13 +200,13 @@ func TestMCPColorHexAndCustomName(t *testing.T) {
 	ctx := context.Background()
 	// acc_one gets a stored preset, acc_two a custom hex in upper case; both
 	// keep their legacy color_index.
-	if err := st.UpdateAccount(ctx, "pat", "acc_one", store.AccountPatch{Color: store.Ptr("#287F79")}); err != nil {
+	if err := st.UpdateAccount(ctx, "owner", "acc_one", store.AccountPatch{Color: store.Ptr("#287F79")}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.UpdateAccount(ctx, "pat", "acc_two", store.AccountPatch{Color: store.Ptr("#FFFFFF")}); err != nil {
+	if err := st.UpdateAccount(ctx, "owner", "acc_two", store.AccountPatch{Color: store.Ptr("#FFFFFF")}); err != nil {
 		t.Fatal(err)
 	}
-	_, out := call(t, tools.Deps{Store: st, FallbackOwner: "pat"}, nil)
+	_, out := call(t, tools.Deps{Store: st, FallbackOwner: "owner"}, nil)
 	one, two := out.Accounts[0], out.Accounts[1]
 	if one.ColorHex != "#287f79" || one.ColorName != "Teal" || one.ColorIndex != 0 {
 		t.Errorf("preset account = hex %q name %q index %d, want #287f79 Teal 0", one.ColorHex, one.ColorName, one.ColorIndex)
@@ -215,7 +215,7 @@ func TestMCPColorHexAndCustomName(t *testing.T) {
 		t.Errorf("custom account = hex %q name %q index %d, want #ffffff Custom 1", two.ColorHex, two.ColorName, two.ColorIndex)
 	}
 	// An account with no stored colour still reports its legacy colour.
-	_, legacy := call(t, tools.Deps{Store: seed(t), FallbackOwner: "pat"}, nil)
+	_, legacy := call(t, tools.Deps{Store: seed(t), FallbackOwner: "owner"}, nil)
 	if a := legacy.Accounts[0]; a.ColorHex != "#1010f8" || a.ColorName != "Blue" {
 		t.Errorf("legacy account = hex %q name %q, want #1010f8 Blue", a.ColorHex, a.ColorName)
 	}
@@ -223,10 +223,10 @@ func TestMCPColorHexAndCustomName(t *testing.T) {
 
 func TestListAccountsHidesADisconnectedAccount(t *testing.T) {
 	st := seed(t)
-	if err := st.DisconnectAccount(context.Background(), "pat", "acc_two", now); err != nil {
+	if err := st.DisconnectAccount(context.Background(), "owner", "acc_two", now); err != nil {
 		t.Fatal(err)
 	}
-	d := tools.Deps{Store: st, FallbackOwner: "pat"}
+	d := tools.Deps{Store: st, FallbackOwner: "owner"}
 	if _, out := call(t, d, nil); len(out.Accounts) != 1 || out.Accounts[0].AccountID != "acc_one" {
 		t.Fatalf("accounts = %+v, want only acc_one", out.Accounts)
 	}

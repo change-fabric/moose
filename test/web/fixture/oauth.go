@@ -143,7 +143,7 @@ func (fakeMicrosoft) Profile(_ context.Context, tok *oauth2.Token) (connect.Prof
 // workUID is an oid.tid uid in the seeded work tenant: the seeded account's
 // own for its address, a stable one derived from any other.
 func workUID(address string) string {
-	if address == "pat@contoso.example" {
+	if address == "owner@contoso.example" {
 		return msWorkUID
 	}
 	h := hex.EncodeToString(func() []byte { s := sha256.Sum256([]byte(address)); return s[:16] }())

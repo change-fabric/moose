@@ -36,7 +36,7 @@ func TestSweeperRetriesOutbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	if err := st.ClaimSend(ctx, store.SendRow{RequestID: "apr_1", Owner: "pat", AccountID: "acc_1", Created: now}, 10); err != nil {
+	if err := st.ClaimSend(ctx, store.SendRow{RequestID: "apr_1", Owner: "owner", AccountID: "acc_1", Created: now}, 10); err != nil {
 		t.Fatal(err)
 	}
 	for _, step := range [][2]string{{store.SendClaimed, store.SendDispatching}, {store.SendDispatching, store.SendSent}} {

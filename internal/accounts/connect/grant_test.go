@@ -85,13 +85,13 @@ const mailScopes = connect.ScopeReadonly + " " + connect.ScopeCompose
 
 func TestGrantStartAsksForCalendarScopesIncrementally(t *testing.T) {
 	r := newRig(t)
-	a := r.connectMail("pat@gmail.example")
+	a := r.connectMail("owner@gmail.example")
 	_, loc := r.startGrant(a.ID)
 	q := loc.Query()
 	if got := q.Get("scope"); got != calEvents+" "+calReadonly {
 		t.Errorf("scope = %q, want only the two calendar scopes", got)
 	}
-	if q.Get("include_granted_scopes") != "true" || q.Get("access_type") != "offline" || q.Get("prompt") != "consent" || q.Get("login_hint") != "pat@gmail.example" {
+	if q.Get("include_granted_scopes") != "true" || q.Get("access_type") != "offline" || q.Get("prompt") != "consent" || q.Get("login_hint") != "owner@gmail.example" {
 		t.Errorf("incremental consent params: %v", q)
 	}
 	if q.Get("code_challenge_method") != "S256" || len(q.Get("state")) < 40 {
@@ -104,7 +104,7 @@ func TestGrantStartAsksForCalendarScopesIncrementally(t *testing.T) {
 
 func TestGrantBindsAccountProviderAndServiceInTheState(t *testing.T) {
 	r := newRig(t)
-	a := r.connectMail("pat@gmail.example")
+	a := r.connectMail("owner@gmail.example")
 	state, _ := r.startGrant(a.ID)
 	st, err := r.st.TakeConnectState(context.Background(), store.HashSecret(state), time.Now())
 	if err != nil {
@@ -117,10 +117,10 @@ func TestGrantBindsAccountProviderAndServiceInTheState(t *testing.T) {
 
 func TestGrantMergesCalendarAndKeepsMail(t *testing.T) {
 	r := newRig(t)
-	a := r.connectMail("pat@gmail.example")
+	a := r.connectMail("owner@gmail.example")
 	before := r.account(a.ID)
 	state, _ := r.startGrant(a.ID)
-	res, body := r.finishGrant(state, "pat@gmail.example", mailScopes+" "+calEvents+" "+calReadonly)
+	res, body := r.finishGrant(state, "owner@gmail.example", mailScopes+" "+calEvents+" "+calReadonly)
 	r.wantStatus(res, http.StatusSeeOther)
 	if loc := res.Header.Get("Location"); !strings.Contains(loc, "granted="+a.ID) || strings.Contains(loc, "partial") {
 		t.Fatalf("redirect = %q (%s)", loc, body)
@@ -138,7 +138,7 @@ func TestGrantMergesCalendarAndKeepsMail(t *testing.T) {
 			t.Errorf("account scopes %v lack %s", got.Scopes, sc)
 		}
 	}
-	if got.Version <= before.Version || r.openCredential(got) != "1//refresh-for-pat@gmail.example" {
+	if got.Version <= before.Version || r.openCredential(got) != "1//refresh-for-owner@gmail.example" {
 		t.Errorf("the credential was not rewritten with the token that covers both services (version %d -> %d)", before.Version, got.Version)
 	}
 	if got.Status != store.StatusOK || got.SendEnabled != before.SendEnabled || got.Nickname != before.Nickname {
@@ -156,9 +156,9 @@ func TestGrantMergesCalendarAndKeepsMail(t *testing.T) {
 
 func TestGrantWithoutAReportedScopeTakesTheRequestAsGiven(t *testing.T) {
 	r := newRig(t)
-	a := r.connectMail("pat@gmail.example")
+	a := r.connectMail("owner@gmail.example")
 	state, _ := r.startGrant(a.ID)
-	res, _ := r.finishGrant(state, "pat@gmail.example", "-")
+	res, _ := r.finishGrant(state, "owner@gmail.example", "-")
 	r.wantStatus(res, http.StatusSeeOther)
 	if cal := r.account(a.ID).Services[store.ServiceCalendar]; len(cal.Scopes) != 2 {
 		t.Errorf("grant = %+v, want both requested scopes", cal)
@@ -167,12 +167,12 @@ func TestGrantWithoutAReportedScopeTakesTheRequestAsGiven(t *testing.T) {
 
 func TestGrantSignedInAsADifferentAccountIsRejectedAndMailKeepsWorking(t *testing.T) {
 	r := newRig(t)
-	a := r.connectMail("pat@gmail.example")
+	a := r.connectMail("owner@gmail.example")
 	other := r.connectMail("someone@gmail.example")
 	before, otherBefore := r.account(a.ID), r.account(other.ID)
 	state, _ := r.startGrant(a.ID)
 	res, body := r.finishGrant(state, "someone@gmail.example", mailScopes+" "+calEvents+" "+calReadonly)
-	if res.StatusCode != http.StatusConflict || !strings.Contains(body, "Different Google account") || !strings.Contains(body, "pat@gmail.example") {
+	if res.StatusCode != http.StatusConflict || !strings.Contains(body, "Different Google account") || !strings.Contains(body, "owner@gmail.example") {
 		t.Fatalf("callback = %d %s", res.StatusCode, body)
 	}
 	got := r.account(a.ID)
@@ -197,7 +197,7 @@ func TestGrantSignedInAsADifferentAccountIsRejectedAndMailKeepsWorking(t *testin
 
 func TestGrantDeniedChangesNothing(t *testing.T) {
 	r := newRig(t)
-	a := r.connectMail("pat@gmail.example")
+	a := r.connectMail("owner@gmail.example")
 	before := r.account(a.ID)
 	state, _ := r.startGrant(a.ID)
 	res, body := r.get(connect.CallbackPath + "?" + url.Values{"state": {state}, "error": {"access_denied"}}.Encode())
@@ -212,9 +212,9 @@ func TestGrantDeniedChangesNothing(t *testing.T) {
 
 func TestGrantPartialRecordsOnlyWhatWasGranted(t *testing.T) {
 	r := newRig(t)
-	a := r.connectMail("pat@gmail.example")
+	a := r.connectMail("owner@gmail.example")
 	state, _ := r.startGrant(a.ID)
-	res, _ := r.finishGrant(state, "pat@gmail.example", mailScopes+" "+calReadonly)
+	res, _ := r.finishGrant(state, "owner@gmail.example", mailScopes+" "+calReadonly)
 	r.wantStatus(res, http.StatusSeeOther)
 	if loc := res.Header.Get("Location"); !strings.Contains(loc, "partial=1") {
 		t.Errorf("redirect %q does not flag the partial grant", loc)
@@ -233,7 +233,7 @@ func TestGrantPartialRecordsOnlyWhatWasGranted(t *testing.T) {
 	}
 	// Finishing it merges onto what was already granted.
 	state, _ = r.startGrant(a.ID)
-	res, _ = r.finishGrant(state, "pat@gmail.example", mailScopes+" "+calEvents+" "+calReadonly)
+	res, _ = r.finishGrant(state, "owner@gmail.example", mailScopes+" "+calEvents+" "+calReadonly)
 	r.wantStatus(res, http.StatusSeeOther)
 	cal = r.account(a.ID).Services[store.ServiceCalendar]
 	if len(cal.Scopes) != 2 {
@@ -243,10 +243,10 @@ func TestGrantPartialRecordsOnlyWhatWasGranted(t *testing.T) {
 
 func TestGrantWithNoCalendarScopeStoresNothing(t *testing.T) {
 	r := newRig(t)
-	a := r.connectMail("pat@gmail.example")
+	a := r.connectMail("owner@gmail.example")
 	before := r.account(a.ID)
 	state, _ := r.startGrant(a.ID)
-	res, body := r.finishGrant(state, "pat@gmail.example", mailScopes)
+	res, body := r.finishGrant(state, "owner@gmail.example", mailScopes)
 	if res.StatusCode != http.StatusBadRequest || !strings.Contains(body, "No calendar permissions granted") {
 		t.Fatalf("callback = %d %s", res.StatusCode, body)
 	}
@@ -258,7 +258,7 @@ func TestGrantWithNoCalendarScopeStoresNothing(t *testing.T) {
 
 func TestGrantRefusals(t *testing.T) {
 	r := newRig(t)
-	ok := r.connectMail("pat@gmail.example")
+	ok := r.connectMail("owner@gmail.example")
 	reauth := r.seed("Old", "old@gmail.example", 3, store.StatusNeedsReauth)
 	gone := r.seed("Gone", "gone@gmail.example", 4, store.StatusDisconnected)
 
@@ -285,7 +285,7 @@ func TestGrantRefusals(t *testing.T) {
 
 func TestGrantIsUnavailableWhileCalendarIsOff(t *testing.T) {
 	r := newRigCalendar(t, false)
-	a := r.connectMail("pat@gmail.example")
+	a := r.connectMail("owner@gmail.example")
 	res, _ := r.post(grantPath(a.ID), nil)
 	r.wantStatus(res, http.StatusNotFound)
 	_, page := r.get(connect.PagePath)
@@ -296,7 +296,7 @@ func TestGrantIsUnavailableWhileCalendarIsOff(t *testing.T) {
 
 func TestAnotherOwnersAccountCannotBeGranted(t *testing.T) {
 	r := newRig(t)
-	a := r.connectMail("pat@gmail.example")
+	a := r.connectMail("owner@gmail.example")
 	r.login("conner")
 	// Swap the session cookie to conner's.
 	res, _ := r.post(grantPath(a.ID), nil)
@@ -307,9 +307,9 @@ func TestAnotherOwnersAccountCannotBeGranted(t *testing.T) {
 
 func TestMailReconnectKeepsTheCalendarGrantAndAsksForGrantedScopes(t *testing.T) {
 	r := newRig(t)
-	a := r.connectMail("pat@gmail.example")
+	a := r.connectMail("owner@gmail.example")
 	state, _ := r.startGrant(a.ID)
-	res, _ := r.finishGrant(state, "pat@gmail.example", mailScopes+" "+calEvents+" "+calReadonly)
+	res, _ := r.finishGrant(state, "owner@gmail.example", mailScopes+" "+calEvents+" "+calReadonly)
 	r.wantStatus(res, http.StatusSeeOther)
 
 	// A mail reconnect keeps the calendar record, and its authorization request
@@ -319,7 +319,7 @@ func TestMailReconnectKeepsTheCalendarGrantAndAsksForGrantedScopes(t *testing.T)
 		t.Errorf("reconnect request lacks include_granted_scopes: %v", loc.Query())
 	}
 	r.mu.Lock()
-	r.codes["rc"] = "pat@gmail.example"
+	r.codes["rc"] = "owner@gmail.example"
 	r.scope = mailScopes
 	r.mu.Unlock()
 	res, _ = r.callback(state, "rc")
@@ -381,7 +381,7 @@ func TestMicrosoftGrantRequestsTheUnionOfScopes(t *testing.T) {
 	if !contains(got, "https://graph.microsoft.com/Mail.ReadWrite") || !contains(got, "https://graph.microsoft.com/Mail.Send") {
 		t.Errorf("scope %q must also name the mail scopes the token has to keep covering", q.Get("scope"))
 	}
-	if q.Get("login_hint") != "Pat@Contoso.example" || q.Get("redirect_uri") != m.app.URL+"/connect/microsoft/callback" {
+	if q.Get("login_hint") != "Owner@Contoso.example" || q.Get("redirect_uri") != m.app.URL+"/connect/microsoft/callback" {
 		t.Errorf("params: %v", q)
 	}
 	st, err := m.st.TakeConnectState(context.Background(), store.HashSecret(state), time.Now())

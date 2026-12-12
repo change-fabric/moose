@@ -30,7 +30,7 @@ import (
 	"github.com/change-fabric/moose/internal/workspace/session"
 )
 
-const owner = "pat"
+const owner = "owner"
 
 type fakeApprover struct {
 	mu      sync.Mutex
@@ -436,15 +436,15 @@ func TestPostsNeedACSRFTokenAndSameOrigin(t *testing.T) {
 
 func TestConnectStoresAReadOnlyAccount(t *testing.T) {
 	r := newRig(t)
-	res, _ := r.connectAccount("Pat@Example.com", nil)
+	res, _ := r.connectAccount("Owner@Example.com", nil)
 	r.wantStatus(res, http.StatusSeeOther)
 	accts := r.accounts()
 	if len(accts) != 1 {
 		t.Fatalf("%d accounts stored, want 1", len(accts))
 	}
 	a := accts[0]
-	if !strings.HasPrefix(a.ID, "acc_") || a.Address != "Pat@Example.com" || a.ProviderUID != "pat@example.com" || a.Provider != store.ProviderGoogle ||
-		a.Nickname != "pat" || a.DisplayName != "Name of Pat@Example.com" || a.ColorIndex != 0 || !a.IsDefault ||
+	if !strings.HasPrefix(a.ID, "acc_") || a.Address != "Owner@Example.com" || a.ProviderUID != "owner@example.com" || a.Provider != store.ProviderGoogle ||
+		a.Nickname != "owner" || a.DisplayName != "Name of Owner@Example.com" || a.ColorIndex != 0 || !a.IsDefault ||
 		a.Status != store.StatusOK || a.SendEnabled || a.HourlyCap != store.DefaultHourlyCap || !a.Caps.Threads || a.Caps.SearchDialect != provider.DialectGmail {
 		t.Fatalf("account = %+v", a)
 	}
@@ -459,7 +459,7 @@ func TestConnectStoresAReadOnlyAccount(t *testing.T) {
 		t.Fatal("refresh token stored in the clear")
 	}
 	got, err := r.seal.Open(context.Background(), a.RefreshToken, envelope.Context{Owner: owner, AccountID: a.ID})
-	if err != nil || string(got) != "1//refresh-for-Pat@Example.com" {
+	if err != nil || string(got) != "1//refresh-for-Owner@Example.com" {
 		t.Fatalf("sealed token = %q, %v", got, err)
 	}
 	if _, err := r.seal.Open(context.Background(), a.RefreshToken, envelope.Context{Owner: owner, AccountID: "acc_other"}); err == nil {
@@ -496,21 +496,21 @@ func TestAccountsGetColoursInConnectOrderAndOneDefault(t *testing.T) {
 
 func TestHandlesComeFromTheAddress(t *testing.T) {
 	r := newRig(t)
-	r.connectAccount("pat@one.example", url.Values{"nickname": {"Work"}}) // ignored: no user-defined labels
-	r.connectAccount("pat@two.example", nil)
-	r.connectAccount("pat@three.example", nil)
+	r.connectAccount("owner@one.example", url.Values{"nickname": {"Work"}}) // ignored: no user-defined labels
+	r.connectAccount("owner@two.example", nil)
+	r.connectAccount("owner@three.example", nil)
 	var nicks []string
 	for _, a := range r.accounts() {
 		nicks = append(nicks, a.Nickname)
 	}
-	if strings.Join(nicks, ",") != "pat,pat-2,pat-3" {
-		t.Fatalf("nicknames = %v, want pat,pat-2,pat-3 (a taken handle gets a numeric suffix)", nicks)
+	if strings.Join(nicks, ",") != "owner,owner-2,owner-3" {
+		t.Fatalf("nicknames = %v, want owner,owner-2,owner-3 (a taken handle gets a numeric suffix)", nicks)
 	}
 }
 
 func TestReconnectKeepsIdentity(t *testing.T) {
 	r := newRig(t)
-	r.connectAccount("pat@x.example", nil)
+	r.connectAccount("owner@x.example", nil)
 	r.connectAccount("kim@x.example", nil)
 	orig := r.accounts()[0]
 	if err := r.st.SetAccountCredential(context.Background(), orig.Owner, orig.ID, []byte("stale"), orig.Version); err != nil {
@@ -521,7 +521,7 @@ func TestReconnectKeepsIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Through the Reconnect button.
-	res, _ := r.connectAccount("pat@x.example", url.Values{"account_id": {orig.ID}})
+	res, _ := r.connectAccount("owner@x.example", url.Values{"account_id": {orig.ID}})
 	r.wantStatus(res, http.StatusSeeOther)
 	if loc := res.Header.Get("Location"); loc != "/connect/google?reconnected="+orig.ID {
 		t.Errorf("reconnect redirect = %q", loc)
@@ -530,11 +530,11 @@ func TestReconnectKeepsIdentity(t *testing.T) {
 	if got.ID != orig.ID || got.ColorIndex != orig.ColorIndex || got.Nickname != orig.Nickname || got.Status != store.StatusOK || !got.IsDefault {
 		t.Fatalf("after reconnect: %+v", got)
 	}
-	if pt, err := r.seal.Open(context.Background(), got.RefreshToken, envelope.Context{Owner: owner, AccountID: got.ID}); err != nil || !strings.Contains(string(pt), "pat@x.example") {
+	if pt, err := r.seal.Open(context.Background(), got.RefreshToken, envelope.Context{Owner: owner, AccountID: got.ID}); err != nil || !strings.Contains(string(pt), "owner@x.example") {
 		t.Fatalf("token after reconnect: %q, %v", pt, err)
 	}
 	// Plain "connect" of the same mailbox reattaches to it too, even with another case.
-	r.connectAccount("PAT@x.example", nil)
+	r.connectAccount("OWNER@x.example", nil)
 	if n := len(r.accounts()); n != 2 {
 		t.Fatalf("%d accounts after connecting the same mailbox twice, want 2", n)
 	}
@@ -546,15 +546,15 @@ func TestReconnectKeepsIdentity(t *testing.T) {
 
 func TestReconnectKeepsSendSettingOnlyWhileConnected(t *testing.T) {
 	r := newRig(t)
-	r.connectAccount("pat@x.example", nil)
+	r.connectAccount("owner@x.example", nil)
 	a := r.accounts()[0]
 	_ = r.st.UpdateAccount(context.Background(), a.Owner, a.ID, store.AccountPatch{SendEnabled: store.Ptr(true)})
-	r.connectAccount("pat@x.example", url.Values{"account_id": {a.ID}})
+	r.connectAccount("owner@x.example", url.Values{"account_id": {a.ID}})
 	if got, _ := r.st.GetAccount(context.Background(), owner, a.ID); !got.SendEnabled {
 		t.Fatal("a plain reconnect turned send off")
 	}
 	_ = r.st.DisconnectAccount(context.Background(), owner, a.ID, time.Now())
-	r.connectAccount("pat@x.example", nil)
+	r.connectAccount("owner@x.example", nil)
 	got, _ := r.st.GetAccount(context.Background(), owner, a.ID)
 	if got.ID != a.ID || got.Status != store.StatusOK || got.SendEnabled {
 		t.Fatalf("reconnect after disconnect = %+v, want same id, ok, send still off", got)
@@ -563,7 +563,7 @@ func TestReconnectKeepsSendSettingOnlyWhileConnected(t *testing.T) {
 
 func TestReconnectToADifferentGoogleAccountIsRefused(t *testing.T) {
 	r := newRig(t)
-	r.connectAccount("pat@x.example", nil)
+	r.connectAccount("owner@x.example", nil)
 	orig := r.accounts()[0]
 	before := orig.RefreshToken
 	res, body := r.connectAccount("someone-else@x.example", url.Values{"account_id": {orig.ID}})
@@ -583,11 +583,11 @@ func TestReconnectToADifferentGoogleAccountIsRefused(t *testing.T) {
 func TestCallbackRejectsReusedUnknownAndForeignState(t *testing.T) {
 	r := newRig(t)
 	state, _ := r.startConnect(nil)
-	r.codes["c1"] = "pat@x.example"
+	r.codes["c1"] = "owner@x.example"
 	if res, _ := r.callback(state, "c1"); res.StatusCode != http.StatusSeeOther {
 		t.Fatalf("first callback = %d", res.StatusCode)
 	}
-	r.codes["c2"] = "pat@x.example"
+	r.codes["c2"] = "owner@x.example"
 	if res, body := r.callback(state, "c2"); res.StatusCode != http.StatusBadRequest || !strings.Contains(body, "expired or was already used") {
 		t.Fatalf("replayed state = %d %q", res.StatusCode, body)
 	}
@@ -622,7 +622,7 @@ func TestIncompleteGrantsStoreNothing(t *testing.T) {
 	for name, setup := range cases {
 		r.scope, r.noRefresh = connect.ScopeReadonly+" "+connect.ScopeCompose, false
 		setup()
-		res, body := r.connectAccount("pat@x.example", nil)
+		res, body := r.connectAccount("owner@x.example", nil)
 		if res.StatusCode < 400 {
 			t.Errorf("%s: status %d, want an error", name, res.StatusCode)
 		}
@@ -634,7 +634,7 @@ func TestIncompleteGrantsStoreNothing(t *testing.T) {
 		}
 	}
 	r.scope, r.noRefresh = "-", false // Google omitted scope: the requested scopes were granted
-	if res, _ := r.connectAccount("pat@x.example", nil); res.StatusCode != http.StatusSeeOther {
+	if res, _ := r.connectAccount("owner@x.example", nil); res.StatusCode != http.StatusSeeOther {
 		t.Errorf("omitted scope field = %d, want success", res.StatusCode)
 	}
 }
@@ -858,7 +858,7 @@ func TestEnableSendCreatesAnApprovalRequest(t *testing.T) {
 		t.Fatalf("%d approval requests, want 1", len(r.approver.reqs))
 	}
 	req := r.approver.reqs[0]
-	wantPayload := fmt.Sprintf(`{"account_id":%q,"from_address":"Work@X.example","owner":"pat"}`, a.ID)
+	wantPayload := fmt.Sprintf(`{"account_id":%q,"from_address":"Work@X.example","owner":"owner"}`, a.ID)
 	if req.Kind != "account-send-enable" || string(req.Payload) != wantPayload {
 		t.Fatalf("request = %s %s, want account-send-enable %s", req.Kind, req.Payload, wantPayload)
 	}

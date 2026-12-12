@@ -82,9 +82,9 @@ func newAPIRig(t *testing.T, set string, bundle bool) *apiRig {
 	t.Cleanup(r.app.Close)
 	r.approver.baseURL = r.app.URL
 
-	adapters := []connect.Adapter{connecttest.Google("pat@example.com")}
+	adapters := []connect.Adapter{connecttest.Google("owner@example.com")}
 	if set == setMicrosoft {
-		adapters = append(adapters, connecttest.NewMicrosoft(connect.Profile{Address: "pat@contoso.example", ProviderUID: msWorkUID}))
+		adapters = append(adapters, connecttest.NewMicrosoft(connect.Profile{Address: "owner@contoso.example", ProviderUID: msWorkUID}))
 	}
 	deps := connect.Deps{
 		Store: r.st, Seal: r.seal, Adapters: adapters, BaseURL: r.app.URL, InsecureCookies: true,
@@ -156,9 +156,9 @@ func (r *apiRig) seedAll() {
 		Services: grant(calPart), Scopes: append([]string{connect.ScopeReadonly, connect.ScopeCompose}, calPart...), Created: epoch.Add(4 * time.Minute)})
 	r.put(store.Account{ID: "acct-gone", Address: "hello@old-shop.example", Nickname: "shop", Color: "#64748b", Pattern: "dots",
 		Status: store.StatusDisconnected, Created: epoch.Add(5 * time.Minute)})
-	r.put(store.Account{ID: "acct-ms-work", Address: "pat@contoso.example", Nickname: "contoso", Provider: store.ProviderMicrosoft, ProviderUID: msWorkUID,
+	r.put(store.Account{ID: "acct-ms-work", Address: "owner@contoso.example", Nickname: "contoso", Provider: store.ProviderMicrosoft, ProviderUID: msWorkUID,
 		Color: "#8253a6", Pattern: "diagonal", Caps: provider.Capabilities{ReadOnly: true}, Scopes: []string{"Mail.ReadWrite"}, Created: epoch.Add(6 * time.Minute)})
-	r.put(store.Account{ID: "acct-ms-personal", Address: "pat@outlook.example", Nickname: "outlook", Provider: store.ProviderMicrosoft, ProviderUID: msPersonalUID,
+	r.put(store.Account{ID: "acct-ms-personal", Address: "owner@outlook.example", Nickname: "outlook", Provider: store.ProviderMicrosoft, ProviderUID: msPersonalUID,
 		Color: "#b8638d", Pattern: "crosshatch", Scopes: []string{"Mail.ReadWrite", "Mail.Send"}, Created: epoch.Add(7 * time.Minute)})
 }
 

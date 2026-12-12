@@ -14,7 +14,7 @@ func approvalConfig(t *testing.T) config.Config {
 	t.Helper()
 	cfg := providerConfig(t)
 	cfg.Email.BaseURL = "http://localhost:8080"
-	cfg.Email.Owner, cfg.Email.RPID = "pat", "localhost"
+	cfg.Email.Owner, cfg.Email.RPID = "owner", "localhost"
 	cfg.Email.ReceiptPublicKey = "-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n"
 	cfg.Email.ApproverSecret = strings.Repeat("s", 32)
 	return cfg

@@ -172,7 +172,7 @@ func newRig(t *testing.T, live bool) *rig {
 	ap := flowtest.New()
 	ap.Now = clk.Now
 	f := fake.New("me@example.com")
-	acct := store.Account{Owner: "pat", ID: "acc_one", Provider: store.ProviderGoogle, ProviderUID: "me@example.com", Address: "me@example.com",
+	acct := store.Account{Owner: "owner", ID: "acc_one", Provider: store.ProviderGoogle, ProviderUID: "me@example.com", Address: "me@example.com",
 		Nickname: "Me", Status: store.StatusOK, InviteEnabled: true, HourlyCap: 10, Created: clk.Now(), Updated: clk.Now(),
 		Services: map[string]store.ServiceGrant{store.ServiceCalendar: {Scopes: []string{calEvents, calRead}, GrantedAt: clk.Now()}}}
 	if err := st.CreateAccount(ctx, acct); err != nil {
@@ -260,7 +260,7 @@ func (r *rig) mustCancel(ev provider.Event) inviteflow.RequestOut {
 
 func (r *rig) status(id string) inviteflow.StatusOut {
 	r.t.Helper()
-	out, err := r.svc.Status(ctx, "pat", id)
+	out, err := r.svc.Status(ctx, "owner", id)
 	if err != nil {
 		r.t.Fatalf("Status(%s): %v", id, err)
 	}
@@ -327,7 +327,7 @@ func TestCreateRequestCarriesTheWholeChangeAndCreatesNothing(t *testing.T) {
 	}
 	p := r.payload(out.RequestID)
 	if p.Operation != api.CalOpCreate || p.OrganizerRole != api.CalRoleOrganizer || p.Original != nil || p.Proposed == nil || p.Proposed.Title != "Kickoff" ||
-		p.Owner != "pat" || p.AccountID != r.acct.ID || p.FromAddress != "me@example.com" || p.Target.CalendarID != fake.PrimaryID {
+		p.Owner != "owner" || p.AccountID != r.acct.ID || p.FromAddress != "me@example.com" || p.Target.CalendarID != fake.PrimaryID {
 		t.Fatalf("payload = %+v", p)
 	}
 	if len(p.Recipients) != 2 || p.Recipients[0].Email != "carol@example.com" && p.Recipients[0].Email != "bob@other.example" {
@@ -407,14 +407,14 @@ func TestRequestsAreRefusedForAnAccountThatIsNotReady(t *testing.T) {
 		code string
 	}{
 		"invites off": {func(r *rig) {
-			must(r.t, r.st.UpdateAccount(ctx, "pat", r.acct.ID, store.AccountPatch{InviteEnabled: store.Ptr(false)}))
+			must(r.t, r.st.UpdateAccount(ctx, "owner", r.acct.ID, store.AccountPatch{InviteEnabled: store.Ptr(false)}))
 		}, inviteflow.CodeInvitesNotOn},
 		"calendar partial": {func(r *rig) {
 			g := map[string]store.ServiceGrant{store.ServiceCalendar: {Scopes: []string{calRead}, GrantedAt: r.clk.Now()}}
-			must(r.t, r.st.UpdateAccount(ctx, "pat", r.acct.ID, store.AccountPatch{Services: &g}))
+			must(r.t, r.st.UpdateAccount(ctx, "owner", r.acct.ID, store.AccountPatch{Services: &g}))
 		}, inviteflow.CodeNotGranted},
 		"needs reauth": {func(r *rig) {
-			must(r.t, r.st.UpdateAccount(ctx, "pat", r.acct.ID, store.AccountPatch{Status: store.Ptr(store.StatusNeedsReauth)}))
+			must(r.t, r.st.UpdateAccount(ctx, "owner", r.acct.ID, store.AccountPatch{Status: store.Ptr(store.StatusNeedsReauth)}))
 		}, inviteflow.CodeAccountNotReady},
 		"kill switch": {func(r *rig) { must(r.t, r.st.SetKillSwitch(ctx, true, "testing", r.clk.Now())) }, inviteflow.CodeKillSwitch},
 		"provider kill switch": {func(r *rig) {
@@ -425,7 +425,7 @@ func TestRequestsAreRefusedForAnAccountThatIsNotReady(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t, true)
 			c.mut(r)
-			a, err := r.st.GetAccount(ctx, "pat", r.acct.ID)
+			a, err := r.st.GetAccount(ctx, "owner", r.acct.ID)
 			must(t, err)
 			in := provider.EventInput{Title: "x", Start: at(9), End: at(10), Attendees: attendees("bob@other.example")}
 			_, err = r.svc.RequestInvite(ctx, inviteflow.RequestIn{Account: a, Operation: api.CalOpCreate, CalendarID: fake.PrimaryID, Event: &in})
@@ -662,7 +662,7 @@ func TestKillSwitchFlippedAfterApprovalBlocksDispatch(t *testing.T) {
 func TestInvitesTurnedOffAfterApprovalBlocksDispatch(t *testing.T) {
 	r := newRig(t, true)
 	id := r.approved(r.create("Kickoff", "me@example.com", "bob@other.example"))
-	must(t, r.st.UpdateAccount(ctx, "pat", r.acct.ID, store.AccountPatch{InviteEnabled: store.Ptr(false)}))
+	must(t, r.st.UpdateAccount(ctx, "owner", r.acct.ID, store.AccountPatch{InviteEnabled: store.Ptr(false)}))
 	if out := r.status(id); out.Status != inviteflow.StatusBlocked {
 		t.Fatalf("status = %+v", out)
 	}
@@ -766,7 +766,7 @@ func TestTenConcurrentStatusCallsApplyExactlyOnce(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, err := r.svc.Status(ctx, "pat", id); err != nil {
+			if _, err := r.svc.Status(ctx, "owner", id); err != nil {
 				errs <- err.Error()
 			}
 		}()
@@ -804,7 +804,7 @@ func TestConcurrentInvitesAtCapMinusOneHaveExactlyOneClaimant(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				out, err := r.svc.Status(ctx, "pat", id)
+				out, err := r.svc.Status(ctx, "owner", id)
 				if err != nil {
 					t.Errorf("status: %v", err)
 					return
@@ -834,7 +834,7 @@ func TestConcurrentInvitesAtCapMinusOneHaveExactlyOneClaimant(t *testing.T) {
 func TestTheHourlyCapIsSharedWithSends(t *testing.T) {
 	r := newRig(t, true)
 	for i := range r.acct.HourlyCap - 2 {
-		must(t, r.st.ClaimSend(ctx, store.SendRow{RequestID: "send-" + string(rune('a'+i)), Owner: "pat", AccountID: r.acct.ID, Created: r.clk.Now()}, r.acct.HourlyCap))
+		must(t, r.st.ClaimSend(ctx, store.SendRow{RequestID: "send-" + string(rune('a'+i)), Owner: "owner", AccountID: r.acct.ID, Created: r.clk.Now()}, r.acct.HourlyCap))
 	}
 	id := r.approved(r.create("Kickoff", "me@example.com", "bob@other.example"))
 	other := r.approved(r.create("Second", "me@example.com", "carol@other.example"))
@@ -842,7 +842,7 @@ func TestTheHourlyCapIsSharedWithSends(t *testing.T) {
 		t.Fatalf("the invite slot: %+v", out)
 	}
 	// A send takes the last slot: the second invite meets the shared cap.
-	must(t, r.st.ClaimSend(ctx, store.SendRow{RequestID: "send-last", Owner: "pat", AccountID: r.acct.ID, Created: r.clk.Now()}, r.acct.HourlyCap))
+	must(t, r.st.ClaimSend(ctx, store.SendRow{RequestID: "send-last", Owner: "owner", AccountID: r.acct.ID, Created: r.clk.Now()}, r.acct.HourlyCap))
 	if out := r.status(other); out.Status != inviteflow.StatusRateLimited {
 		t.Fatalf("at the shared cap: %+v", out)
 	}
@@ -850,7 +850,7 @@ func TestTheHourlyCapIsSharedWithSends(t *testing.T) {
 		t.Errorf("%d events", r.events())
 	}
 	// The invite's slot counts against sends too.
-	if err := r.st.ClaimSend(ctx, store.SendRow{RequestID: "send-over", Owner: "pat", AccountID: r.acct.ID, Created: r.clk.Now()}, r.acct.HourlyCap); !errors.Is(err, store.ErrRateLimited) {
+	if err := r.st.ClaimSend(ctx, store.SendRow{RequestID: "send-over", Owner: "owner", AccountID: r.acct.ID, Created: r.clk.Now()}, r.acct.HourlyCap); !errors.Is(err, store.ErrRateLimited) {
 		t.Errorf("a send at the shared cap: %v", err)
 	}
 }
@@ -874,7 +874,7 @@ func TestConsumeUsesTheRequestsOwnClaimantAndAnotherClaimantFailsTheRequest(t *t
 	// Another claimant consumed it after moose claimed the row: the request fails.
 	r3 := newRig(t, true)
 	id3 := r3.approved(r3.create("Kickoff", "me@example.com", "bob@other.example"))
-	must(t, r3.st.ClaimCalendarRequest(ctx, store.CalendarRow{RequestID: id3, Owner: "pat", AccountID: r3.acct.ID, Operation: api.CalOpCreate, DedupeKey: id3, Created: r3.clk.Now()}, r3.acct.HourlyCap))
+	must(t, r3.st.ClaimCalendarRequest(ctx, store.CalendarRow{RequestID: id3, Owner: "owner", AccountID: r3.acct.ID, Operation: api.CalOpCreate, DedupeKey: id3, Created: r3.clk.Now()}, r3.acct.HourlyCap))
 	if _, err := r3.ap.Consume(ctx, id3, "someone-else"); err != nil {
 		t.Fatal(err)
 	}
@@ -906,14 +906,14 @@ func TestStatusOfAnotherOwnersRequestIsNotFound(t *testing.T) {
 	if _, err := r.svc.Status(ctx, "intruder", out.RequestID); r.refusal(err).Code != inviteflow.CodeNotFound {
 		t.Errorf("another owner: %v", err)
 	}
-	if _, err := r.svc.Status(ctx, "pat", "nope"); r.refusal(err).Code != inviteflow.CodeNotFound {
+	if _, err := r.svc.Status(ctx, "owner", "nope"); r.refusal(err).Code != inviteflow.CodeNotFound {
 		t.Errorf("unknown id: %v", err)
 	}
 	en, err := r.svc.RequestEnable(ctx, r.disabledAccount(), r.acct.Address)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.svc.Status(ctx, "pat", en.RequestID); r.refusal(err).Code != inviteflow.CodeNotFound {
+	if _, err := r.svc.Status(ctx, "owner", en.RequestID); r.refusal(err).Code != inviteflow.CodeNotFound {
 		t.Errorf("an enable request is not an invite request: %v", err)
 	}
 }
@@ -1092,7 +1092,7 @@ func TestACrashInDispatchingBecomesUnknownThenIsSettledNeverReplayed(t *testing.
 	id := r.approved(r.create("Kickoff", "me@example.com", "bob@other.example"))
 	// The earlier process claimed the row, started the call and died; the
 	// provider did apply it, under the request's dedupe key.
-	must(t, r.st.ClaimCalendarRequest(ctx, store.CalendarRow{RequestID: id, Owner: "pat", AccountID: r.acct.ID, Operation: api.CalOpCreate, DedupeKey: id, Created: r.clk.Now()}, r.acct.HourlyCap))
+	must(t, r.st.ClaimCalendarRequest(ctx, store.CalendarRow{RequestID: id, Owner: "owner", AccountID: r.acct.ID, Operation: api.CalOpCreate, DedupeKey: id, Created: r.clk.Now()}, r.acct.HourlyCap))
 	_, err := r.st.AdvanceCalendarRequest(ctx, id, store.CalendarClaimed, store.CalendarDispatching, "", r.clk.Now())
 	must(t, err)
 	if _, err := r.fake.CreateEvent(ctx, fake.PrimaryID, provider.EventInput{Title: "Kickoff", Description: "d", Start: at(9), End: at(10), Attendees: attendees("bob@other.example")}, provider.CreateOptions{DedupeKey: id}); err != nil {
@@ -1115,7 +1115,7 @@ func TestACrashInDispatchingBecomesUnknownThenIsSettledNeverReplayed(t *testing.
 func TestCrashAfterClaimedResumesAtConsume(t *testing.T) {
 	r := newRig(t, true)
 	id := r.approved(r.create("Kickoff", "me@example.com", "bob@other.example"))
-	must(t, r.st.ClaimCalendarRequest(ctx, store.CalendarRow{RequestID: id, Owner: "pat", AccountID: r.acct.ID, Operation: api.CalOpCreate, DedupeKey: id, Created: r.clk.Now()}, r.acct.HourlyCap))
+	must(t, r.st.ClaimCalendarRequest(ctx, store.CalendarRow{RequestID: id, Owner: "owner", AccountID: r.acct.ID, Operation: api.CalOpCreate, DedupeKey: id, Created: r.clk.Now()}, r.acct.HourlyCap))
 	out := r.status(id)
 	if out.Status != store.CalendarApplied || r.events() != 1 {
 		t.Fatalf("status %+v, %d events", out, r.events())
@@ -1158,7 +1158,7 @@ func TestProviderAcceptedButNotRecordedIsSettledByReconciliation(t *testing.T) {
 			// The ledger write that records `applied` fails, as a crash right after
 			// the provider accepted the change would.
 			r.svc.Store = &failingAdvance{Store: r.st, to: store.CalendarApplied}
-			out, err := r.svc.Status(ctx, "pat", id)
+			out, err := r.svc.Status(ctx, "owner", id)
 			if err != nil || out.Status != inviteflow.StatusDispatching {
 				t.Fatalf("status = %+v, %v", out, err)
 			}
@@ -1198,8 +1198,8 @@ func n(r *rig, t *testing.T) int {
 
 func (r *rig) disabledAccount() store.Account {
 	r.t.Helper()
-	must(r.t, r.st.UpdateAccount(ctx, "pat", r.acct.ID, store.AccountPatch{InviteEnabled: store.Ptr(false)}))
-	a, err := r.st.GetAccount(ctx, "pat", r.acct.ID)
+	must(r.t, r.st.UpdateAccount(ctx, "owner", r.acct.ID, store.AccountPatch{InviteEnabled: store.Ptr(false)}))
+	a, err := r.st.GetAccount(ctx, "owner", r.acct.ID)
 	must(r.t, err)
 	r.acct = a
 	return a

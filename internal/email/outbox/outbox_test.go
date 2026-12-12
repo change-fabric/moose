@@ -60,7 +60,7 @@ func newStore(t *testing.T) (store.Store, *spy) {
 
 func claim(t *testing.T, st store.Store, id string) {
 	t.Helper()
-	if err := st.ClaimSend(ctx, store.SendRow{RequestID: id, Owner: "pat", AccountID: "acc_1", Created: t0}, 10); err != nil {
+	if err := st.ClaimSend(ctx, store.SendRow{RequestID: id, Owner: "owner", AccountID: "acc_1", Created: t0}, 10); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -163,7 +163,7 @@ func TestOutboxWrittenWithLedgerTransition(t *testing.T) {
 	}
 
 	// The calendar ledger does the same.
-	if err := st.ClaimCalendarRequest(ctx, store.CalendarRow{RequestID: "apr_c", Owner: "pat", AccountID: "acc_1", Operation: "create", Created: t0}, 10); err != nil {
+	if err := st.ClaimCalendarRequest(ctx, store.CalendarRow{RequestID: "apr_c", Owner: "owner", AccountID: "acc_1", Operation: "create", Created: t0}, 10); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.AdvanceCalendarRequest(ctx, "apr_c", store.CalendarClaimed, store.CalendarDispatching, "", t0); err != nil {
@@ -191,7 +191,7 @@ func TestOutboxHoldsNoPayload(t *testing.T) {
 	t.Cleanup(func() { _ = st.Close() })
 	const marker = "MARKER-rcpt@secret.example"
 	// The approval carries the content; the ledger row and the outbox must not.
-	if _, _, err := st.CreateApproval(ctx, store.Approval{ID: "apr_1", Owner: "pat", AccountID: "acc_1", IdempotencyKey: "k1", Kind: store.KindEmailSend, Payload: json.RawMessage(`{"recipients":["` + marker + `"]}`), Status: store.ApprovalPending, Created: t0, Expires: t0.Add(time.Hour)}, t0.Add(time.Hour)); err != nil {
+	if _, _, err := st.CreateApproval(ctx, store.Approval{ID: "apr_1", Owner: "owner", AccountID: "acc_1", IdempotencyKey: "k1", Kind: store.KindEmailSend, Payload: json.RawMessage(`{"recipients":["` + marker + `"]}`), Status: store.ApprovalPending, Created: t0, Expires: t0.Add(time.Hour)}, t0.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	claim(t, st, "apr_1")

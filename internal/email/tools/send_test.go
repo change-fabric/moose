@@ -44,7 +44,7 @@ func newSendEnv(t *testing.T, live bool) *sendEnv {
 func (e *sendEnv) sender(id, addr string) *fake.Provider {
 	e.t.Helper()
 	p := e.account(id, addr, store.StatusOK)
-	a, err := e.st.GetAccount(context.Background(), "pat", id)
+	a, err := e.st.GetAccount(context.Background(), "owner", id)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -440,7 +440,7 @@ func TestEnableSendThroughTheTools(t *testing.T) {
 	if again.Status != "pending" || again.RequestID != out.RequestID {
 		t.Fatalf("second call = %+v", again)
 	}
-	a, _ := e.st.GetAccount(context.Background(), "pat", "acc_a")
+	a, _ := e.st.GetAccount(context.Background(), "owner", "acc_a")
 	if a.SendEnabled {
 		t.Fatal("send was enabled without an approval")
 	}
@@ -451,7 +451,7 @@ func TestEnableSendThroughTheTools(t *testing.T) {
 	if done.Status != "enabled" || !done.SendEnabled {
 		t.Fatalf("after approval: %+v", done)
 	}
-	if a, _ = e.st.GetAccount(context.Background(), "pat", "acc_a"); !a.SendEnabled {
+	if a, _ = e.st.GetAccount(context.Background(), "owner", "acc_a"); !a.SendEnabled {
 		t.Fatal("send_enabled was not stored")
 	}
 
@@ -461,7 +461,7 @@ func TestEnableSendThroughTheTools(t *testing.T) {
 	if off.Status != "disabled" || off.SendEnabled {
 		t.Fatalf("disable: %+v", off)
 	}
-	if a, _ = e.st.GetAccount(context.Background(), "pat", "acc_a"); a.SendEnabled {
+	if a, _ = e.st.GetAccount(context.Background(), "owner", "acc_a"); a.SendEnabled {
 		t.Fatal("disable did not apply")
 	}
 }
@@ -501,7 +501,7 @@ func TestEnableSendReceiptForAnotherAccountIsRejectedThroughTheTool(t *testing.T
 	if !res.IsError || !strings.HasPrefix(errText(res), "receipt_invalid:") {
 		t.Fatalf("substituted receipt: %q", errText(res))
 	}
-	if a, _ := e.st.GetAccount(context.Background(), "pat", "acc_a"); a.SendEnabled {
+	if a, _ := e.st.GetAccount(context.Background(), "owner", "acc_a"); a.SendEnabled {
 		t.Fatal("a receipt for another account enabled sending")
 	}
 }
@@ -521,7 +521,7 @@ func TestListAccountsAppliesAnApprovedEnable(t *testing.T) {
 	if !list.Accounts[0].SendEnabled || list.Accounts[0].HourlyCap == nil {
 		t.Fatalf("after approval: %+v", list.Accounts[0])
 	}
-	if a, _ := e.st.GetAccount(context.Background(), "pat", "acc_a"); !a.SendEnabled {
+	if a, _ := e.st.GetAccount(context.Background(), "owner", "acc_a"); !a.SendEnabled {
 		t.Fatal("the listing did not store send_enabled")
 	}
 }

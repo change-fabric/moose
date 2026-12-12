@@ -263,11 +263,11 @@ func TestProfileReadsAddressAndSenderName(t *testing.T) {
 	c := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/gmail/v1/users/me/profile":
-			writeJSON(w, map[string]any{"emailAddress": "Pat@Example.com"})
+			writeJSON(w, map[string]any{"emailAddress": "Owner@Example.com"})
 		case "/gmail/v1/users/me/settings/sendAs":
 			writeJSON(w, map[string]any{"sendAs": []map[string]any{
 				{"sendAsEmail": "alias@example.com", "displayName": "Alias"},
-				{"sendAsEmail": "pat@example.com", "displayName": "Pat Taylor", "isPrimary": true},
+				{"sendAsEmail": "owner@example.com", "displayName": "Owner Name", "isPrimary": true},
 			}})
 		default:
 			http.NotFound(w, r)
@@ -277,7 +277,7 @@ func TestProfileReadsAddressAndSenderName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Address != "Pat@Example.com" || p.DisplayName != "Pat Taylor" {
+	if p.Address != "Owner@Example.com" || p.DisplayName != "Owner Name" {
 		t.Fatalf("profile = %+v", p)
 	}
 }
@@ -285,13 +285,13 @@ func TestProfileReadsAddressAndSenderName(t *testing.T) {
 func TestProfileSurvivesSendAsFailureAndMapsAuthErrors(t *testing.T) {
 	c := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/gmail/v1/users/me/profile" {
-			writeJSON(w, map[string]any{"emailAddress": "pat@example.com"})
+			writeJSON(w, map[string]any{"emailAddress": "owner@example.com"})
 			return
 		}
 		http.Error(w, "forbidden", http.StatusForbidden)
 	}))
 	p, err := c.Profile(context.Background())
-	if err != nil || p.Address != "pat@example.com" || p.DisplayName != "" {
+	if err != nil || p.Address != "owner@example.com" || p.DisplayName != "" {
 		t.Fatalf("profile = %+v, %v", p, err)
 	}
 	bad := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -7,7 +7,7 @@
   "title": "Expired",
   "heading": "Expired",
   "message": "This request expired before it was decided. To try again, ask Claude for a new one.",
-  "payload_sha256": "229bc917a2b12c638f8c5e32554572e21c19d9b28daba3436846ea81d57834e7",
+  "payload_sha256": "98ae5a7a655e30a0db136510e95cffb66ba7b32fc438391bdbde63959c70e5a8",
   "needs_from": true,
   "requires_ack": false
 }

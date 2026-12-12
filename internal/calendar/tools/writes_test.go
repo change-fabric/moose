@@ -687,7 +687,7 @@ func TestRespondRefusesYourOwnEventAndAnEventYouAreNotInvitedTo(t *testing.T) {
 }
 
 func TestWriteToolDescriptionsStateTheRules(t *testing.T) {
-	cs := connect(t, tools.Deps{Store: seed(t), FallbackOwner: "pat"})
+	cs := connect(t, tools.Deps{Store: seed(t), FallbackOwner: "owner"})
 	list, err := cs.ListTools(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)

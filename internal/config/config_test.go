@@ -216,7 +216,7 @@ func TestValidateCalendar(t *testing.T) {
 
 	// Dev without a public origin needs a dev identity.
 	wantErr(t, load(t, on+"}\n", nil).ValidateCalendar(), "dev identity")
-	if err := load(t, on+"}\n", map[string]string{"MOOSE_DEV_IDENTITY": "pat"}).ValidateCalendar(); err != nil {
+	if err := load(t, on+"}\n", map[string]string{"MOOSE_DEV_IDENTITY": "owner"}).ValidateCalendar(); err != nil {
 		t.Fatalf("dev with a dev identity: %v", err)
 	}
 	if err := load(t, on+", base_url: 'https://moose.example.org'}\n", nil).ValidateCalendar(); err != nil {

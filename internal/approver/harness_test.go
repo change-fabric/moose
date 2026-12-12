@@ -34,7 +34,7 @@ import (
 const (
 	rpID   = "moose.example.org"
 	origin = "https://moose.example.org"
-	owner  = "pat"
+	owner  = "owner"
 )
 
 var t0 = time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)

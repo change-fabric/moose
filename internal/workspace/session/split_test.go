@@ -60,7 +60,7 @@ func TestSplitReadErrorSignsTheRequestOut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, value, err := m.Mint("pat")
+	_, value, err := m.Mint("owner")
 	if err != nil {
 		t.Fatal(err)
 	}

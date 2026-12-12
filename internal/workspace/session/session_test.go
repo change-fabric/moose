@@ -32,7 +32,7 @@ func newManager(t *testing.T) (*session.Manager, *clock) {
 
 func TestSessionRoundTrip(t *testing.T) {
 	m, c := newManager(t)
-	claims, value, err := m.Mint("pat@example.com")
+	claims, value, err := m.Mint("owner@example.com")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,11 +40,11 @@ func TestSessionRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Owner != "pat@example.com" || got.SID != claims.SID || !session.ValidSID(got.SID) ||
+	if got.Owner != "owner@example.com" || got.SID != claims.SID || !session.ValidSID(got.SID) ||
 		!got.IssuedAt.Equal(c.t) || !got.Expires.Equal(c.t.Add(session.IdleTTL)) {
 		t.Fatalf("claims = %+v", got)
 	}
-	_, other, _ := m.Mint("pat@example.com")
+	_, other, _ := m.Mint("owner@example.com")
 	if other == value {
 		t.Fatal("two sessions share a value")
 	}
@@ -58,7 +58,7 @@ func TestSessionRoundTrip(t *testing.T) {
 
 func TestSessionKeyIsDomainSeparated(t *testing.T) {
 	m, _ := newManager(t)
-	_, value, _ := m.Mint("pat")
+	_, value, _ := m.Mint("owner")
 	// The same secret used raw (as the approver API does) must not verify.
 	p, _, _ := strings.Cut(value, ".")
 	forged := p + "." + rawMAC(p)
@@ -69,7 +69,7 @@ func TestSessionKeyIsDomainSeparated(t *testing.T) {
 
 func TestSessionRejectsTamper(t *testing.T) {
 	m, _ := newManager(t)
-	_, value, _ := m.Mint("pat")
+	_, value, _ := m.Mint("owner")
 	p, mac, _ := strings.Cut(value, ".")
 	for name, v := range map[string]string{
 		"empty":        "",
@@ -91,7 +91,7 @@ func TestSessionRejectsTamper(t *testing.T) {
 
 func TestSessionSlidingRenewal(t *testing.T) {
 	m, c := newManager(t)
-	claims, _, _ := m.Mint("pat")
+	claims, _, _ := m.Mint("owner")
 	// Not yet half through the idle window: no reissue.
 	c.advance(20 * time.Minute)
 	if _, ok := m.Renew(claims); ok {
@@ -119,7 +119,7 @@ func TestSessionSlidingRenewal(t *testing.T) {
 
 func TestSessionAbsoluteExpiry(t *testing.T) {
 	m, c := newManager(t)
-	claims, value, _ := m.Mint("pat")
+	claims, value, _ := m.Mint("owner")
 	// Use it every 40 minutes for 11 h 20 min; it keeps sliding.
 	for i := 0; i < 17; i++ {
 		c.advance(40 * time.Minute)
@@ -216,7 +216,7 @@ func (f *fakeRevs) Revoke(_ context.Context, sid string, until time.Time) error 
 func TestGuardFailsClosedWithoutARevocationStore(t *testing.T) {
 	m, _ := newManager(t)
 	g := &session.Guard{Manager: m}
-	_, v, _ := m.Mint("pat")
+	_, v, _ := m.Mint("owner")
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	r.AddCookie(&http.Cookie{Name: session.CookieName, Value: v})
 	if _, err := g.Authenticate(httptest.NewRecorder(), r); !errors.Is(err, session.ErrUnreachable) {
@@ -228,7 +228,7 @@ func TestGuardCookieAttributes(t *testing.T) {
 	m, _ := newManager(t)
 	g := &session.Guard{Manager: m, Revocations: &fakeRevs{rows: map[string]time.Time{}}}
 	w := httptest.NewRecorder()
-	if _, err := g.Start(w, nil, "pat"); err != nil {
+	if _, err := g.Start(w, nil, "owner"); err != nil {
 		t.Fatal(err)
 	}
 	cs := w.Result().Cookies()
@@ -267,7 +267,7 @@ func TestSignOutRevokesIdleExpiredSession(t *testing.T) {
 	m, c := newManager(t)
 	revs := &fakeRevs{rows: map[string]time.Time{}}
 	g := &session.Guard{Manager: m, Revocations: revs}
-	claims, v, _ := m.Mint("pat")
+	claims, v, _ := m.Mint("owner")
 	c.advance(session.IdleTTL + time.Minute)
 	r := httptest.NewRequest(http.MethodPost, "/connect/signout", nil)
 	r.AddCookie(&http.Cookie{Name: session.CookieName, Value: v})
@@ -284,7 +284,7 @@ func TestPendingCookieKeepsEveryFailedSID(t *testing.T) {
 	m, _ := newManager(t)
 	revs := &fakeRevs{rows: map[string]time.Time{}, down: true}
 	g := &session.Guard{Manager: m, Revocations: revs}
-	first, v1, _ := m.Mint("pat")
+	first, v1, _ := m.Mint("owner")
 	r := httptest.NewRequest(http.MethodPost, "/", nil)
 	r.AddCookie(&http.Cookie{Name: session.CookieName, Value: v1})
 	w := httptest.NewRecorder()
@@ -292,7 +292,7 @@ func TestPendingCookieKeepsEveryFailedSID(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 	p := pendingOf(t, w)
-	second, v2, _ := m.Mint("pat")
+	second, v2, _ := m.Mint("owner")
 	r = httptest.NewRequest(http.MethodPost, "/", nil)
 	r.AddCookie(&http.Cookie{Name: session.CookieName, Value: v2})
 	r.AddCookie(p)
@@ -353,7 +353,7 @@ func TestRepeatedFailedSignOutsLoseNoSID(t *testing.T) {
 			r.AddCookie(pending)
 		}
 		w := httptest.NewRecorder()
-		c, err := g.Start(w, r, "pat")
+		c, err := g.Start(w, r, "owner")
 		if err != nil {
 			if !errors.Is(err, session.ErrTooManyPending) || len(sids) != session.MaxPendingSIDs-1 {
 				t.Fatalf("sign-in %d: err %v with %d pending", i, err, len(sids))
@@ -390,7 +390,7 @@ func TestPendingRevocationRetryableUntilAbsoluteExpiry(t *testing.T) {
 	m, c := newManager(t)
 	revs := &fakeRevs{rows: map[string]time.Time{}, down: true}
 	g := &session.Guard{Manager: m, Revocations: revs}
-	_, v, _ := m.Mint("pat")
+	_, v, _ := m.Mint("owner")
 	r := httptest.NewRequest(http.MethodPost, "/", nil)
 	r.AddCookie(&http.Cookie{Name: session.CookieName, Value: v})
 	w := httptest.NewRecorder()
@@ -418,7 +418,7 @@ func TestUnretriedSignOutCopyLivesToAbsoluteExpiry(t *testing.T) {
 	m, c := newManager(t)
 	revs := &fakeRevs{rows: map[string]time.Time{}, down: true}
 	g := &session.Guard{Manager: m, Revocations: revs}
-	_, v, _ := m.Mint("pat")
+	_, v, _ := m.Mint("owner")
 	r := httptest.NewRequest(http.MethodPost, "/", nil)
 	r.AddCookie(&http.Cookie{Name: session.CookieName, Value: v})
 	_ = g.SignOut(httptest.NewRecorder(), r)

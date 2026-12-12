@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-const approverBase = "approver: {rp_id: moose.example.org, origin: 'https://moose.example.org', owner: pat%s}\n"
+const approverBase = "approver: {rp_id: moose.example.org, origin: 'https://moose.example.org', owner: owner%s}\n"
 
 var hmacSecret = strings.Repeat("h", 40)
 
@@ -44,7 +44,7 @@ func TestApproverServeRequirements(t *testing.T) {
 		want          string
 	}{
 		{"no owner", "approver: {rp_id: x, origin: 'https://x'}\n", good, "approver.owner"},
-		{"origin with a path", "approver: {rp_id: x, origin: 'https://x/approve', owner: pat}\n", good, "no path"},
+		{"origin with a path", "approver: {rp_id: x, origin: 'https://x/approve', owner: owner}\n", good, "no path"},
 		{"no preview key", strings.Replace(approverBase, "%s", "", 1), with(map[string]string{"MOOSE_APPROVER_DEV_KEY": ""}), "approver.kms_key_id"},
 		{"both preview keys", strings.Replace(approverBase, "%s", ", kms_key_id: k", 1), good, "not both"},
 		{"short dev key", strings.Replace(approverBase, "%s", "", 1), with(map[string]string{"MOOSE_APPROVER_DEV_KEY": "c2hvcnQ="}), "32 bytes"},
@@ -78,11 +78,11 @@ func TestApproverServeProdRefusesDevSettings(t *testing.T) {
 
 func TestApproverSettingsComeFromTheEnvironment(t *testing.T) {
 	cfg := load(t, "approver: {}\n", map[string]string{
-		"MOOSE_APPROVER_RP_ID": "moose.example.org", "MOOSE_APPROVER_ORIGIN": "https://moose.example.org", "MOOSE_APPROVER_OWNER": "pat",
+		"MOOSE_APPROVER_RP_ID": "moose.example.org", "MOOSE_APPROVER_ORIGIN": "https://moose.example.org", "MOOSE_APPROVER_OWNER": "owner",
 		"MOOSE_APPROVER_SIGNING_KEY_ID": "alias/receipts", "MOOSE_APPROVER_KMS_KEY_ID": "alias/seal", "MOOSE_APPROVER_HMAC_SECRET_ARN": "arn:x",
 	})
 	a := cfg.Approver
-	if a.RPID != "moose.example.org" || a.Origin != "https://moose.example.org" || a.Owner != "pat" ||
+	if a.RPID != "moose.example.org" || a.Origin != "https://moose.example.org" || a.Owner != "owner" ||
 		a.SigningKeyID != "alias/receipts" || a.KMSKeyID != "alias/seal" || a.HMACSecretARN != "arn:x" {
 		t.Fatalf("env overrides not applied: %+v", a)
 	}

@@ -75,7 +75,7 @@ func newRig(t *testing.T, live bool) *rig {
 	ap := flowtest.New()
 	ap.Now = clk.Now
 	prov := fake.New()
-	acct := store.Account{Owner: "pat", ID: "acc_one", Provider: store.ProviderGoogle, ProviderUID: "me@example.com", Address: "me@example.com",
+	acct := store.Account{Owner: "owner", ID: "acc_one", Provider: store.ProviderGoogle, ProviderUID: "me@example.com", Address: "me@example.com",
 		Nickname: "Me", Status: store.StatusOK, SendEnabled: true, HourlyCap: 10, Created: clk.Now(), Updated: clk.Now()}
 	if err := st.CreateAccount(ctx, acct); err != nil {
 		t.Fatal(err)
@@ -89,7 +89,7 @@ func newRig(t *testing.T, live bool) *rig {
 // addAccount adds a second account with its own provider.
 func (r *rig) addAccount(id, addr string) (store.Account, *fake.Provider) {
 	r.t.Helper()
-	a := store.Account{Owner: "pat", ID: id, Provider: store.ProviderGoogle, ProviderUID: addr, Address: addr, Nickname: id, Status: store.StatusOK,
+	a := store.Account{Owner: "owner", ID: id, Provider: store.ProviderGoogle, ProviderUID: addr, Address: addr, Nickname: id, Status: store.StatusOK,
 		SendEnabled: true, HourlyCap: 10, ColorIndex: 1, Created: r.clk.Now(), Updated: r.clk.Now()}
 	if err := r.st.CreateAccount(ctx, a); err != nil {
 		r.t.Fatal(err)
@@ -139,7 +139,7 @@ func (r *rig) approved(draftID string) string {
 
 func (r *rig) status(id string) sendflow.StatusOut {
 	r.t.Helper()
-	out, err := r.svc.Status(ctx, "pat", id)
+	out, err := r.svc.Status(ctx, "owner", id)
 	if err != nil {
 		r.t.Fatalf("Status(%s): %v", id, err)
 	}
@@ -230,7 +230,7 @@ func TestPreviewFieldsEqualTheFieldsParsedFromTheFinalBytes(t *testing.T) {
 		t.Errorf("send preview color %q pattern %q, want the account's stored look", pv.Color, pv.Pattern)
 	}
 	// Parse the stored snapshot independently.
-	snap, err := r.svc.Seal.Open(ctx, r.approval(it.RequestID).Snapshot, envelope.Context{Owner: "pat", AccountID: r.acct.ID})
+	snap, err := r.svc.Seal.Open(ctx, r.approval(it.RequestID).Snapshot, envelope.Context{Owner: "owner", AccountID: r.acct.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -393,7 +393,7 @@ func TestSendRefusedWhileSendEnabledIsFalse(t *testing.T) {
 func TestSendEnabledTurnedOffAfterApprovalBlocksDispatch(t *testing.T) {
 	r := newRig(t, true)
 	id := r.approved(r.draft("a@example.com", "s", "b"))
-	fresh, _ := r.st.GetAccount(ctx, "pat", r.acct.ID)
+	fresh, _ := r.st.GetAccount(ctx, "owner", r.acct.ID)
 	fresh.SendEnabled = false
 	if err := r.st.UpdateAccount(ctx, fresh.Owner, fresh.ID, store.AccountPatch{SendEnabled: store.Ptr(false)}); err != nil {
 		t.Fatal(err)
@@ -416,7 +416,7 @@ func TestSendEnabledTurnedOffAfterApprovalBlocksDispatch(t *testing.T) {
 func TestAccountNotOKAtDispatchBlocks(t *testing.T) {
 	r := newRig(t, true)
 	id := r.approved(r.draft("a@example.com", "s", "b"))
-	fresh, _ := r.st.GetAccount(ctx, "pat", r.acct.ID)
+	fresh, _ := r.st.GetAccount(ctx, "owner", r.acct.ID)
 	fresh.Status = store.StatusNeedsReauth
 	_ = r.st.UpdateAccount(ctx, fresh.Owner, fresh.ID, store.AccountPatch{Status: store.Ptr(store.StatusNeedsReauth)})
 	if out := r.status(id); out.Status != sendflow.StatusBlocked || !strings.Contains(out.Note, "needs reauth") {
@@ -504,7 +504,7 @@ func TestAStoredPayloadThatWasEditedIsNotTrusted(t *testing.T) {
 	if bytes.Equal(forged, ap.Payload) {
 		t.Fatal("test setup: payload did not change")
 	}
-	got, _, err := r.st.CreateApproval(ctx, store.Approval{ID: "forged", Owner: "pat", Kind: store.KindEmailSend, AccountID: ap.AccountID, IdempotencyKey: "k-forged",
+	got, _, err := r.st.CreateApproval(ctx, store.Approval{ID: "forged", Owner: "owner", Kind: store.KindEmailSend, AccountID: ap.AccountID, IdempotencyKey: "k-forged",
 		PayloadSHA256: ap.PayloadSHA256, Payload: forged, DraftID: ap.DraftID, RFC822SHA256: ap.RFC822SHA256, Snapshot: ap.Snapshot, Status: store.ApprovalPending,
 		Created: r.clk.Now(), Expires: ap.Expires}, r.clk.Now())
 	if err != nil || got.ID != "forged" {
@@ -587,7 +587,7 @@ func TestTenConcurrentStatusCallsProduceExactlyOneSend(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			out, err := r.svc.Status(ctx, "pat", id)
+			out, err := r.svc.Status(ctx, "owner", id)
 			if err != nil {
 				statuses <- "error: " + err.Error()
 				return
@@ -629,7 +629,7 @@ func TestConcurrentSendsAtCapMinusOneProduceExactlyOneClaim(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				out, err := r.svc.Status(ctx, "pat", id)
+				out, err := r.svc.Status(ctx, "owner", id)
 				if err != nil {
 					t.Errorf("status: %v", err)
 					return
@@ -669,7 +669,7 @@ func TestCrashAfterClaimedResumesAtConsume(t *testing.T) {
 	r := newRig(t, true)
 	id := r.approved(r.draft("a@example.com", "s", "b"))
 	// The earlier process claimed the row and died before consuming.
-	if err := r.st.ClaimSend(ctx, store.SendRow{RequestID: id, Owner: "pat", AccountID: r.acct.ID, Created: r.clk.Now()}, r.acct.HourlyCap); err != nil {
+	if err := r.st.ClaimSend(ctx, store.SendRow{RequestID: id, Owner: "owner", AccountID: r.acct.ID, Created: r.clk.Now()}, r.acct.HourlyCap); err != nil {
 		t.Fatal(err)
 	}
 	if r.ap.ConsumeCalls != 0 {
@@ -696,7 +696,7 @@ func TestCrashInDispatchingBecomesUnknownAndNeverResends(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	must(r.st.ClaimSend(ctx, store.SendRow{RequestID: id, Owner: "pat", AccountID: r.acct.ID, Created: r.clk.Now()}, r.acct.HourlyCap))
+	must(r.st.ClaimSend(ctx, store.SendRow{RequestID: id, Owner: "owner", AccountID: r.acct.ID, Created: r.clk.Now()}, r.acct.HourlyCap))
 	_, err := r.st.AdvanceSend(ctx, id, store.SendClaimed, store.SendDispatching, "", r.clk.Now())
 	must(err)
 
@@ -727,7 +727,7 @@ func TestProviderAcceptedButNotRecordedBecomesUnknown(t *testing.T) {
 	// provider accepted the message would.
 	fs := &failingAdvance{Store: r.st, to: store.SendSent}
 	r.svc.Store = fs
-	out, err := r.svc.Status(ctx, "pat", id)
+	out, err := r.svc.Status(ctx, "owner", id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -921,7 +921,7 @@ func TestStatusOfAnotherOwnersRequestIsNotFound(t *testing.T) {
 	if e := r.refusal(err); e.Code != sendflow.CodeNotFound {
 		t.Fatalf("%v", e)
 	}
-	if _, err := r.svc.Status(ctx, "pat", "nope"); err == nil {
+	if _, err := r.svc.Status(ctx, "owner", "nope"); err == nil {
 		t.Fatal("unknown id must be not_found")
 	}
 }
@@ -1066,7 +1066,7 @@ func TestACrossAccountBatchIsRefusedByTheApprover(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bp := api.BatchPayload{Owner: "pat", AccountID: r.acct.ID, FromAddress: r.acct.Address, Items: []api.BatchItem{
+	bp := api.BatchPayload{Owner: "owner", AccountID: r.acct.ID, FromAddress: r.acct.Address, Items: []api.BatchItem{
 		{RequestID: a.RequestID, PayloadSHA256: r.approval(a.RequestID).PayloadSHA256},
 		{RequestID: out.RequestID, PayloadSHA256: r.approval(out.RequestID).PayloadSHA256},
 	}}

@@ -113,7 +113,7 @@ func newMSFixture(t *testing.T, services map[string]store.ServiceGrant) *msFixtu
 	ms := &entra{rt: 1, consented: map[string]bool{}}
 	srv := httptest.NewServer(ms)
 	t.Cleanup(srv.Close)
-	sealed, err := seal.Seal(ctx, []byte("rt-1"), envelope.Context{Owner: "pat", AccountID: "acc_ms"})
+	sealed, err := seal.Seal(ctx, []byte("rt-1"), envelope.Context{Owner: "owner", AccountID: "acc_ms"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,12 +123,12 @@ func newMSFixture(t *testing.T, services map[string]store.ServiceGrant) *msFixtu
 	for _, g := range services {
 		all = append(all, g.Scopes...)
 	}
-	f.acct = store.Account{Owner: "pat", ID: "acc_ms", Provider: store.ProviderMicrosoft, ProviderUID: "tid.oid", Address: "a@example.com",
+	f.acct = store.Account{Owner: "owner", ID: "acc_ms", Provider: store.ProviderMicrosoft, ProviderUID: "tid.oid", Address: "a@example.com",
 		Nickname: "MS", Status: store.StatusOK, HourlyCap: 10, RefreshToken: sealed, Services: services, Scopes: all, Created: now, Updated: now}
 	if err := st.CreateAccount(ctx, f.acct); err != nil {
 		t.Fatal(err)
 	}
-	f.acct, _ = st.GetAccount(ctx, "pat", "acc_ms")
+	f.acct, _ = st.GetAccount(ctx, "owner", "acc_ms")
 	f.src = &accountprov.Source{
 		Store: st, Seal: seal,
 		Configs: map[string]*oauth2.Config{store.ProviderMicrosoft: {
@@ -150,11 +150,11 @@ func grants(mail, cal []string) map[string]store.ServiceGrant {
 
 func (f *msFixture) storedCredential(t *testing.T) string {
 	t.Helper()
-	got, err := f.st.GetAccount(context.Background(), "pat", "acc_ms")
+	got, err := f.st.GetAccount(context.Background(), "owner", "acc_ms")
 	if err != nil {
 		t.Fatal(err)
 	}
-	pt, err := f.seal.Open(context.Background(), got.RefreshToken, envelope.Context{Owner: "pat", AccountID: "acc_ms"})
+	pt, err := f.seal.Open(context.Background(), got.RefreshToken, envelope.Context{Owner: "owner", AccountID: "acc_ms"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +207,7 @@ func TestMicrosoftRefreshRequestsTheUnionOfGrantedScopesWhenServicesAlternate(t 
 	if got := f.storedCredential(t); got != "rt-4" {
 		t.Fatalf("stored credential = %q, want the latest rotation rt-4", got)
 	}
-	got, _ := f.st.GetAccount(context.Background(), "pat", "acc_ms")
+	got, _ := f.st.GetAccount(context.Background(), "owner", "acc_ms")
 	if len(got.Services[store.ServiceMail].Scopes) != 2 || len(got.Services[store.ServiceCalendar].Scopes) != 1 {
 		t.Fatalf("granted scopes were lost: %+v", got.Services)
 	}
@@ -230,7 +230,7 @@ func TestMicrosoftIncrementalConsentIsPickedUpByTheNextRefresh(t *testing.T) {
 	f.ms.consent(calScope)
 	svc := grants(split(mailScopes), []string{calScope})
 	all := split(mailScopes + " " + calScope)
-	if err := f.st.UpdateAccount(ctx, "pat", "acc_ms", store.AccountPatch{Services: &svc, Scopes: &all}); err != nil {
+	if err := f.st.UpdateAccount(ctx, "owner", "acc_ms", store.AccountPatch{Services: &svc, Scopes: &all}); err != nil {
 		t.Fatal(err)
 	}
 	f.expire()
@@ -254,7 +254,7 @@ func TestMicrosoftPersistsTheScopesActuallyGranted(t *testing.T) {
 	if _, err := f.src.Token(ctx, f.acct); err != nil {
 		t.Fatal(err)
 	}
-	got, _ := f.st.GetAccount(ctx, "pat", "acc_ms")
+	got, _ := f.st.GetAccount(ctx, "owner", "acc_ms")
 	cal := got.Services[store.ServiceCalendar].Scopes
 	if len(cal) != 1 || cal[0] != calScope {
 		t.Fatalf("calendar grant = %v, want only %s", cal, calScope)
@@ -282,7 +282,7 @@ func TestMicrosoftRevokedCredentialCodesMoveTheAccountToNeedsReauth(t *testing.T
 			if _, err := f.src.Token(context.Background(), f.acct); !errors.Is(err, provider.ErrAuth) {
 				t.Fatalf("err = %v, want ErrAuth", err)
 			}
-			got, _ := f.st.GetAccount(context.Background(), "pat", "acc_ms")
+			got, _ := f.st.GetAccount(context.Background(), "owner", "acc_ms")
 			if got.Status != store.StatusNeedsReauth {
 				t.Fatalf("status = %s, want needs_reauth", got.Status)
 			}
@@ -296,7 +296,7 @@ func TestMicrosoftOtherFailuresAreNotAuthErrors(t *testing.T) {
 	if _, err := f.src.Token(context.Background(), f.acct); err == nil || errors.Is(err, provider.ErrAuth) {
 		t.Fatalf("err = %v, want a plain refresh error", err)
 	}
-	got, _ := f.st.GetAccount(context.Background(), "pat", "acc_ms")
+	got, _ := f.st.GetAccount(context.Background(), "owner", "acc_ms")
 	if got.Status != store.StatusOK {
 		t.Fatalf("status = %s", got.Status)
 	}
@@ -372,7 +372,7 @@ func TestWriteBackDoesNotReviveADisconnectedAccount(t *testing.T) {
 	if _, err := f.src.Token(context.Background(), f.acct); err != nil {
 		t.Fatal(err)
 	}
-	got, _ := f.st.GetAccount(context.Background(), "pat", "acc_ms")
+	got, _ := f.st.GetAccount(context.Background(), "owner", "acc_ms")
 	if got.Status != store.StatusDisconnected || len(got.RefreshToken) != 0 {
 		t.Fatalf("disconnected account was revived: %s, %d credential bytes", got.Status, len(got.RefreshToken))
 	}
@@ -384,7 +384,7 @@ func TestGoogleRotatedRefreshTokenIsWrittenBack(t *testing.T) {
 	if _, err := f.src.Token(ctx, f.acct); err != nil {
 		t.Fatal(err)
 	}
-	got, err := f.st.GetAccount(ctx, "pat", "acc_one")
+	got, err := f.st.GetAccount(ctx, "owner", "acc_one")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -394,7 +394,7 @@ func TestGoogleRotatedRefreshTokenIsWrittenBack(t *testing.T) {
 	// newFixture's token endpoint insists on the original token, so reading the
 	// store back is the check that the rotation landed.
 	seal, _ := envelope.NewLocal([]byte(strings.Repeat("k", 32)))
-	pt, err := seal.Open(ctx, got.RefreshToken, envelope.Context{Owner: "pat", AccountID: "acc_one"})
+	pt, err := seal.Open(ctx, got.RefreshToken, envelope.Context{Owner: "owner", AccountID: "acc_one"})
 	if err != nil || string(pt) != "the-rotated-token" {
 		t.Fatalf("stored credential = %q, %v", pt, err)
 	}
@@ -405,7 +405,7 @@ func TestGoogleWithoutRotationWritesNothing(t *testing.T) {
 	if _, err := f.src.Token(context.Background(), f.acct); err != nil {
 		t.Fatal(err)
 	}
-	got, _ := f.st.GetAccount(context.Background(), "pat", "acc_one")
+	got, _ := f.st.GetAccount(context.Background(), "owner", "acc_one")
 	if got.Version != 0 {
 		t.Fatalf("version = %d, want 0: an unchanged refresh token must not be rewritten", got.Version)
 	}
@@ -456,7 +456,7 @@ func TestMicrosoftAuthFailuresMapToErrAuth(t *testing.T) {
 	if _, err := p.ListMailboxes(context.Background()); !errors.Is(err, provider.ErrAuth) {
 		t.Fatalf("revoked credential = %v, want ErrAuth", err)
 	}
-	if got, _ := f.st.GetAccount(context.Background(), "pat", "acc_ms"); got.Status != store.StatusNeedsReauth {
+	if got, _ := f.st.GetAccount(context.Background(), "owner", "acc_ms"); got.Status != store.StatusNeedsReauth {
 		t.Errorf("status = %s, want needs_reauth", got.Status)
 	}
 

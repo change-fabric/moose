@@ -23,7 +23,7 @@ func TestSweepCountsAccountUnavailableApartFromInFlightSkips(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := r.st.ClaimSend(ctx, store.SendRow{RequestID: id, Owner: "pat", AccountID: account, Created: r.clk.Now()}, 50); err != nil {
+		if err := r.st.ClaimSend(ctx, store.SendRow{RequestID: id, Owner: "owner", AccountID: account, Created: r.clk.Now()}, 50); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := r.st.PatchSend(ctx, id, store.SendClaimed, store.SendClaimed, store.SendPatch{StagingID: st.ID}, r.clk.Now()); err != nil {

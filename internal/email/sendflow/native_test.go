@@ -170,7 +170,7 @@ func newNativeRig(t *testing.T, live bool) (*rig, *native, *bytes.Buffer) {
 	ap := flowtest.New()
 	ap.Now = clk.Now
 	nat := newNative()
-	acct := store.Account{Owner: "pat", ID: "acc_ms", Provider: store.ProviderMicrosoft, ProviderUID: "tid.oid", Address: "me@example.com",
+	acct := store.Account{Owner: "owner", ID: "acc_ms", Provider: store.ProviderMicrosoft, ProviderUID: "tid.oid", Address: "me@example.com",
 		Nickname: "Me", Status: store.StatusOK, SendEnabled: true, HourlyCap: 10, Created: clk.Now(), Updated: clk.Now()}
 	if err := st.CreateAccount(ctx, acct); err != nil {
 		t.Fatal(err)
@@ -317,7 +317,7 @@ func TestNativeCrashAfterStagingWriteReusesTheStagingDraft(t *testing.T) {
 	id := r.approved(r.draft("ann@example.com", "s", "b"))
 	// The process dies right after writing the staging id: the intent write fails.
 	r.svc.Store = &failingPatch{Store: r.st, to: store.SendDispatching}
-	out, err := r.svc.Status(ctx, "pat", id)
+	out, err := r.svc.Status(ctx, "owner", id)
 	if err == nil && out.Status == store.SendSent {
 		t.Fatalf("status = %+v, the crash must stop the send", out)
 	}
@@ -366,7 +366,7 @@ func TestNativeCrashAfterSendBeforeVerifyReconcilesWithoutResending(t *testing.T
 	id := r.approved(r.draft("ann@example.com", "s", "b"))
 	// The send was accepted but the ledger write that records submitted fails.
 	r.svc.Store = &failingAdvance{Store: r.st, to: store.SendSubmitted}
-	out, err := r.svc.Status(ctx, "pat", id)
+	out, err := r.svc.Status(ctx, "owner", id)
 	if err != nil || out.Status != sendflow.StatusDispatching {
 		t.Fatalf("status = %+v, %v", out, err)
 	}
@@ -456,7 +456,7 @@ func TestNativeUnresolvedAfter24HoursIsSurfacedForOperatorResolution(t *testing.
 	if len(nat.Deleted) != 0 {
 		t.Fatalf("a staging draft whose ledger is unknown is never deleted: %v", nat.Deleted)
 	}
-	evs0, _ := r.st.ListAudit(ctx, "pat", r.clk.Now().Add(-48*time.Hour), 50)
+	evs0, _ := r.st.ListAudit(ctx, "owner", r.clk.Now().Add(-48*time.Hour), 50)
 	var esc bool
 	for _, e := range evs0 {
 		esc = esc || (e.RequestID == id && e.Detail == "unresolved_24h")
@@ -467,11 +467,11 @@ func TestNativeUnresolvedAfter24HoursIsSurfacedForOperatorResolution(t *testing.
 
 	// Operator: mark sent.
 	r.clk.Advance(time.Minute)
-	res, err := r.svc.ResolveUnknown(ctx, "pat", id, true)
+	res, err := r.svc.ResolveUnknown(ctx, "owner", id, true)
 	if err != nil || res.Status != store.SendSent {
 		t.Fatalf("mark sent = %+v, %v", res, err)
 	}
-	evs, _ := r.st.ListAudit(ctx, "pat", r.clk.Now().Add(-48*time.Hour), 50)
+	evs, _ := r.st.ListAudit(ctx, "owner", r.clk.Now().Add(-48*time.Hour), 50)
 	var found bool
 	for _, e := range evs {
 		found = found || (e.RequestID == id && e.Detail == "operator_marked_sent")
@@ -479,7 +479,7 @@ func TestNativeUnresolvedAfter24HoursIsSurfacedForOperatorResolution(t *testing.
 	if !found {
 		t.Errorf("the operator decision must be audited: %+v", evs)
 	}
-	if _, err := r.svc.ResolveUnknown(ctx, "pat", id, false); err == nil {
+	if _, err := r.svc.ResolveUnknown(ctx, "owner", id, false); err == nil {
 		t.Error("only an unknown send can be resolved by hand")
 	}
 }
@@ -489,7 +489,7 @@ func TestNativeOperatorMarkNotSentFailsItAndReleasesTheSlot(t *testing.T) {
 	nat.IssueErr = errors.New("graph 500")
 	id := r.approved(r.draft("ann@example.com", "s", "b"))
 	r.status(id)
-	res, err := r.svc.ResolveUnknown(ctx, "pat", id, false)
+	res, err := r.svc.ResolveUnknown(ctx, "owner", id, false)
 	if err != nil || res.Status != store.SendFailed {
 		t.Fatalf("mark not sent = %+v, %v", res, err)
 	}
@@ -605,7 +605,7 @@ func TestNativeConcurrentDispatchStagesAndSendsOnce(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, _ = r.svc.Status(ctx, "pat", id)
+			_, _ = r.svc.Status(ctx, "owner", id)
 		}()
 	}
 	wg.Wait()
@@ -642,7 +642,7 @@ func TestNativeSweeperDeletesStagingOnlyForFailedOrSentLedgers(t *testing.T) {
 			t.Fatal(err)
 		}
 		id := "req-" + name
-		if err := r.st.ClaimSend(ctx, store.SendRow{RequestID: id, Owner: "pat", AccountID: r.acct.ID, Created: r.clk.Now()}, 50); err != nil {
+		if err := r.st.ClaimSend(ctx, store.SendRow{RequestID: id, Owner: "owner", AccountID: r.acct.ID, Created: r.clk.Now()}, 50); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := r.st.PatchSend(ctx, id, store.SendClaimed, store.SendClaimed, store.SendPatch{StagingID: st.ID, StagingMessageID: st.InternetMessageID}, r.clk.Now()); err != nil {

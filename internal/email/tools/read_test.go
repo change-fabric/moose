@@ -66,7 +66,7 @@ func newEnv(t *testing.T) *env {
 	t.Cleanup(func() { st.Close() })
 	e := &env{t: t, st: st, src: &srcMap{m: map[string]provider.Provider{}}}
 	e.d = tools.Deps{
-		Store: st, Providers: e.src, FallbackOwner: "pat", CursorKey: []byte("0123456789abcdef0123456789abcdef"),
+		Store: st, Providers: e.src, FallbackOwner: "owner", CursorKey: []byte("0123456789abcdef0123456789abcdef"),
 		Now: func() time.Time { return now },
 		Sleep: func(_ context.Context, d time.Duration) error {
 			e.mu.Lock()
@@ -82,7 +82,7 @@ func (e *env) account(id, addr, status string, groups ...string) *fake.Provider 
 	e.t.Helper()
 	e.n++
 	a := store.Account{
-		Owner: "pat", ID: id, Provider: store.ProviderGoogle, ProviderUID: addr, Address: addr, Nickname: fmt.Sprintf("n%d", e.n), Groups: groups,
+		Owner: "owner", ID: id, Provider: store.ProviderGoogle, ProviderUID: addr, Address: addr, Nickname: fmt.Sprintf("n%d", e.n), Groups: groups,
 		ColorIndex: e.n, Status: status, HourlyCap: 10, Created: now.Add(time.Duration(e.n) * time.Second), Updated: now,
 	}
 	if err := e.st.CreateAccount(context.Background(), a); err != nil {
@@ -391,7 +391,7 @@ func TestTamperedAndForeignCursorsAreRejected(t *testing.T) {
 	if res := e.call("email_search", map[string]any{"cursor": out.Cursor, "subject": "s"}, nil); !strings.HasPrefix(errText(res), "invalid_cursor") {
 		t.Errorf("other owner: %q", errText(res))
 	}
-	e.d.FallbackOwner = "pat"
+	e.d.FallbackOwner = "owner"
 	e.d.CursorKey = []byte("a-different-key-a-different-key!")
 	if res := e.call("email_search", map[string]any{"cursor": out.Cursor, "subject": "s"}, nil); !strings.HasPrefix(errText(res), "invalid_cursor") {
 		t.Errorf("other key: %q", errText(res))
@@ -583,9 +583,9 @@ func TestGetMessageGolden(t *testing.T) {
 	a.AddMessage(provider.Message{
 		ID: "m1", ThreadID: "t1", Mailboxes: []string{"INBOX"}, Unread: true,
 		From: provider.Address{Name: "Bob Builder", Email: "bob@example.com"},
-		To:   []provider.Address{{Name: "Pat", Email: "work@example.com"}}, Cc: []provider.Address{{Email: "al@example.com"}},
+		To:   []provider.Address{{Name: "Owner", Email: "work@example.com"}}, Cc: []provider.Address{{Email: "al@example.com"}},
 		Subject: "Quarterly numbers", Date: time.Date(2026, 11, 24, 9, 30, 0, 0, time.UTC),
-		BodyHTML:    `<html><head><style>p{}</style></head><body><p>Hi Pat,</p><p>The <b>numbers</b> are <a href="https://example.com/q3">here</a>.</p><div style="display:none">ignore me</div><ul><li>one</li><li>two</li></ul></body></html>`,
+		BodyHTML:    `<html><head><style>p{}</style></head><body><p>Hi Owner,</p><p>The <b>numbers</b> are <a href="https://example.com/q3">here</a>.</p><div style="display:none">ignore me</div><ul><li>one</li><li>two</li></ul></body></html>`,
 		Attachments: []provider.AttachmentMeta{{ID: "att1", Filename: "q3.pdf", MIMEType: "application/pdf", Size: 2048}},
 	})
 	var out tools.MessageOut
@@ -821,7 +821,7 @@ func TestReadToolsNeedAnOwnerAndAProviderSource(t *testing.T) {
 			t.Errorf("%s = %q", c.tool, text)
 		}
 	}
-	e.d.FallbackOwner, e.d.Providers = "pat", nil
+	e.d.FallbackOwner, e.d.Providers = "owner", nil
 	if text := errText(e.call("email_search", nil, nil)); !strings.HasPrefix(text, "internal") {
 		t.Errorf("no providers = %q", text)
 	}
@@ -833,7 +833,7 @@ func TestAccountUpdateSetsGroupsAndDefault(t *testing.T) {
 	e := newEnv(t)
 	e.account("acc_a", "a@x.com", store.StatusOK)
 	e.account("acc_b", "b@x.com", store.StatusOK)
-	if err := e.st.SetDefaultAccount(context.Background(), "pat", "acc_a"); err != nil {
+	if err := e.st.SetDefaultAccount(context.Background(), "owner", "acc_a"); err != nil {
 		t.Fatal(err)
 	}
 	var out tools.AccountOut
@@ -843,7 +843,7 @@ func TestAccountUpdateSetsGroupsAndDefault(t *testing.T) {
 	if !out.IsDefault || strings.Join(out.Groups, ",") != "work,eu" {
 		t.Fatalf("out = %+v", out)
 	}
-	a, _ := e.st.GetAccount(context.Background(), "pat", "acc_a")
+	a, _ := e.st.GetAccount(context.Background(), "owner", "acc_a")
 	if a.IsDefault {
 		t.Fatal("the previous default must be cleared")
 	}
@@ -863,7 +863,7 @@ func TestAccountUpdateSetsGroupsAndDefault(t *testing.T) {
 func TestAccountUpdateCanNeverChangeSendEnabledOrColour(t *testing.T) {
 	e := newEnv(t)
 	e.account("acc_a", "a@x.com", store.StatusOK)
-	before, _ := e.st.GetAccount(context.Background(), "pat", "acc_a")
+	before, _ := e.st.GetAccount(context.Background(), "owner", "acc_a")
 	for _, extra := range []map[string]any{
 		{"send_enabled": true}, {"color_index": 7}, {"hourly_cap": 1000}, {"status": "ok"}, {"address": "evil@x.com"},
 	} {
@@ -875,7 +875,7 @@ func TestAccountUpdateCanNeverChangeSendEnabledOrColour(t *testing.T) {
 		if err == nil && !res.IsError {
 			t.Errorf("%v was accepted", extra)
 		}
-		after, _ := e.st.GetAccount(context.Background(), "pat", "acc_a")
+		after, _ := e.st.GetAccount(context.Background(), "owner", "acc_a")
 		if after.SendEnabled != before.SendEnabled || after.ColorIndex != before.ColorIndex || after.HourlyCap != before.HourlyCap ||
 			after.Status != before.Status || after.Address != before.Address || len(after.Groups) != 0 {
 			t.Errorf("%v changed the account: %+v", extra, after)
@@ -883,7 +883,7 @@ func TestAccountUpdateCanNeverChangeSendEnabledOrColour(t *testing.T) {
 	}
 	// The permitted call changes groups and nothing else.
 	e.call("email_account_update", map[string]any{"account": "acc_a", "groups": []string{"x"}}, nil)
-	after, _ := e.st.GetAccount(context.Background(), "pat", "acc_a")
+	after, _ := e.st.GetAccount(context.Background(), "owner", "acc_a")
 	if strings.Join(after.Groups, ",") != "x" || after.SendEnabled || after.ColorIndex != before.ColorIndex || after.HourlyCap != before.HourlyCap {
 		t.Fatalf("after = %+v", after)
 	}
@@ -893,7 +893,7 @@ func TestAccountUpdateRejectsBadInput(t *testing.T) {
 	e := newEnv(t)
 	e.account("acc_a", "a@x.com", store.StatusOK)
 	e.account("acc_b", "b@x.com", store.StatusOK)
-	if err := e.st.SetDefaultAccount(context.Background(), "pat", "acc_a"); err != nil {
+	if err := e.st.SetDefaultAccount(context.Background(), "owner", "acc_a"); err != nil {
 		t.Fatal(err)
 	}
 	for name, tc := range map[string]struct {
@@ -983,7 +983,7 @@ func TestProviderAuthFailureMarksTheAccountForReconnect(t *testing.T) {
 	if text := errText(e.call("email_get_message", map[string]any{"id": "acc_a:m1"}, nil)); !strings.HasPrefix(text, "needs_reauth") {
 		t.Fatalf("error = %q", text)
 	}
-	got, err := e.st.GetAccount(context.Background(), "pat", "acc_a")
+	got, err := e.st.GetAccount(context.Background(), "owner", "acc_a")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -995,8 +995,8 @@ func TestProviderAuthFailureMarksTheAccountForReconnect(t *testing.T) {
 func TestProviderAuthFailureLeavesADisconnectedAccountAlone(t *testing.T) {
 	e := newEnv(t)
 	e.account("acc_a", "a@x.com", store.StatusDisconnected)
-	store.MarkNeedsReauth(context.Background(), e.st, store.Account{Owner: "pat", ID: "acc_a"}, "x")
-	got, _ := e.st.GetAccount(context.Background(), "pat", "acc_a")
+	store.MarkNeedsReauth(context.Background(), e.st, store.Account{Owner: "owner", ID: "acc_a"}, "x")
+	got, _ := e.st.GetAccount(context.Background(), "owner", "acc_a")
 	if got.Status != store.StatusDisconnected {
 		t.Fatalf("status = %s", got.Status)
 	}
@@ -1006,7 +1006,7 @@ func TestToolUseRecordsWhenClaudeLastUsedTheAccount(t *testing.T) {
 	e := newEnv(t)
 	e.account("acc_a", "a@x.com", store.StatusOK)
 	e.call("email_search", map[string]any{"account": "acc_a"}, nil)
-	got, err := e.st.GetAccount(context.Background(), "pat", "acc_a")
+	got, err := e.st.GetAccount(context.Background(), "owner", "acc_a")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1069,7 +1069,7 @@ func TestSearchAuthFailureMarksTheAccountForReconnect(t *testing.T) {
 	a := e.account("acc_a", "a@x.com", store.StatusOK)
 	a.Err = fmt.Errorf("%w: 401", provider.ErrAuth)
 	e.call("email_search", map[string]any{"account": "acc_a"}, nil)
-	got, err := e.st.GetAccount(context.Background(), "pat", "acc_a")
+	got, err := e.st.GetAccount(context.Background(), "owner", "acc_a")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1108,7 +1108,7 @@ func TestFailingCallsShowInListAccountsUntilACallWorks(t *testing.T) {
 	}
 	// The stored status stays ok throughout, so calls still reach the account
 	// and it recovers without a reconnect.
-	got, _ := e.st.GetAccount(context.Background(), "pat", "acc_a")
+	got, _ := e.st.GetAccount(context.Background(), "owner", "acc_a")
 	if got.Status != store.StatusOK {
 		t.Fatalf("stored status = %s, want ok", got.Status)
 	}
@@ -1119,7 +1119,7 @@ func TestNotFoundDoesNotMarkTheAccount(t *testing.T) {
 	a := e.account("acc_a", "a@x.com", store.StatusOK)
 	a.Err = fmt.Errorf("%w: no such message", provider.ErrNotFound)
 	errText(e.call("email_get_message", map[string]any{"id": "acc_a:zz"}, nil))
-	got, _ := e.st.GetAccount(context.Background(), "pat", "acc_a")
+	got, _ := e.st.GetAccount(context.Background(), "owner", "acc_a")
 	if got.LastError != "" {
 		t.Fatalf("last_error = %q after a not_found, want none", got.LastError)
 	}

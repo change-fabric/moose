@@ -7,7 +7,7 @@
   "title": "Approve email",
   "heading": "Approve this email",
   "verb": "Approve \u0026 send",
-  "payload_sha256": "eb4d575460e8db8d35a41d487b7795020838e35129caadf7fb06c26ee3340edc",
+  "payload_sha256": "55d08d0cab724d78312c0e5bd3bd11646cafc68a38e33e022e946dab97fbd003",
   "expires_at": "2026-03-01T13:00:00Z",
   "needs_from": true,
   "requires_ack": false,

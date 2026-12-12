@@ -56,9 +56,9 @@ func fixtureAccounts(ms bool) []estore.Account {
 	}
 	if ms {
 		out = append(out,
-			estore.Account{ID: "acct-ms-work", Address: "pat@contoso.example", Nickname: "contoso", Provider: estore.ProviderMicrosoft, ProviderUID: msWorkUID,
+			estore.Account{ID: "acct-ms-work", Address: "owner@contoso.example", Nickname: "contoso", Provider: estore.ProviderMicrosoft, ProviderUID: msWorkUID,
 				Color: "#b8638d", Pattern: "diagonal", Caps: provider.Capabilities{ReadOnly: true}, Scopes: []string{"Mail.ReadWrite"}, Created: at(6)},
-			estore.Account{ID: "acct-ms-personal", Address: "pat@outlook.example", Nickname: "outlook", Provider: estore.ProviderMicrosoft, ProviderUID: msPersonalUID,
+			estore.Account{ID: "acct-ms-personal", Address: "owner@outlook.example", Nickname: "outlook", Provider: estore.ProviderMicrosoft, ProviderUID: msPersonalUID,
 				Color: "#2f8f5b", Pattern: "crosshatch", SendEnabled: true, Scopes: []string{"Mail.ReadWrite", "Mail.Send"}, Created: at(7)},
 		)
 	}
@@ -103,7 +103,7 @@ var (
 	light  = who{"acct-light", "light", "light@whitfield.example", "", "#f7f7f2", "diagonal"}
 	ink    = who{"acct-ink", "ink", "ink@whitfield.example", "", "#0c0c10", "crosshatch"}
 	long   = who{"acct-long", "long", longAddress, "", "#8253a6", "dots"}
-	msw    = who{"acct-ms-personal", "outlook", "pat@outlook.example", "Pat Taylor", "#2f8f5b", "crosshatch"}
+	msw    = who{"acct-ms-personal", "outlook", "owner@outlook.example", "Owner Name", "#2f8f5b", "crosshatch"}
 )
 
 type mailSpec struct {

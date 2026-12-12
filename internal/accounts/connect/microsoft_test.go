@@ -53,7 +53,7 @@ func newMSRig(t *testing.T) *msRig {
 	m := &msRig{
 		scope: "https://graph.microsoft.com/Mail.ReadWrite https://graph.microsoft.com/Mail.Send https://graph.microsoft.com/User.Read openid profile email",
 		tid:   "11111111-aaaa-bbbb-cccc-222222222222", oid: "33333333-dddd-eeee-ffff-444444444444", aud: "ms-client",
-		mail: "Pat@Contoso.example", upn: "pat@contoso.onmicrosoft.com", codeOK: map[string]bool{},
+		mail: "Owner@Contoso.example", upn: "owner@contoso.onmicrosoft.com", codeOK: map[string]bool{},
 	}
 	m.ms = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		m.mu.Lock()
@@ -86,7 +86,7 @@ func newMSRig(t *testing.T) *msRig {
 				mail = m.mail
 			}
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{"mail": mail, "userPrincipalName": m.upn, "displayName": "Pat Taylor"})
+			_ = json.NewEncoder(w).Encode(map[string]any{"mail": mail, "userPrincipalName": m.upn, "displayName": "Owner Name"})
 		default:
 			http.NotFound(w, req)
 		}
@@ -189,7 +189,7 @@ func TestMicrosoftConnectStoresASendDisabledAccount(t *testing.T) {
 		t.Fatalf("%d accounts, want 1", len(accts))
 	}
 	a := accts[0]
-	if a.Provider != store.ProviderMicrosoft || a.ProviderUID != m.tid+"."+m.oid || a.Address != "Pat@Contoso.example" || a.DisplayName != "Pat Taylor" ||
+	if a.Provider != store.ProviderMicrosoft || a.ProviderUID != m.tid+"."+m.oid || a.Address != "Owner@Contoso.example" || a.DisplayName != "Owner Name" ||
 		a.Status != store.StatusOK || a.SendEnabled || a.Caps.ReadOnly || !a.Caps.NativeDraftSend || a.Caps.SearchDialect != provider.DialectGraph || !a.IsDefault {
 		t.Fatalf("account = %+v", a)
 	}
@@ -224,7 +224,7 @@ func TestMicrosoftAddressFallsBackToTheUserPrincipalName(t *testing.T) {
 	m := newMSRig(t)
 	m.mail = ""
 	m.connectMS(nil)
-	if a := m.accounts(); len(a) != 1 || a[0].Address != "pat@contoso.onmicrosoft.com" {
+	if a := m.accounts(); len(a) != 1 || a[0].Address != "owner@contoso.onmicrosoft.com" {
 		t.Fatalf("accounts = %+v, want the UPN as address", a)
 	}
 }
@@ -235,11 +235,11 @@ func TestMicrosoftReconnectKeepsTheAccountAndRefusesAnotherIdentity(t *testing.T
 	first := m.accounts()[0]
 
 	// Same tid.oid, renamed mailbox: same account, new address.
-	m.mail = "pat.new@contoso.example"
+	m.mail = "owner.new@contoso.example"
 	if res, _ := m.connectMS(url.Values{"account_id": {first.ID}}); res.StatusCode != http.StatusSeeOther {
 		t.Fatalf("reconnect = %d", res.StatusCode)
 	}
-	if a := m.accounts(); len(a) != 1 || a[0].ID != first.ID || a[0].Address != "pat.new@contoso.example" || a[0].Nickname != first.Nickname {
+	if a := m.accounts(); len(a) != 1 || a[0].ID != first.ID || a[0].Address != "owner.new@contoso.example" || a[0].Nickname != first.Nickname {
 		t.Fatalf("accounts after reconnect = %+v", a)
 	}
 

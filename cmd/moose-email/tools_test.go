@@ -34,7 +34,7 @@ func TestListAccountsThroughTheProtectedEndpoint(t *testing.T) {
 	defer w.store.Close()
 	now := time.Now().UTC()
 	for _, a := range []store.Account{
-		{Owner: "pat", ID: "acc_one", Provider: store.ProviderGoogle, ProviderUID: "a@example.com", Address: "a@example.com", Nickname: "Work", Status: store.StatusOK, HourlyCap: 10},
+		{Owner: "owner", ID: "acc_one", Provider: store.ProviderGoogle, ProviderUID: "a@example.com", Address: "a@example.com", Nickname: "Work", Status: store.StatusOK, HourlyCap: 10},
 		{Owner: "someone", ID: "acc_two", Provider: store.ProviderGoogle, ProviderUID: "b@example.com", Address: "b@example.com", Nickname: "Theirs", Status: store.StatusOK, HourlyCap: 10},
 	} {
 		a.Created, a.Updated = now, now
@@ -43,7 +43,7 @@ func TestListAccountsThroughTheProtectedEndpoint(t *testing.T) {
 		}
 	}
 	resource := w.oauth.Resource()
-	for _, tok := range []struct{ raw, owner string }{{"tok-pat", "pat"}, {"tok-someone", "someone"}} {
+	for _, tok := range []struct{ raw, owner string }{{"tok-owner", "owner"}, {"tok-someone", "someone"}} {
 		err := w.store.CreateSession(ctx, store.Session{
 			Hash: store.HashSecret(tok.raw), Kind: store.SessionAccess, Owner: tok.owner, ClientID: "c", FamilyID: "f",
 			Audience: resource, Scope: "mcp", Created: now, Expires: now.Add(time.Hour),
@@ -84,8 +84,8 @@ func TestListAccountsThroughTheProtectedEndpoint(t *testing.T) {
 		}
 		return ids
 	}
-	if ids := list("tok-pat"); len(ids) != 1 || ids[0] != "acc_one" {
-		t.Errorf("pat sees %v", ids)
+	if ids := list("tok-owner"); len(ids) != 1 || ids[0] != "acc_one" {
+		t.Errorf("owner sees %v", ids)
 	}
 	if ids := list("tok-someone"); len(ids) != 1 || ids[0] != "acc_two" {
 		t.Errorf("someone sees %v", ids)

@@ -254,17 +254,17 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 
 	t.Run("AccountRoundTrip", func(t *testing.T) {
 		s := newStore(t)
-		a := newAcct("pat", "Work", "Pat@Work.example", 0)
+		a := newAcct("owner", "Work", "Owner@Work.example", 0)
 		a.Groups = []string{"work", "client"}
 		must(t, s.CreateAccount(ctx, a))
-		got, err := s.GetAccount(ctx, "pat", a.ID)
+		got, err := s.GetAccount(ctx, "owner", a.ID)
 		must(t, err)
-		if got.Nickname != "Work" || got.Address != "Pat@Work.example" || got.SendEnabled || got.Status != store.StatusOK ||
+		if got.Nickname != "Work" || got.Address != "Owner@Work.example" || got.SendEnabled || got.Status != store.StatusOK ||
 			got.HourlyCap != store.DefaultHourlyCap || len(got.Groups) != 2 || !got.Caps.Threads || got.IsDefault ||
 			!bytes.Equal(got.RefreshToken, a.RefreshToken) || got.Created.IsZero() {
 			t.Fatalf("GetAccount = %+v", got)
 		}
-		if _, err := s.GetAccount(ctx, "pat", "acc_missing"); !errors.Is(err, store.ErrNotFound) {
+		if _, err := s.GetAccount(ctx, "owner", "acc_missing"); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("missing account err = %v", err)
 		}
 		if _, err := s.GetAccount(ctx, "someone-else", a.ID); !errors.Is(err, store.ErrNotFound) {
@@ -284,19 +284,19 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 
 	t.Run("DuplicateNicknameRejectedAtomically", func(t *testing.T) {
 		s := newStore(t)
-		a := newAcct("pat", "Work", "a@x.example", 0)
+		a := newAcct("owner", "Work", "a@x.example", 0)
 		must(t, s.CreateAccount(ctx, a))
-		dup := newAcct("pat", "  work ", "b@x.example", 1)
+		dup := newAcct("owner", "  work ", "b@x.example", 1)
 		if err := s.CreateAccount(ctx, dup); !errors.Is(err, store.ErrNicknameTaken) {
 			t.Fatalf("duplicate nickname err = %v, want ErrNicknameTaken", err)
 		}
-		if _, err := s.GetAccount(ctx, "pat", dup.ID); !errors.Is(err, store.ErrNotFound) {
+		if _, err := s.GetAccount(ctx, "owner", dup.ID); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("account of a rejected nickname was written: %v", err)
 		}
 		other := newAcct("conner", "Work", "c@x.example", 0)
 		must(t, s.CreateAccount(ctx, other)) // nicknames are unique per owner
 		for _, bad := range []string{"", "   ", "this nickname is far too long", "tab\there"} {
-			if err := s.CreateAccount(ctx, newAcct("pat", bad, "d@x.example", 2)); !errors.Is(err, store.ErrInvalidNickname) {
+			if err := s.CreateAccount(ctx, newAcct("owner", bad, "d@x.example", 2)); !errors.Is(err, store.ErrInvalidNickname) {
 				t.Fatalf("nickname %q err = %v, want ErrInvalidNickname", bad, err)
 			}
 		}
@@ -305,12 +305,12 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 	t.Run("ListAccountsOneOwnerOldestFirst", func(t *testing.T) {
 		s := newStore(t)
 		for i, nick := range []string{"One", "Two", "Three"} {
-			a := newAcct("pat", nick, nick+"@x.example", i)
+			a := newAcct("owner", nick, nick+"@x.example", i)
 			a.Created = now.Add(time.Duration(i) * time.Minute)
 			must(t, s.CreateAccount(ctx, a))
 		}
 		must(t, s.CreateAccount(ctx, newAcct("conner", "Mine", "m@x.example", 0)))
-		list, err := s.ListAccounts(ctx, "pat")
+		list, err := s.ListAccounts(ctx, "owner")
 		must(t, err)
 		if len(list) != 3 || list[0].Nickname != "One" || list[2].Nickname != "Three" {
 			t.Fatalf("ListAccounts = %+v", list)
@@ -322,22 +322,22 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 
 	t.Run("ReconnectKeepsIdentity", func(t *testing.T) {
 		s := newStore(t)
-		a := newAcct("pat", "Work", "a@x.example", 3)
+		a := newAcct("owner", "Work", "a@x.example", 3)
 		must(t, s.CreateAccount(ctx, a))
-		cur, err := s.FindAccountByAddress(ctx, "pat", "A@X.example")
+		cur, err := s.FindAccountByAddress(ctx, "owner", "A@X.example")
 		must(t, err)
 		if cur.ID != a.ID {
 			t.Fatalf("FindAccountByAddress id = %s, want %s", cur.ID, a.ID)
 		}
-		must(t, s.SetAccountCredential(ctx, "pat", cur.ID, []byte("new-token"), cur.Version))
-		must(t, s.UpdateAccount(ctx, "pat", cur.ID, store.AccountPatch{Status: store.Ptr(store.StatusNeedsReauth)}))
-		must(t, s.UpdateAccount(ctx, "pat", cur.ID, store.AccountPatch{Status: store.Ptr(store.StatusOK)}))
-		got, err := s.GetAccount(ctx, "pat", a.ID)
+		must(t, s.SetAccountCredential(ctx, "owner", cur.ID, []byte("new-token"), cur.Version))
+		must(t, s.UpdateAccount(ctx, "owner", cur.ID, store.AccountPatch{Status: store.Ptr(store.StatusNeedsReauth)}))
+		must(t, s.UpdateAccount(ctx, "owner", cur.ID, store.AccountPatch{Status: store.Ptr(store.StatusOK)}))
+		got, err := s.GetAccount(ctx, "owner", a.ID)
 		must(t, err)
 		if got.ID != a.ID || got.ColorIndex != 3 || got.Nickname != "Work" || string(got.RefreshToken) != "new-token" || got.Status != store.StatusOK {
 			t.Fatalf("after reconnect: %+v", got)
 		}
-		if _, err := s.FindAccountByAddress(ctx, "pat", "nobody@x.example"); !errors.Is(err, store.ErrNotFound) {
+		if _, err := s.FindAccountByAddress(ctx, "owner", "nobody@x.example"); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("unknown address err = %v", err)
 		}
 		if _, err := s.FindAccountByAddress(ctx, "conner", "a@x.example"); !errors.Is(err, store.ErrNotFound) {
@@ -347,39 +347,39 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 
 	t.Run("CredentialWriteIsVersioned", func(t *testing.T) {
 		s := newStore(t)
-		a := newAcct("pat", "Work", "a@x.example", 0)
+		a := newAcct("owner", "Work", "a@x.example", 0)
 		must(t, s.CreateAccount(ctx, a))
-		cur, err := s.GetAccount(ctx, "pat", a.ID)
+		cur, err := s.GetAccount(ctx, "owner", a.ID)
 		must(t, err)
-		must(t, s.SetAccountCredential(ctx, "pat", a.ID, []byte("rt-2"), cur.Version))
-		got, _ := s.GetAccount(ctx, "pat", a.ID)
+		must(t, s.SetAccountCredential(ctx, "owner", a.ID, []byte("rt-2"), cur.Version))
+		got, _ := s.GetAccount(ctx, "owner", a.ID)
 		if string(got.RefreshToken) != "rt-2" || got.Version != cur.Version+1 {
 			t.Fatalf("after write: token %q version %d (was %d)", got.RefreshToken, got.Version, cur.Version)
 		}
 		// A second writer that read the same version loses and changes nothing.
-		if err := s.SetAccountCredential(ctx, "pat", a.ID, []byte("rt-stale"), cur.Version); !errors.Is(err, store.ErrConflict) {
+		if err := s.SetAccountCredential(ctx, "owner", a.ID, []byte("rt-stale"), cur.Version); !errors.Is(err, store.ErrConflict) {
 			t.Fatalf("stale credential write err = %v, want ErrConflict", err)
 		}
-		got, _ = s.GetAccount(ctx, "pat", a.ID)
+		got, _ = s.GetAccount(ctx, "owner", a.ID)
 		if string(got.RefreshToken) != "rt-2" {
 			t.Fatalf("a conflicting write changed the credential to %q", got.RefreshToken)
 		}
-		if err := s.SetAccountCredential(ctx, "pat", "acc_missing", []byte("x"), 0); !errors.Is(err, store.ErrNotFound) {
+		if err := s.SetAccountCredential(ctx, "owner", "acc_missing", []byte("x"), 0); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("missing account err = %v, want ErrNotFound", err)
 		}
 		if err := s.SetAccountCredential(ctx, "other", a.ID, []byte("x"), got.Version); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("another owner's account err = %v, want ErrNotFound", err)
 		}
-		if err := s.SetAccountCredential(ctx, "pat", a.ID, nil, got.Version); err == nil {
+		if err := s.SetAccountCredential(ctx, "owner", a.ID, nil, got.Version); err == nil {
 			t.Fatal("an empty credential must be refused")
 		}
 		// Disconnecting bumps the version, so a write-back that read the old
 		// credential cannot bring the account back.
-		must(t, s.DisconnectAccount(ctx, "pat", a.ID, now))
-		if err := s.SetAccountCredential(ctx, "pat", a.ID, []byte("late"), got.Version); !errors.Is(err, store.ErrConflict) {
+		must(t, s.DisconnectAccount(ctx, "owner", a.ID, now))
+		if err := s.SetAccountCredential(ctx, "owner", a.ID, []byte("late"), got.Version); !errors.Is(err, store.ErrConflict) {
 			t.Fatalf("write-back after disconnect err = %v, want ErrConflict", err)
 		}
-		after, _ := s.GetAccount(ctx, "pat", a.ID)
+		after, _ := s.GetAccount(ctx, "owner", a.ID)
 		if len(after.RefreshToken) != 0 || after.Status != store.StatusDisconnected {
 			t.Fatalf("disconnected account was revived: %+v", after)
 		}
@@ -390,13 +390,13 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 	// a copy from before the other writer ran.
 	t.Run("PatchThenCredentialWrite", func(t *testing.T) {
 		s := newStore(t)
-		a := newAcct("pat", "Work", "a@x.example", 0)
+		a := newAcct("owner", "Work", "a@x.example", 0)
 		must(t, s.CreateAccount(ctx, a))
-		stale, err := s.GetAccount(ctx, "pat", a.ID) // the refresher's read
+		stale, err := s.GetAccount(ctx, "owner", a.ID) // the refresher's read
 		must(t, err)
-		must(t, s.UpdateAccount(ctx, "pat", a.ID, store.AccountPatch{Nickname: store.Ptr("Renamed"), SendEnabled: store.Ptr(true), InviteEnabled: store.Ptr(true)}))
-		must(t, s.SetAccountCredential(ctx, "pat", a.ID, []byte("rt-new"), stale.Version))
-		got, _ := s.GetAccount(ctx, "pat", a.ID)
+		must(t, s.UpdateAccount(ctx, "owner", a.ID, store.AccountPatch{Nickname: store.Ptr("Renamed"), SendEnabled: store.Ptr(true), InviteEnabled: store.Ptr(true)}))
+		must(t, s.SetAccountCredential(ctx, "owner", a.ID, []byte("rt-new"), stale.Version))
+		got, _ := s.GetAccount(ctx, "owner", a.ID)
 		if string(got.RefreshToken) != "rt-new" || got.Nickname != "Renamed" || !got.SendEnabled || !got.InviteEnabled {
 			t.Fatalf("final record = token %q nickname %q send %v invites %v", got.RefreshToken, got.Nickname, got.SendEnabled, got.InviteEnabled)
 		}
@@ -404,15 +404,15 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 
 	t.Run("CredentialWriteThenPatchFromStaleRead", func(t *testing.T) {
 		s := newStore(t)
-		a := newAcct("pat", "Work", "a@x.example", 0)
+		a := newAcct("owner", "Work", "a@x.example", 0)
 		must(t, s.CreateAccount(ctx, a))
-		stale, err := s.GetAccount(ctx, "pat", a.ID) // the patcher's read, before the rotation
+		stale, err := s.GetAccount(ctx, "owner", a.ID) // the patcher's read, before the rotation
 		must(t, err)
-		must(t, s.SetAccountCredential(ctx, "pat", a.ID, []byte("rt-new"), stale.Version))
+		must(t, s.SetAccountCredential(ctx, "owner", a.ID, []byte("rt-new"), stale.Version))
 		// The patch is built from the stale read but carries only display
 		// fields, so it cannot put the old credential back.
-		must(t, s.UpdateAccount(ctx, "pat", stale.ID, store.AccountPatch{ColorIndex: store.Ptr(7), SendEnabled: store.Ptr(true), InviteEnabled: store.Ptr(true)}))
-		got, _ := s.GetAccount(ctx, "pat", a.ID)
+		must(t, s.UpdateAccount(ctx, "owner", stale.ID, store.AccountPatch{ColorIndex: store.Ptr(7), SendEnabled: store.Ptr(true), InviteEnabled: store.Ptr(true)}))
+		got, _ := s.GetAccount(ctx, "owner", a.ID)
 		if string(got.RefreshToken) != "rt-new" || got.ColorIndex != 7 || !got.SendEnabled || !got.InviteEnabled || got.Version != stale.Version+1 {
 			t.Fatalf("final record = token %q color %d send %v invites %v version %d", got.RefreshToken, got.ColorIndex, got.SendEnabled, got.InviteEnabled, got.Version)
 		}
@@ -420,37 +420,37 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 
 	t.Run("ColorAndPatternRoundTripAndValidate", func(t *testing.T) {
 		s := newStore(t)
-		a := newAcct("pat", "Work", "a@x.example", 4)
+		a := newAcct("owner", "Work", "a@x.example", 4)
 		a.Color, a.Pattern = "#4269B1", "dots"
 		must(t, s.CreateAccount(ctx, a))
-		got, _ := s.GetAccount(ctx, "pat", a.ID)
+		got, _ := s.GetAccount(ctx, "owner", a.ID)
 		if got.Color != "#4269b1" || got.Pattern != "dots" {
 			t.Fatalf("created color %q pattern %q, want #4269b1 dots (canonical lowercase)", got.Color, got.Pattern)
 		}
-		must(t, s.UpdateAccount(ctx, "pat", a.ID, store.AccountPatch{Color: store.Ptr("#FFFFFF")}))
-		got, _ = s.GetAccount(ctx, "pat", a.ID)
+		must(t, s.UpdateAccount(ctx, "owner", a.ID, store.AccountPatch{Color: store.Ptr("#FFFFFF")}))
+		got, _ = s.GetAccount(ctx, "owner", a.ID)
 		if got.Color != "#ffffff" || got.Pattern != "dots" || got.ColorIndex != 4 {
 			t.Fatalf("after a color patch: color %q pattern %q index %d", got.Color, got.Pattern, got.ColorIndex)
 		}
-		must(t, s.UpdateAccount(ctx, "pat", a.ID, store.AccountPatch{Pattern: store.Ptr("crosshatch")}))
-		got, _ = s.GetAccount(ctx, "pat", a.ID)
+		must(t, s.UpdateAccount(ctx, "owner", a.ID, store.AccountPatch{Pattern: store.Ptr("crosshatch")}))
+		got, _ = s.GetAccount(ctx, "owner", a.ID)
 		if got.Color != "#ffffff" || got.Pattern != "crosshatch" {
 			t.Fatalf("after a pattern patch: color %q pattern %q", got.Color, got.Pattern)
 		}
 		for _, bad := range []string{"red", "#fff", "#12345g", "#1234567", "url(x)", " #ffffff"} {
-			if err := s.UpdateAccount(ctx, "pat", a.ID, store.AccountPatch{Color: store.Ptr(bad)}); !errors.Is(err, store.ErrInvalidColor) {
+			if err := s.UpdateAccount(ctx, "owner", a.ID, store.AccountPatch{Color: store.Ptr(bad)}); !errors.Is(err, store.ErrInvalidColor) {
 				t.Errorf("patch color %q: err = %v, want ErrInvalidColor", bad, err)
 			}
 		}
-		if err := s.UpdateAccount(ctx, "pat", a.ID, store.AccountPatch{Pattern: store.Ptr("plaid")}); !errors.Is(err, store.ErrInvalidPattern) {
+		if err := s.UpdateAccount(ctx, "owner", a.ID, store.AccountPatch{Pattern: store.Ptr("plaid")}); !errors.Is(err, store.ErrInvalidPattern) {
 			t.Errorf("patch pattern plaid: err = %v, want ErrInvalidPattern", err)
 		}
-		bad := newAcct("pat", "Other", "b@x.example", 0)
+		bad := newAcct("owner", "Other", "b@x.example", 0)
 		bad.Color = "nope"
 		if err := s.CreateAccount(ctx, bad); !errors.Is(err, store.ErrInvalidColor) {
 			t.Errorf("create with a bad color: err = %v, want ErrInvalidColor", err)
 		}
-		got, _ = s.GetAccount(ctx, "pat", a.ID)
+		got, _ = s.GetAccount(ctx, "owner", a.ID)
 		if got.Color != "#ffffff" {
 			t.Errorf("a rejected patch changed the stored color to %q", got.Color)
 		}
@@ -458,11 +458,11 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 
 	t.Run("PatchLeavesUnsetFieldsAlone", func(t *testing.T) {
 		s := newStore(t)
-		a := newAcct("pat", "Work", "a@x.example", 4)
+		a := newAcct("owner", "Work", "a@x.example", 4)
 		a.Groups = []string{"g"}
 		must(t, s.CreateAccount(ctx, a))
-		must(t, s.UpdateAccount(ctx, "pat", a.ID, store.AccountPatch{InviteEnabled: store.Ptr(true)}))
-		got, _ := s.GetAccount(ctx, "pat", a.ID)
+		must(t, s.UpdateAccount(ctx, "owner", a.ID, store.AccountPatch{InviteEnabled: store.Ptr(true)}))
+		got, _ := s.GetAccount(ctx, "owner", a.ID)
 		if !got.InviteEnabled || got.Nickname != "Work" || got.ColorIndex != 4 || len(got.Groups) != 1 || got.Status != store.StatusOK ||
 			string(got.RefreshToken) != "sealed-a@x.example" {
 			t.Fatalf("patch touched unset fields: %+v", got)
@@ -471,9 +471,9 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 
 	t.Run("ConcurrentCredentialWritersOneWins", func(t *testing.T) {
 		s := newStore(t)
-		a := newAcct("pat", "Work", "a@x.example", 0)
+		a := newAcct("owner", "Work", "a@x.example", 0)
 		must(t, s.CreateAccount(ctx, a))
-		cur, _ := s.GetAccount(ctx, "pat", a.ID)
+		cur, _ := s.GetAccount(ctx, "owner", a.ID)
 		const writers = 8
 		var wg sync.WaitGroup
 		var won, lost atomic.Int32
@@ -481,7 +481,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				switch err := s.SetAccountCredential(ctx, "pat", a.ID, []byte(fmt.Sprintf("rt-%d", i)), cur.Version); {
+				switch err := s.SetAccountCredential(ctx, "owner", a.ID, []byte(fmt.Sprintf("rt-%d", i)), cur.Version); {
 				case err == nil:
 					won.Add(1)
 				case errors.Is(err, store.ErrConflict):
@@ -499,35 +499,35 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 
 	t.Run("RenameMovesNicknameRow", func(t *testing.T) {
 		s := newStore(t)
-		a, b := newAcct("pat", "Work", "a@x.example", 0), newAcct("pat", "Home", "b@x.example", 1)
+		a, b := newAcct("owner", "Work", "a@x.example", 0), newAcct("owner", "Home", "b@x.example", 1)
 		must(t, s.CreateAccount(ctx, a))
 		must(t, s.CreateAccount(ctx, b))
-		if err := s.UpdateAccount(ctx, "pat", a.ID, store.AccountPatch{Nickname: store.Ptr("Home")}); !errors.Is(err, store.ErrNicknameTaken) {
+		if err := s.UpdateAccount(ctx, "owner", a.ID, store.AccountPatch{Nickname: store.Ptr("Home")}); !errors.Is(err, store.ErrNicknameTaken) {
 			t.Fatalf("rename onto a taken nickname err = %v, want ErrNicknameTaken", err)
 		}
-		must(t, s.UpdateAccount(ctx, "pat", a.ID, store.AccountPatch{Nickname: store.Ptr("Office")}))
-		must(t, s.CreateAccount(ctx, newAcct("pat", "Work", "c@x.example", 2))) // old slug is free again
-		if err := s.CreateAccount(ctx, newAcct("pat", "OFFICE", "d@x.example", 3)); !errors.Is(err, store.ErrNicknameTaken) {
+		must(t, s.UpdateAccount(ctx, "owner", a.ID, store.AccountPatch{Nickname: store.Ptr("Office")}))
+		must(t, s.CreateAccount(ctx, newAcct("owner", "Work", "c@x.example", 2))) // old slug is free again
+		if err := s.CreateAccount(ctx, newAcct("owner", "OFFICE", "d@x.example", 3)); !errors.Is(err, store.ErrNicknameTaken) {
 			t.Fatalf("new slug not reserved: %v", err)
 		}
-		must(t, s.UpdateAccount(ctx, "pat", a.ID, store.AccountPatch{Nickname: store.Ptr("OFFICE")})) // case-only change keeps the slug
-		got, _ := s.GetAccount(ctx, "pat", a.ID)
+		must(t, s.UpdateAccount(ctx, "owner", a.ID, store.AccountPatch{Nickname: store.Ptr("OFFICE")})) // case-only change keeps the slug
+		got, _ := s.GetAccount(ctx, "owner", a.ID)
 		if got.Nickname != "OFFICE" {
 			t.Fatalf("nickname = %q", got.Nickname)
 		}
-		if err := s.UpdateAccount(ctx, "pat", "acc_ghost", store.AccountPatch{Nickname: store.Ptr("Ghost")}); !errors.Is(err, store.ErrNotFound) {
+		if err := s.UpdateAccount(ctx, "owner", "acc_ghost", store.AccountPatch{Nickname: store.Ptr("Ghost")}); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("update of a missing account err = %v", err)
 		}
 	})
 
 	t.Run("SecondDefaultClearsFirst", func(t *testing.T) {
 		s := newStore(t)
-		a, b := newAcct("pat", "A", "a@x.example", 0), newAcct("pat", "B", "b@x.example", 1)
+		a, b := newAcct("owner", "A", "a@x.example", 0), newAcct("owner", "B", "b@x.example", 1)
 		a.IsDefault = true
 		must(t, s.CreateAccount(ctx, a))
 		must(t, s.CreateAccount(ctx, b))
 		defaults := func() []string {
-			list, err := s.ListAccounts(ctx, "pat")
+			list, err := s.ListAccounts(ctx, "owner")
 			must(t, err)
 			var ids []string
 			for _, x := range list {
@@ -540,31 +540,31 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		if d := defaults(); len(d) != 1 || d[0] != "A" {
 			t.Fatalf("defaults = %v, want [A]", d)
 		}
-		must(t, s.SetDefaultAccount(ctx, "pat", b.ID))
+		must(t, s.SetDefaultAccount(ctx, "owner", b.ID))
 		if d := defaults(); len(d) != 1 || d[0] != "B" {
 			t.Fatalf("defaults after switch = %v, want [B]", d)
 		}
-		got, _ := s.GetAccount(ctx, "pat", a.ID)
+		got, _ := s.GetAccount(ctx, "owner", a.ID)
 		if got.IsDefault {
 			t.Fatal("first default still set on GetAccount")
 		}
-		if err := s.SetDefaultAccount(ctx, "pat", "acc_missing"); !errors.Is(err, store.ErrNotFound) {
+		if err := s.SetDefaultAccount(ctx, "owner", "acc_missing"); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("default of a missing account err = %v", err)
 		}
 	})
 
 	t.Run("DisconnectDeletesTokens", func(t *testing.T) {
 		s := newStore(t)
-		a := newAcct("pat", "Work", "a@x.example", 0)
+		a := newAcct("owner", "Work", "a@x.example", 0)
 		a.SendEnabled = true
 		must(t, s.CreateAccount(ctx, a))
-		must(t, s.DisconnectAccount(ctx, "pat", a.ID, now))
-		got, err := s.GetAccount(ctx, "pat", a.ID)
+		must(t, s.DisconnectAccount(ctx, "owner", a.ID, now))
+		got, err := s.GetAccount(ctx, "owner", a.ID)
 		must(t, err)
 		if len(got.RefreshToken) != 0 || got.SendEnabled || got.Status != store.StatusDisconnected || got.Nickname != "Work" {
 			t.Fatalf("after disconnect: %+v", got)
 		}
-		if err := s.DisconnectAccount(ctx, "pat", "acc_missing", now); !errors.Is(err, store.ErrNotFound) {
+		if err := s.DisconnectAccount(ctx, "owner", "acc_missing", now); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("disconnect of a missing account err = %v", err)
 		}
 	})
@@ -587,7 +587,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 	})
 
 	newCode := func(hash string) store.AuthCode {
-		return store.AuthCode{Hash: hash, Owner: "pat", ClientID: "c1", RedirectURI: "https://x/cb", CodeChallenge: "chal",
+		return store.AuthCode{Hash: hash, Owner: "owner", ClientID: "c1", RedirectURI: "https://x/cb", CodeChallenge: "chal",
 			Resource: "https://moose.example/mcp", FamilyID: "fam1", Created: now, Expires: now.Add(60 * time.Second)}
 	}
 
@@ -658,7 +658,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 
 	t.Run("SessionsAndFamilyRevocation", func(t *testing.T) {
 		s := newStore(t)
-		sess := store.Session{Hash: "s1", Kind: store.SessionAccess, Owner: "pat", ClientID: "c1", FamilyID: "fam1",
+		sess := store.Session{Hash: "s1", Kind: store.SessionAccess, Owner: "owner", ClientID: "c1", FamilyID: "fam1",
 			Audience: "https://moose.example/mcp", Created: now, Expires: now.Add(time.Hour)}
 		must(t, s.CreateSession(ctx, sess))
 		if err := s.CreateSession(ctx, sess); !errors.Is(err, store.ErrConflict) {
@@ -667,7 +667,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		other := sess
 		other.Hash, other.FamilyID = "s2", "fam2"
 		must(t, s.CreateSession(ctx, other))
-		dash := store.Session{Hash: "d1", Kind: store.SessionDashboard, Owner: "pat", Created: now, Expires: now.Add(time.Hour)}
+		dash := store.Session{Hash: "d1", Kind: store.SessionDashboard, Owner: "owner", Created: now, Expires: now.Add(time.Hour)}
 		must(t, s.CreateSession(ctx, dash))
 		got, err := s.GetSession(ctx, "s1")
 		must(t, err)
@@ -712,7 +712,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 	})
 
 	newFamily := func(id string) store.RefreshFamily {
-		return store.RefreshFamily{ID: id, Owner: "pat", ClientID: "c1", CurrentHash: "r0", Created: now, LastRotated: now,
+		return store.RefreshFamily{ID: id, Owner: "owner", ClientID: "c1", CurrentHash: "r0", Created: now, LastRotated: now,
 			IdleExpires: now.Add(store.RefreshIdleTTL), AbsExpires: now.Add(store.RefreshAbsoluteTTL)}
 	}
 
@@ -799,7 +799,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 	t.Run("RefreshReuseAfterGraceRevokesFamilyAndSessions", func(t *testing.T) {
 		s := newStore(t)
 		must(t, s.CreateRefreshFamily(ctx, newFamily("fam1")))
-		must(t, s.CreateSession(ctx, store.Session{Hash: "acc1", Kind: store.SessionAccess, Owner: "pat", FamilyID: "fam1",
+		must(t, s.CreateSession(ctx, store.Session{Hash: "acc1", Kind: store.SessionAccess, Owner: "owner", FamilyID: "fam1",
 			Created: now, Expires: now.Add(time.Hour)}))
 		t0 := now.Add(time.Minute)
 		_, err := s.RotateRefresh(ctx, "fam1", "r0", "r1", t0)
@@ -893,7 +893,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 
 	t.Run("AuthTxnTakenOnce", func(t *testing.T) {
 		s := newStore(t)
-		tx := store.AuthTxn{Hash: "tx1", Owner: "pat", ClientID: "c", RedirectURI: "https://x/cb", CodeChallenge: "ch",
+		tx := store.AuthTxn{Hash: "tx1", Owner: "owner", ClientID: "c", RedirectURI: "https://x/cb", CodeChallenge: "ch",
 			Resource: "https://m/mcp", State: "st", RequestID: "req1", PayloadSHA256: "sha", Expires: now.Add(10 * time.Minute)}
 		must(t, s.PutAuthTxn(ctx, tx))
 		if err := s.PutAuthTxn(ctx, tx); !errors.Is(err, store.ErrConflict) {
@@ -920,7 +920,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 
 	t.Run("AuthTxnConcurrentTake", func(t *testing.T) {
 		s := newStore(t)
-		must(t, s.PutAuthTxn(ctx, store.AuthTxn{Hash: "tx1", Owner: "pat", Expires: now.Add(time.Minute)}))
+		must(t, s.PutAuthTxn(ctx, store.AuthTxn{Hash: "tx1", Owner: "owner", Expires: now.Add(time.Minute)}))
 		var won atomic.Int32
 		var wg sync.WaitGroup
 		for range 8 {
@@ -940,7 +940,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 
 	t.Run("ConnectStateTakenOnce", func(t *testing.T) {
 		s := newStore(t)
-		c := store.ConnectState{Hash: "st1", Owner: "pat", Verifier: "v", Provider: store.ProviderMicrosoft, ReconnectID: "acc_1", Expires: now.Add(10 * time.Minute)}
+		c := store.ConnectState{Hash: "st1", Owner: "owner", Verifier: "v", Provider: store.ProviderMicrosoft, ReconnectID: "acc_1", Expires: now.Add(10 * time.Minute)}
 		must(t, s.PutConnectState(ctx, c))
 		if err := s.PutConnectState(ctx, c); !errors.Is(err, store.ErrConflict) {
 			t.Fatalf("duplicate state err = %v", err)
@@ -953,7 +953,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		if _, err := s.TakeConnectState(ctx, "st1", now); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("second take err = %v, want ErrNotFound", err)
 		}
-		must(t, s.PutConnectState(ctx, store.ConnectState{Hash: "st2", Owner: "pat", Expires: now.Add(time.Minute)}))
+		must(t, s.PutConnectState(ctx, store.ConnectState{Hash: "st2", Owner: "owner", Expires: now.Add(time.Minute)}))
 		if _, err := s.TakeConnectState(ctx, "st2", now.Add(2*time.Minute)); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("expired state err = %v, want ErrNotFound", err)
 		}
@@ -961,7 +961,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 
 	t.Run("ConnectStateConcurrentTake", func(t *testing.T) {
 		s := newStore(t)
-		must(t, s.PutConnectState(ctx, store.ConnectState{Hash: "st1", Owner: "pat", Expires: now.Add(time.Minute)}))
+		must(t, s.PutConnectState(ctx, store.ConnectState{Hash: "st1", Owner: "owner", Expires: now.Add(time.Minute)}))
 		var won atomic.Int32
 		var wg sync.WaitGroup
 		for range 8 {
@@ -981,7 +981,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 
 	t.Run("ApprovalIdempotentCreateAndTransitions", func(t *testing.T) {
 		s := newStore(t)
-		a := store.Approval{ID: "req1", Owner: "pat", Kind: store.KindEmailSend, AccountID: "acc_1", IdempotencyKey: "k1",
+		a := store.Approval{ID: "req1", Owner: "owner", Kind: store.KindEmailSend, AccountID: "acc_1", IdempotencyKey: "k1",
 			PayloadSHA256: "abc", Snapshot: []byte("sealed"), Created: now, Expires: now.Add(15 * time.Minute)}
 		got, created, err := s.CreateApproval(ctx, a, now)
 		must(t, err)
@@ -1023,7 +1023,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 
 	t.Run("ApprovalConcurrentTransitionOneWinner", func(t *testing.T) {
 		s := newStore(t)
-		_, _, err := s.CreateApproval(ctx, store.Approval{ID: "req1", Owner: "pat", Kind: store.KindEmailSend, IdempotencyKey: "k1"}, now)
+		_, _, err := s.CreateApproval(ctx, store.Approval{ID: "req1", Owner: "owner", Kind: store.KindEmailSend, IdempotencyKey: "k1"}, now)
 		must(t, err)
 		var won atomic.Int32
 		var wg sync.WaitGroup
@@ -1045,7 +1045,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 	t.Run("ApprovalSweepMarkers", func(t *testing.T) {
 		s := newStore(t)
 		mk := func(id, key, kind string) {
-			_, _, err := s.CreateApproval(ctx, store.Approval{ID: id, Owner: "pat", Kind: kind, AccountID: "acc_1", IdempotencyKey: key, Created: now}, now)
+			_, _, err := s.CreateApproval(ctx, store.Approval{ID: id, Owner: "owner", Kind: kind, AccountID: "acc_1", IdempotencyKey: key, Created: now}, now)
 			must(t, err)
 		}
 		mk("inv", "k1", store.KindAccountInviteEnable)
@@ -1072,7 +1072,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 	t.Run("ApprovalLookupByKeyAndByAccountKind", func(t *testing.T) {
 		s := newStore(t)
 		mk := func(id, key, kind, acct string, at time.Time) {
-			_, _, err := s.CreateApproval(ctx, store.Approval{ID: id, Owner: "pat", Kind: kind, AccountID: acct, IdempotencyKey: key, ThreadID: "th-" + id, Created: at}, at)
+			_, _, err := s.CreateApproval(ctx, store.Approval{ID: id, Owner: "owner", Kind: kind, AccountID: acct, IdempotencyKey: key, ThreadID: "th-" + id, Created: at}, at)
 			must(t, err)
 		}
 		mk("e1", "k1", store.KindAccountSendEnable, "acc_1", now)
@@ -1153,7 +1153,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 	})
 
 	claim := func(id, acct string, at time.Time) store.SendRow {
-		return store.SendRow{RequestID: id, Owner: "pat", AccountID: acct, Created: at}
+		return store.SendRow{RequestID: id, Owner: "owner", AccountID: acct, Created: at}
 	}
 
 	t.Run("SendClaimOnce", func(t *testing.T) {
@@ -1526,7 +1526,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		s := newStore(t)
 		must(t, s.PutContact(ctx, store.Contact{AccountID: "acc_1", Address: "a@x.com", Trust: store.TrustKnown, Tags: []string{"vendor"}}))
 		must(t, s.PutContact(ctx, store.Contact{AccountID: "acc_1", Address: "bad@x.com", Trust: store.TrustBlocked}))
-		row, err := s.ApplyContactBatch(ctx, store.ContactBatchRow{RequestID: "req1", Owner: "pat", AccountID: "acc_1", Created: now},
+		row, err := s.ApplyContactBatch(ctx, store.ContactBatchRow{RequestID: "req1", Owner: "owner", AccountID: "acc_1", Created: now},
 			[]string{"B@x.com", "a@x.com", "a@x.com", "bad@x.com"})
 		must(t, err)
 		if len(row.Applied) != 2 || row.Applied[0] != "a@x.com" || row.Applied[1] != "b@x.com" || len(row.Skipped) != 1 || row.Skipped[0] != "bad@x.com" {
@@ -1549,7 +1549,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		}
 		// A second apply of the same request changes nothing.
 		must(t, s.PutContact(ctx, store.Contact{AccountID: "acc_1", Address: "a@x.com", Trust: store.TrustBlocked}))
-		if _, err := s.ApplyContactBatch(ctx, store.ContactBatchRow{RequestID: "req1", Owner: "pat", AccountID: "acc_1"}, []string{"a@x.com", "c@x.com"}); !errors.Is(err, store.ErrBatchApplied) {
+		if _, err := s.ApplyContactBatch(ctx, store.ContactBatchRow{RequestID: "req1", Owner: "owner", AccountID: "acc_1"}, []string{"a@x.com", "c@x.com"}); !errors.Is(err, store.ErrBatchApplied) {
 			t.Fatalf("second apply err = %v, want ErrBatchApplied", err)
 		}
 		if a, _ := s.GetContact(ctx, "acc_1", "a@x.com"); a.Trust != store.TrustBlocked {
@@ -1565,10 +1565,10 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		for i := range store.MaxContactBatch + 1 {
 			many = append(many, fmt.Sprintf("u%d@x.com", i))
 		}
-		if _, err := s.ApplyContactBatch(ctx, store.ContactBatchRow{RequestID: "req2", Owner: "pat", AccountID: "acc_1"}, many); err == nil {
+		if _, err := s.ApplyContactBatch(ctx, store.ContactBatchRow{RequestID: "req2", Owner: "owner", AccountID: "acc_1"}, many); err == nil {
 			t.Fatal("an oversize batch was accepted")
 		}
-		if _, err := s.ApplyContactBatch(ctx, store.ContactBatchRow{RequestID: "req3", Owner: "pat", AccountID: "acc_1"}, nil); err == nil {
+		if _, err := s.ApplyContactBatch(ctx, store.ContactBatchRow{RequestID: "req3", Owner: "owner", AccountID: "acc_1"}, nil); err == nil {
 			t.Fatal("an empty batch was accepted")
 		}
 	})
@@ -1577,7 +1577,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		s := newStore(t)
 		must(t, s.PutContact(ctx, store.Contact{AccountID: "acc_1", Address: "tagged@x.com", Trust: store.TrustKnown, Tags: []string{"vendor"}}))
 		must(t, s.PutContact(ctx, store.Contact{AccountID: "acc_1", Address: "old@x.com", Trust: store.TrustBlocked}))
-		row, err := s.ApplyContactBatch(ctx, store.ContactBatchRow{RequestID: "send1", Owner: "pat", AccountID: "acc_1",
+		row, err := s.ApplyContactBatch(ctx, store.ContactBatchRow{RequestID: "send1", Owner: "owner", AccountID: "acc_1",
 			Known: []string{"New@x.com", "old@x.com", "tagged@x.com"}}, []string{"tagged@x.com"})
 		must(t, err)
 		if len(row.Applied) != 1 || len(row.Known) != 1 || row.Known[0] != "new@x.com" {
@@ -1592,14 +1592,14 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		if c, _ := s.GetContact(ctx, "acc_1", "old@x.com"); c.Trust != store.TrustBlocked {
 			t.Fatalf("a known mark changed an existing block: %+v", c)
 		}
-		if _, err := s.ApplyContactBatch(ctx, store.ContactBatchRow{RequestID: "send2", Owner: "pat", AccountID: "acc_1", Known: []string{"k@x.com"}}, nil); err != nil {
+		if _, err := s.ApplyContactBatch(ctx, store.ContactBatchRow{RequestID: "send2", Owner: "owner", AccountID: "acc_1", Known: []string{"k@x.com"}}, nil); err != nil {
 			t.Fatalf("a batch of known marks only err = %v", err)
 		}
 		var many []string
 		for i := range 100 {
 			many = append(many, fmt.Sprintf("k%d@x.com", i))
 		}
-		if _, err := s.ApplyContactBatch(ctx, store.ContactBatchRow{RequestID: "send3", Owner: "pat", AccountID: "acc_1", Known: many}, nil); !errors.Is(err, store.ErrBatchTooLarge) {
+		if _, err := s.ApplyContactBatch(ctx, store.ContactBatchRow{RequestID: "send3", Owner: "owner", AccountID: "acc_1", Known: many}, nil); !errors.Is(err, store.ErrBatchTooLarge) {
 			t.Fatalf("101 writes err = %v, want ErrBatchTooLarge", err)
 		}
 		if _, err := s.GetContact(ctx, "acc_1", "k0@x.com"); !errors.Is(err, store.ErrNotFound) {
@@ -1610,14 +1610,14 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 	t.Run("AppendAuditOnceWritesOncePerKey", func(t *testing.T) {
 		s := newStore(t)
 		at := time.Now().UTC()
-		e := store.AuditEvent{At: at, Owner: "pat", RequestID: "r1", Tool: "email_send_status", Detail: "sent"}
+		e := store.AuditEvent{At: at, Owner: "owner", RequestID: "r1", Tool: "email_send_status", Detail: "sent"}
 		must(t, s.AppendAuditOnce(ctx, e, "r1#sent"))
 		e.At = at.Add(time.Second)
 		if err := s.AppendAuditOnce(ctx, e, "r1#sent"); !errors.Is(err, store.ErrConflict) {
 			t.Fatalf("second append err = %v, want ErrConflict", err)
 		}
-		must(t, s.AppendAuditOnce(ctx, store.AuditEvent{At: at, Owner: "pat", RequestID: "r2", Tool: "email_send_status"}, "r2#sent"))
-		got, err := s.ListAudit(ctx, "pat", at.Add(-time.Minute), 10)
+		must(t, s.AppendAuditOnce(ctx, store.AuditEvent{At: at, Owner: "owner", RequestID: "r2", Tool: "email_send_status"}, "r2#sent"))
+		got, err := s.ListAudit(ctx, "owner", at.Add(-time.Minute), 10)
 		must(t, err)
 		if len(got) != 2 {
 			t.Fatalf("events = %+v, want one per key", got)
@@ -1629,12 +1629,12 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		base := time.Now().UTC().Add(-48 * time.Hour)
 		for i := range 5 {
 			must(t, s.AppendAudit(ctx, store.AuditEvent{
-				At: base.Add(time.Duration(i) * 12 * time.Hour), Owner: "pat", RequestID: fmt.Sprintf("r%d", i),
+				At: base.Add(time.Duration(i) * 12 * time.Hour), Owner: "owner", RequestID: fmt.Sprintf("r%d", i),
 				AccountID: "acc_1", Tool: "email_search", Recipients: []string{"a@x.example"}, BodySHA256: "deadbeef", ApprovalID: "ap1",
 			}))
 		}
 		must(t, s.AppendAudit(ctx, store.AuditEvent{At: base, Owner: "conner", RequestID: "other", Tool: "email_search"}))
-		got, err := s.ListAudit(ctx, "pat", base.Add(-time.Hour), 100)
+		got, err := s.ListAudit(ctx, "owner", base.Add(-time.Hour), 100)
 		must(t, err)
 		if len(got) != 5 || got[0].RequestID != "r4" || got[4].RequestID != "r0" {
 			t.Fatalf("ListAudit = %v", ids(got))
@@ -1645,11 +1645,11 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		if got[0].Tool != "email_search" || got[0].BodySHA256 != "deadbeef" || len(got[0].Recipients) != 1 {
 			t.Fatalf("audit fields lost: %+v", got[0])
 		}
-		recent, _ := s.ListAudit(ctx, "pat", base.Add(30*time.Hour), 100)
+		recent, _ := s.ListAudit(ctx, "owner", base.Add(30*time.Hour), 100)
 		if len(recent) != 2 {
 			t.Fatalf("since filter = %v", ids(recent))
 		}
-		limited, _ := s.ListAudit(ctx, "pat", base.Add(-time.Hour), 2)
+		limited, _ := s.ListAudit(ctx, "owner", base.Add(-time.Hour), 2)
 		if len(limited) != 2 || limited[0].RequestID != "r4" {
 			t.Fatalf("limit = %v", ids(limited))
 		}

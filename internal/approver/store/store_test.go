@@ -101,9 +101,9 @@ func signer(t *testing.T) *receipt.LocalSigner {
 }
 
 func mkReq(id, key, kind string, now time.Time) store.Request {
-	payload := json.RawMessage(`{"account_id":"acc_1","from_address":"a@x.example","owner":"pat"}`)
+	payload := json.RawMessage(`{"account_id":"acc_1","from_address":"a@x.example","owner":"owner"}`)
 	return store.Request{
-		ID: id, Owner: "pat", Kind: kind, IdempotencyKey: key, AccountID: "acc_1", FromAddress: "a@x.example",
+		ID: id, Owner: "owner", Kind: kind, IdempotencyKey: key, AccountID: "acc_1", FromAddress: "a@x.example",
 		PayloadSHA256: "sha-" + id, Payload: payload, Created: now, Expires: now.Add(store.RequestLifetime),
 	}
 }
@@ -215,7 +215,7 @@ func TestPreviewDeletedOnDenyExpiryAndConsume(t *testing.T) {
 
 		e.clk.add(store.RequestLifetime + time.Second)
 		// The sweep finds the unread one; a read finds the other.
-		res, err := e.st.Sweep(ctx, "pat", e.clk.now())
+		res, err := e.st.Sweep(ctx, "owner", e.clk.now())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -312,7 +312,7 @@ func TestConsumeRefusesLapsedApproval(t *testing.T) {
 			t.Fatalf("consume after the receipt lapsed: %v", err)
 		}
 		e.clk.add(store.ReceiptLifetime + time.Second)
-		res, err := e.st.Sweep(ctx, "pat", e.clk.now())
+		res, err := e.st.Sweep(ctx, "owner", e.clk.now())
 		if err != nil || res.PreviewsDeleted != 1 || hasPreview(t, e, "apr_1") {
 			t.Fatalf("sweep of a lapsed approval: %+v, %v, preview=%v", res, err, hasPreview(t, e, "apr_1"))
 		}
@@ -347,7 +347,7 @@ func TestApproveNeedsRecordedFromTap(t *testing.T) {
 func TestChallengeIsSingleUse(t *testing.T) {
 	backends(t, func(t *testing.T, e env) {
 		ctx := context.Background()
-		c := store.Challenge{Hash: store.Hash("chal"), Purpose: "approve", Owner: "pat", RequestID: "apr_1", PayloadSHA256: "p", Session: json.RawMessage(`{}`), Expires: e.clk.now().Add(store.ChallengeTTL)}
+		c := store.Challenge{Hash: store.Hash("chal"), Purpose: "approve", Owner: "owner", RequestID: "apr_1", PayloadSHA256: "p", Session: json.RawMessage(`{}`), Expires: e.clk.now().Add(store.ChallengeTTL)}
 		if err := e.st.PutChallenge(ctx, c); err != nil {
 			t.Fatal(err)
 		}
@@ -378,7 +378,7 @@ func TestChallengeIsSingleUse(t *testing.T) {
 func TestChallengeExpires(t *testing.T) {
 	backends(t, func(t *testing.T, e env) {
 		ctx := context.Background()
-		c := store.Challenge{Hash: store.Hash("chal"), Purpose: "approve", Owner: "pat", RequestID: "apr_1", Session: json.RawMessage(`{}`), Expires: e.clk.now().Add(store.ChallengeTTL)}
+		c := store.Challenge{Hash: store.Hash("chal"), Purpose: "approve", Owner: "owner", RequestID: "apr_1", Session: json.RawMessage(`{}`), Expires: e.clk.now().Add(store.ChallengeTTL)}
 		_ = e.st.PutChallenge(ctx, c)
 		if _, err := e.st.TakeChallenge(ctx, c.Hash, c.Expires); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("expired challenge: %v", err)
@@ -391,7 +391,7 @@ func TestEnrollTokenIsHashedSingleUseAndExpires(t *testing.T) {
 		ctx := context.Background()
 		now := e.clk.now()
 		tok := store.NewToken()
-		if err := e.st.CreateEnrollToken(ctx, store.EnrollToken{Hash: store.Hash(tok), Owner: "pat", Expires: now.Add(store.EnrollTTL)}); err != nil {
+		if err := e.st.CreateEnrollToken(ctx, store.EnrollToken{Hash: store.Hash(tok), Owner: "owner", Expires: now.Add(store.EnrollTTL)}); err != nil {
 			t.Fatal(err)
 		}
 		raw, ok, _ := e.b.Get(ctx, "ENROLL#"+store.Hash(tok), "META")
@@ -401,7 +401,7 @@ func TestEnrollTokenIsHashedSingleUseAndExpires(t *testing.T) {
 		if _, err := e.st.PeekEnrollToken(ctx, store.Hash(tok), now); err != nil {
 			t.Fatal(err)
 		}
-		cred := store.Credential{Owner: "pat", ID: "cred1", Data: json.RawMessage(`{}`), Created: now}
+		cred := store.Credential{Owner: "owner", ID: "cred1", Data: json.RawMessage(`{}`), Created: now}
 		var wins atomic.Int32
 		var wg sync.WaitGroup
 		for i := range 6 {
@@ -422,16 +422,16 @@ func TestEnrollTokenIsHashedSingleUseAndExpires(t *testing.T) {
 		if err := e.st.RedeemEnrollToken(ctx, store.Hash(tok), now, cred); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("token reuse: %v", err)
 		}
-		if creds, _ := e.st.ListCredentials(ctx, "pat"); len(creds) != 1 {
+		if creds, _ := e.st.ListCredentials(ctx, "owner"); len(creds) != 1 {
 			t.Fatalf("%d credentials stored, want 1", len(creds))
 		}
 
 		tok2 := store.NewToken()
-		_ = e.st.CreateEnrollToken(ctx, store.EnrollToken{Hash: store.Hash(tok2), Owner: "pat", Expires: now.Add(store.EnrollTTL)})
+		_ = e.st.CreateEnrollToken(ctx, store.EnrollToken{Hash: store.Hash(tok2), Owner: "owner", Expires: now.Add(store.EnrollTTL)})
 		if _, err := e.st.PeekEnrollToken(ctx, store.Hash(tok2), now.Add(store.EnrollTTL)); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("expired token peeked: %v", err)
 		}
-		if err := e.st.RedeemEnrollToken(ctx, store.Hash(tok2), now.Add(store.EnrollTTL), store.Credential{Owner: "pat", ID: "late"}); !errors.Is(err, store.ErrNotFound) {
+		if err := e.st.RedeemEnrollToken(ctx, store.Hash(tok2), now.Add(store.EnrollTTL), store.Credential{Owner: "owner", ID: "late"}); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("expired token redeemed: %v", err)
 		}
 	})
@@ -509,7 +509,7 @@ func TestListOpenReturnsOnlyPendingAndApproved(t *testing.T) {
 		create(t, e, "apr_a", "k3", "email-send")
 		_, _ = e.st.Deny(ctx, "apr_d", now)
 		_, _ = e.st.Approve(ctx, "apr_a", now, false, signFn(t, signer(t), now))
-		open, err := e.st.ListOpen(ctx, "pat")
+		open, err := e.st.ListOpen(ctx, "owner")
 		if err != nil || len(open) != 2 {
 			t.Fatalf("ListOpen = %d rows, %v; want pending and approved only", len(open), err)
 		}
@@ -526,7 +526,7 @@ func confirmFrom(e env, id, chal string, now time.Time, check func(store.Request
 		check = func(store.Request) error { return nil }
 	}
 	return e.st.PutChallengeConfirmingFrom(context.Background(), store.Challenge{
-		Hash: chal, Purpose: "approve", Owner: "pat", RequestID: id, PayloadSHA256: "x", Expires: now.Add(store.ChallengeTTL),
+		Hash: chal, Purpose: "approve", Owner: "owner", RequestID: id, PayloadSHA256: "x", Expires: now.Add(store.ChallengeTTL),
 	}, now, check)
 }
 
@@ -570,7 +570,7 @@ const (
 func createMarked(t *testing.T, e env, id, key, kind string, created time.Time) store.Request {
 	t.Helper()
 	r := mkReq(id, key, kind, created)
-	r.Payload = json.RawMessage(`{"account_id":"acc_1","owner":"pat","recipients":["` + payloadMarker + `"]}`)
+	r.Payload = json.RawMessage(`{"account_id":"acc_1","owner":"owner","recipients":["` + payloadMarker + `"]}`)
 	pv := `{"color":"#4269B1","pattern":"dots","message":{"body":"` + previewMarker + `"}}`
 	got, ok, err := e.st.CreateRequest(context.Background(), r, []byte(pv))
 	if err != nil || !ok {
@@ -614,7 +614,7 @@ func legacyFrom(t *testing.T, e env, id string) {
 	if err := json.Unmarshal(it.Data, &row); err != nil {
 		t.Fatal(err)
 	}
-	row["payload"] = json.RawMessage(`{"account_id":"acc_1","owner":"pat","recipients":["` + payloadMarker + `"]}`)
+	row["payload"] = json.RawMessage(`{"account_id":"acc_1","owner":"owner","recipients":["` + payloadMarker + `"]}`)
 	delete(row, "account_color")
 	delete(row, "account_pattern")
 	it.Data, it.Ver = mustJSON(t, row), it.Ver+1
@@ -663,7 +663,7 @@ func TestHistoryContentSealedNoPlaintext(t *testing.T) {
 		}
 		assertNoMarker(t, e, "after deny", payloadMarker, previewMarker)
 
-		hist, err := e.st.History(ctx, "pat")
+		hist, err := e.st.History(ctx, "owner")
 		if err != nil || len(hist) != 1 || hist[0].Status != store.StatusDenied || hist[0].Color != "#4269B1" || hist[0].Pattern != "dots" {
 			t.Fatalf("History = %+v, %v", hist, err)
 		}
@@ -692,9 +692,9 @@ func TestHistoryTTLFollowsConfig(t *testing.T) {
 		ttls := func() (content, meta time.Time) {
 			for _, it := range rawRows(t, e) {
 				switch {
-				case it.PK == "HIST#pat" && strings.HasPrefix(it.SK, "C#"):
+				case it.PK == "HIST#owner" && strings.HasPrefix(it.SK, "C#"):
 					content = it.TTL
-				case it.PK == "HIST#pat" && strings.HasPrefix(it.SK, "M#"):
+				case it.PK == "HIST#owner" && strings.HasPrefix(it.SK, "M#"):
 					meta = it.TTL
 				}
 			}
@@ -713,7 +713,7 @@ func TestHistoryTTLFollowsConfig(t *testing.T) {
 		r2 := createMarked(t, e, "apr_cfg", "k1", "email-send", e.clk.now().Add(time.Second))
 		var c2, m2 time.Time
 		for _, it := range rawRows(t, e) {
-			if it.PK == "HIST#pat" && strings.Contains(it.SK, "#apr_cfg") {
+			if it.PK == "HIST#owner" && strings.Contains(it.SK, "#apr_cfg") {
 				if strings.HasPrefix(it.SK, "C#") {
 					c2 = it.TTL
 				} else {
@@ -737,12 +737,12 @@ func TestHistoryTTLFollowsConfig(t *testing.T) {
 		if _, _, err := e.st.HistoryContent(ctx, r2); !errors.Is(err, store.ErrNotFound) {
 			t.Errorf("content past content_days = %v, want ErrNotFound", err)
 		}
-		hist, err := e.st.History(ctx, "pat")
+		hist, err := e.st.History(ctx, "owner")
 		if err != nil || len(hist) != 2 {
 			t.Fatalf("metadata is still within metadata_days: %d rows, %v", len(hist), err)
 		}
 		e.clk.add(11 * 24 * time.Hour)
-		hist, _ = e.st.History(ctx, "pat")
+		hist, _ = e.st.History(ctx, "owner")
 		for _, h := range hist {
 			if h.ID == "apr_cfg" {
 				t.Errorf("metadata past metadata_days is still listed: %+v", h)
@@ -840,7 +840,7 @@ func TestReaderAcceptsLegacyAndSealedRows(t *testing.T) {
 			}
 		}
 		// The legacy row is not in the owner queue, but the index still finds it.
-		open, err := e.st.ListOpen(ctx, "pat")
+		open, err := e.st.ListOpen(ctx, "owner")
 		if err != nil || len(open) != 2 {
 			t.Fatalf("ListOpen = %d rows, %v; want the legacy and the sealed request", len(open), err)
 		}
@@ -856,7 +856,7 @@ func TestReaderAcceptsLegacyAndSealedRows(t *testing.T) {
 		if _, err := e.st.Deny(ctx, "apr_new", now); err != nil {
 			t.Fatal(err)
 		}
-		if open, _ = e.st.ListOpen(ctx, "pat"); len(open) != 1 || open[0].ID != "apr_old" {
+		if open, _ = e.st.ListOpen(ctx, "owner"); len(open) != 1 || open[0].ID != "apr_old" {
 			t.Fatalf("ListOpen after deciding = %+v", open)
 		}
 	})
@@ -919,10 +919,10 @@ func TestMigrateRequestContentLeavesNoPlaintext(t *testing.T) {
 			t.Fatalf("a request past content_days kept its content: %v", err)
 		}
 		// The open one is in the owner queue and the history now.
-		if q, err := e.st.ListOwnerQueue(ctx, "pat"); err != nil || len(q) < 1 {
+		if q, err := e.st.ListOwnerQueue(ctx, "owner"); err != nil || len(q) < 1 {
 			t.Fatalf("owner queue after migration = %d, %v", len(q), err)
 		}
-		hist, _ := e.st.History(ctx, "pat")
+		hist, _ := e.st.History(ctx, "owner")
 		if len(hist) != 3 {
 			t.Fatalf("history after migration has %d rows, want 3", len(hist))
 		}
@@ -942,7 +942,7 @@ func TestMigrateRequestContentTrimsOversizedPreview(t *testing.T) {
 		ctx := context.Background()
 		now := e.clk.now()
 		r := mkReq("apr_big", "kbig", "email-send", now)
-		r.Payload = json.RawMessage(`{"account_id":"acc_1","owner":"pat","recipients":["` + payloadMarker + `"]}`)
+		r.Payload = json.RawMessage(`{"account_id":"acc_1","owner":"owner","recipients":["` + payloadMarker + `"]}`)
 		big := `{"message":{"body":"` + strings.Repeat("x", store.MaxContentBytes+10_000) + `"}}`
 		if _, _, err := e.st.CreateRequest(ctx, r, []byte(big)); err != nil {
 			t.Fatal(err)
@@ -1062,7 +1062,7 @@ func TestVersionBumpsInSameTransact(t *testing.T) {
 		now := e.clk.now()
 		sg := signer(t)
 		version := func() int64 {
-			v, err := st.Version(ctx, "pat")
+			v, err := st.Version(ctx, "owner")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1087,7 +1087,7 @@ func TestVersionBumpsInSameTransact(t *testing.T) {
 			var incr, reqWrite int
 			for _, op := range ops {
 				switch {
-				case op.Kind == estore.OpIncr && op.Item.PK == "VER#pat":
+				case op.Kind == estore.OpIncr && op.Item.PK == "VER#owner":
 					incr++
 				case op.Kind == estore.OpPut && op.Item.SK == "META" && strings.HasPrefix(op.Item.PK, "REQ#"):
 					reqWrite++
@@ -1099,7 +1099,7 @@ func TestVersionBumpsInSameTransact(t *testing.T) {
 		}
 		step("create", func() { mk("apr_a") })
 		step("confirm", func() {
-			c := store.Challenge{Hash: "h1", Purpose: "approve", Owner: "pat", RequestID: "apr_a", PayloadSHA256: "sha-apr_a", Expires: now.Add(time.Minute)}
+			c := store.Challenge{Hash: "h1", Purpose: "approve", Owner: "owner", RequestID: "apr_a", PayloadSHA256: "sha-apr_a", Expires: now.Add(time.Minute)}
 			if _, err := st.PutChallengeConfirmingFrom(ctx, c, now, func(store.Request) error { return nil }); err != nil {
 				t.Fatal(err)
 			}
@@ -1168,7 +1168,7 @@ func TestOutcomePushIdempotent(t *testing.T) {
 		if !first.Applied || first.Ignored || first.Request.Outcome != store.OutcomeExecuting {
 			t.Fatalf("first report = %+v", first)
 		}
-		v1, _ := e.st.Version(context.Background(), "pat")
+		v1, _ := e.st.Version(context.Background(), "owner")
 		for range 3 {
 			again := report(t, e, "apr_1", store.OutcomeExecuting, 1, false)
 			if again.Applied || again.Ignored {
@@ -1180,7 +1180,7 @@ func TestOutcomePushIdempotent(t *testing.T) {
 		if !sent.Applied || repeat.Applied || repeat.Ignored || repeat.Request.Outcome != store.OutcomeSent {
 			t.Fatalf("sent then repeat = %+v / %+v", sent, repeat)
 		}
-		if v2, _ := e.st.Version(context.Background(), "pat"); v2 != v1+1 {
+		if v2, _ := e.st.Version(context.Background(), "owner"); v2 != v1+1 {
 			t.Errorf("version %d -> %d: repeats must not bump, the one change must", v1, v2)
 		}
 	})
@@ -1287,7 +1287,7 @@ func TestSweepRecordsALapsedApprovalAsExpired(t *testing.T) {
 			t.Fatal(err)
 		}
 		e.clk.add(store.ReceiptLifetime + time.Second)
-		if _, err := e.st.Sweep(ctx, "pat", e.clk.now()); err != nil {
+		if _, err := e.st.Sweep(ctx, "owner", e.clk.now()); err != nil {
 			t.Fatal(err)
 		}
 		if r := mustGet(t, e, "apr_1"); r.Outcome != store.OutcomeExpired || r.OutcomeReason != "receipt_lapsed" {
@@ -1297,11 +1297,11 @@ func TestSweepRecordsALapsedApprovalAsExpired(t *testing.T) {
 			t.Errorf("a consumed approval's outcome was overwritten: %q", r.Outcome)
 		}
 		// A sweep again changes nothing, and a late sent still outranks expired.
-		v, _ := e.st.Version(ctx, "pat")
-		if _, err := e.st.Sweep(ctx, "pat", e.clk.now()); err != nil {
+		v, _ := e.st.Version(ctx, "owner")
+		if _, err := e.st.Sweep(ctx, "owner", e.clk.now()); err != nil {
 			t.Fatal(err)
 		}
-		if v2, _ := e.st.Version(ctx, "pat"); v2 != v {
+		if v2, _ := e.st.Version(ctx, "owner"); v2 != v {
 			t.Errorf("a repeat sweep bumped the version %d -> %d", v, v2)
 		}
 		if r := report(t, e, "apr_1", store.OutcomeSent, 1, false); !r.Applied {
@@ -1345,7 +1345,7 @@ var someTrust = []estore.TrustResult{
 
 func historyTrust(t *testing.T, e env, id string) []estore.TrustResult {
 	t.Helper()
-	hist, err := e.st.History(context.Background(), "pat")
+	hist, err := e.st.History(context.Background(), "owner")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1421,7 +1421,7 @@ func TestSweepRecordsALapsedSweptKindAsExpired(t *testing.T) {
 					t.Fatal(err)
 				}
 				e.clk.add(store.ReceiptLifetime + time.Second)
-				if _, err := e.st.Sweep(ctx, "pat", e.clk.now()); err != nil {
+				if _, err := e.st.Sweep(ctx, "owner", e.clk.now()); err != nil {
 					t.Fatal(err)
 				}
 				if r := mustGet(t, e, "apr_1"); r.Outcome != store.OutcomeExpired || r.OutcomeReason != "receipt_lapsed" {

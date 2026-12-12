@@ -90,7 +90,7 @@ func TestCatalogMicrosoftStates(t *testing.T) {
 	if got := ms.TenantState("11111111-aaaa-bbbb-cccc-222222222222.33333333-dddd-eeee-ffff-444444444444"); got != connect.StateWorkTenant {
 		t.Errorf("work uid -> %q", got)
 	}
-	if got := entry(t, reg, "google").TenantState("pat@example.com"); got != "" {
+	if got := entry(t, reg, "google").TenantState("owner@example.com"); got != "" {
 		t.Errorf("google has no tenant states, got %q", got)
 	}
 
@@ -161,7 +161,7 @@ func TestProdConfigKeepsMicrosoftComingSoon(t *testing.T) {
 	}
 	reg := connect.NewRegistry()
 	if cfg.Email.HasProvider(config.MailProviderGoogle) {
-		reg.Register(connecttest.Google("pat@example.com"))
+		reg.Register(connecttest.Google("owner@example.com"))
 	}
 	if got := entry(t, reg, "microsoft").Availability; got != connect.ComingSoon {
 		t.Errorf("microsoft availability from prod config = %q", got)

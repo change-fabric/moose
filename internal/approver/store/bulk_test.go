@@ -28,7 +28,7 @@ func TestBulkFitsOneTransaction(t *testing.T) {
 		ctx := context.Background()
 		items := bulkItems(t, e, store.MaxBulk)
 		now := e.clk.now()
-		c := store.Challenge{Hash: store.Hash("c1"), Purpose: "bulk-approve", Owner: "pat", RequestID: "bulk", Items: items, Expires: now.Add(store.ChallengeTTL)}
+		c := store.Challenge{Hash: store.Hash("c1"), Purpose: "bulk-approve", Owner: "owner", RequestID: "bulk", Items: items, Expires: now.Add(store.ChallengeTTL)}
 		err := e.st.PutBulkChallengeConfirmingFrom(ctx, c, now, func(store.Request) (bool, error) { return true, nil })
 		if err != nil {
 			t.Fatalf("begin 25: %v", err)
@@ -38,12 +38,12 @@ func TestBulkFitsOneTransaction(t *testing.T) {
 				t.Fatalf("%s: FROM not recorded", it.ID)
 			}
 		}
-		v0, _ := e.st.Version(ctx, "pat")
+		v0, _ := e.st.Version(ctx, "owner")
 		done, err := e.st.ApproveMany(ctx, items, now, func(store.Request) bool { return true }, signFn(t, signer(t), now))
 		if err != nil || len(done) != store.MaxBulk {
 			t.Fatalf("approve 25: %d %v", len(done), err)
 		}
-		if v1, _ := e.st.Version(ctx, "pat"); v1 != v0+1 {
+		if v1, _ := e.st.Version(ctx, "owner"); v1 != v0+1 {
 			t.Errorf("version moved %d -> %d, want one bump for the whole bulk", v0, v1)
 		}
 		for _, it := range done {
@@ -71,7 +71,7 @@ func TestApproveManyIsAllOrNothing(t *testing.T) {
 		if _, err := e.st.ApproveMany(ctx, items, now, yes, sign); !errors.Is(err, store.ErrNeedsFromConfirm) {
 			t.Fatalf("without FROM: %v", err)
 		}
-		c := store.Challenge{Hash: store.Hash("c2"), Purpose: "bulk-approve", Owner: "pat", RequestID: "bulk", Items: items, Expires: now.Add(store.ChallengeTTL)}
+		c := store.Challenge{Hash: store.Hash("c2"), Purpose: "bulk-approve", Owner: "owner", RequestID: "bulk", Items: items, Expires: now.Add(store.ChallengeTTL)}
 		if err := e.st.PutBulkChallengeConfirmingFrom(ctx, c, now, func(store.Request) (bool, error) { return true, nil }); err != nil {
 			t.Fatal(err)
 		}
@@ -115,7 +115,7 @@ func TestHistoryPageCursor(t *testing.T) {
 		var got []string
 		cursor := ""
 		for {
-			page, next, err := e.st.HistoryPage(ctx, "pat", cursor, 3, nil)
+			page, next, err := e.st.HistoryPage(ctx, "owner", cursor, 3, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -130,7 +130,7 @@ func TestHistoryPageCursor(t *testing.T) {
 		if len(got) != 7 || got[0] != "apr_h6" || got[6] != "apr_h0" {
 			t.Fatalf("pages = %v, want all 7 newest first", got)
 		}
-		skip, _, _ := e.st.HistoryPage(ctx, "pat", "", 50, func(h store.HistoryEntry) bool { return h.ID != "apr_h3" })
+		skip, _, _ := e.st.HistoryPage(ctx, "owner", "", 50, func(h store.HistoryEntry) bool { return h.ID != "apr_h3" })
 		if len(skip) != 6 {
 			t.Errorf("filter kept %d, want 6", len(skip))
 		}

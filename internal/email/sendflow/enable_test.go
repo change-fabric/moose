@@ -13,7 +13,7 @@ import (
 // offAccount returns the rig's account with sending off.
 func (r *rig) offAccount() store.Account {
 	r.t.Helper()
-	a, _ := r.st.GetAccount(ctx, "pat", r.acct.ID)
+	a, _ := r.st.GetAccount(ctx, "owner", r.acct.ID)
 	a.SendEnabled = false
 	if err := r.st.UpdateAccount(ctx, a.Owner, a.ID, store.AccountPatch{SendEnabled: store.Ptr(false)}); err != nil {
 		r.t.Fatal(err)
@@ -24,7 +24,7 @@ func (r *rig) offAccount() store.Account {
 
 func (r *rig) account() store.Account {
 	r.t.Helper()
-	a, err := r.st.GetAccount(ctx, "pat", r.acct.ID)
+	a, err := r.st.GetAccount(ctx, "owner", r.acct.ID)
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestEnableNeedsAnApprovedReceiptBoundToThisAccount(t *testing.T) {
 	}
 	ap := r.approval(res.RequestID)
 	p, err := api.ParsePayload(api.KindAccountSendEnable, ap.Payload)
-	if err != nil || p.SendEnable.AccountID != a.ID || p.SendEnable.FromAddress != a.Address || p.SendEnable.Owner != "pat" {
+	if err != nil || p.SendEnable.AccountID != a.ID || p.SendEnable.FromAddress != a.Address || p.SendEnable.Owner != "owner" {
 		t.Fatalf("payload = %+v, %v", p.SendEnable, err)
 	}
 	if pv := r.ap.Preview(res.RequestID); pv.AccountID != a.ID || pv.FromAddress != a.Address || pv.Nickname == "" {
@@ -126,7 +126,7 @@ func TestEnableRejectsAReceiptForAnotherAccountOrKindOrExpiry(t *testing.T) {
 	if _, applied, err := r.svc.ApplyEnable(ctx, r.account()); err != nil || !applied {
 		t.Fatalf("genuine: %v %v", applied, err)
 	}
-	if got, _ := r.st.GetAccount(ctx, "pat", b.ID); got.SendEnabled {
+	if got, _ := r.st.GetAccount(ctx, "owner", b.ID); got.SendEnabled {
 		t.Error("account B was enabled by account A's approval")
 	}
 }
@@ -214,8 +214,8 @@ func TestEnableIsRefusedWhileTheApproverIsDownAndWhenDenied(t *testing.T) {
 func TestEnableRequestCarriesTheBannerFields(t *testing.T) {
 	r := newRig(t, true)
 	a := r.offAccount()
-	a.ColorIndex, a.DisplayName = 3, "Pat Work"
-	if err := r.st.UpdateAccount(ctx, a.Owner, a.ID, store.AccountPatch{ColorIndex: store.Ptr(3), DisplayName: store.Ptr("Pat Work"), Color: store.Ptr("#287f79"), Pattern: store.Ptr("dots")}); err != nil {
+	a.ColorIndex, a.DisplayName = 3, "Owner Work"
+	if err := r.st.UpdateAccount(ctx, a.Owner, a.ID, store.AccountPatch{ColorIndex: store.Ptr(3), DisplayName: store.Ptr("Owner Work"), Color: store.Ptr("#287f79"), Pattern: store.Ptr("dots")}); err != nil {
 		t.Fatal(err)
 	}
 	r.addAccount("acc_two", "me@examp1e.com") // a look-alike address
@@ -224,7 +224,7 @@ func TestEnableRequestCarriesTheBannerFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	pv := r.ap.Preview(res.RequestID)
-	if pv.ColorIndex != 3 || pv.DisplayName != "Pat Work" || pv.AccountStatus != "ok" || pv.AccountID != a.ID || pv.FromAddress != a.Address {
+	if pv.ColorIndex != 3 || pv.DisplayName != "Owner Work" || pv.AccountStatus != "ok" || pv.AccountID != a.ID || pv.FromAddress != a.Address {
 		t.Fatalf("preview = %+v", pv)
 	}
 	if pv.Color != "#287f79" || pv.Pattern != "dots" {

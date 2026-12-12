@@ -80,15 +80,15 @@ func TestReadToolsThroughTheProtectedEndpointOnGmailStubs(t *testing.T) {
 	w.providers.GmailOptions = []option.ClientOption{option.WithEndpoint(gmailSrv.URL)}
 
 	now := time.Now().UTC()
-	sealed, err := w.providers.Seal.Seal(ctx, []byte("stored-refresh-token"), envelope.Context{Owner: "pat", AccountID: "acc_one"})
+	sealed, err := w.providers.Seal.Seal(ctx, []byte("stored-refresh-token"), envelope.Context{Owner: "owner", AccountID: "acc_one"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := w.store.CreateAccount(ctx, store.Account{Owner: "pat", ID: "acc_one", Provider: store.ProviderGoogle, ProviderUID: "me@example.com",
+	if err := w.store.CreateAccount(ctx, store.Account{Owner: "owner", ID: "acc_one", Provider: store.ProviderGoogle, ProviderUID: "me@example.com",
 		Address: "me@example.com", Nickname: "Me", Status: store.StatusOK, HourlyCap: 10, RefreshToken: sealed, Created: now, Updated: now}); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.store.CreateSession(ctx, store.Session{Hash: store.HashSecret("tok-pat"), Kind: store.SessionAccess, Owner: "pat", ClientID: "c",
+	if err := w.store.CreateSession(ctx, store.Session{Hash: store.HashSecret("tok-owner"), Kind: store.SessionAccess, Owner: "owner", ClientID: "c",
 		FamilyID: "f", Audience: w.oauth.Resource(), Scope: "mcp", Created: now, Expires: now.Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestReadToolsThroughTheProtectedEndpointOnGmailStubs(t *testing.T) {
 	srv := httptest.NewServer(newHandlerAuth("t", w.oauth.Protect, registerTools(w, cfg), mounts...))
 	defer srv.Close()
 	cs, err := sdk.NewClient(&sdk.Implementation{Name: "c", Version: "1"}, nil).Connect(ctx, &sdk.StreamableClientTransport{
-		Endpoint: srv.URL + "/email/mcp", HTTPClient: &http.Client{Transport: bearer{"tok-pat"}},
+		Endpoint: srv.URL + "/email/mcp", HTTPClient: &http.Client{Transport: bearer{"tok-owner"}},
 	}, nil)
 	if err != nil {
 		t.Fatal(err)

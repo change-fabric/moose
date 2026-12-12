@@ -21,7 +21,7 @@ func runCalendar(t *testing.T, newStore func(t *testing.T) store.Store) {
 
 	newAcct := func(addr string) store.Account {
 		return store.Account{
-			Owner: "pat", ID: store.NewAccountID(), Provider: store.ProviderGoogle, ProviderUID: addr, Address: addr,
+			Owner: "owner", ID: store.NewAccountID(), Provider: store.ProviderGoogle, ProviderUID: addr, Address: addr,
 			Nickname: addr[:3], Status: store.StatusOK, HourlyCap: store.DefaultHourlyCap,
 			Caps:         provider.Capabilities{Threads: true},
 			RefreshToken: []byte("sealed-" + addr),
@@ -33,7 +33,7 @@ func runCalendar(t *testing.T, newStore func(t *testing.T) store.Store) {
 		s := newStore(t)
 		a := newAcct("a@x.example")
 		must(t, s.CreateAccount(ctx, a))
-		got, _ := s.GetAccount(ctx, "pat", a.ID)
+		got, _ := s.GetAccount(ctx, "owner", a.ID)
 		if g, ok := got.Services[store.ServiceMail]; !ok || len(g.Scopes) != 1 {
 			t.Fatalf("created services = %+v", got.Services)
 		}
@@ -44,8 +44,8 @@ func runCalendar(t *testing.T, newStore func(t *testing.T) store.Store) {
 			store.ServiceMail:     got.Services[store.ServiceMail],
 			store.ServiceCalendar: {Scopes: []string{"calendar.readonly"}, GrantedAt: now.Add(time.Minute)},
 		}
-		must(t, s.UpdateAccount(ctx, "pat", a.ID, store.AccountPatch{Services: &next}))
-		got, _ = s.GetAccount(ctx, "pat", a.ID)
+		must(t, s.UpdateAccount(ctx, "owner", a.ID, store.AccountPatch{Services: &next}))
+		got, _ = s.GetAccount(ctx, "owner", a.ID)
 		cal := got.Services[store.ServiceCalendar]
 		if len(cal.Scopes) != 1 || cal.Scopes[0] != "calendar.readonly" || !cal.GrantedAt.Equal(now.Add(time.Minute)) || len(got.Services[store.ServiceMail].Scopes) != 1 {
 			t.Fatalf("services after patch = %+v", got.Services)
@@ -59,9 +59,9 @@ func runCalendar(t *testing.T, newStore func(t *testing.T) store.Store) {
 		s := newStore(t)
 		a := newAcct("b@x.example")
 		must(t, s.CreateAccount(ctx, a))
-		must(t, s.UpdateAccount(ctx, "pat", a.ID, store.AccountPatch{InviteEnabled: store.Ptr(true)}))
-		must(t, s.DisconnectAccount(ctx, "pat", a.ID, now))
-		got, _ := s.GetAccount(ctx, "pat", a.ID)
+		must(t, s.UpdateAccount(ctx, "owner", a.ID, store.AccountPatch{InviteEnabled: store.Ptr(true)}))
+		must(t, s.DisconnectAccount(ctx, "owner", a.ID, now))
+		got, _ := s.GetAccount(ctx, "owner", a.ID)
 		if got.InviteEnabled || got.SendEnabled || len(got.RefreshToken) != 0 {
 			t.Fatalf("disconnect left %+v", got)
 		}
@@ -72,7 +72,7 @@ func runCalendar(t *testing.T, newStore func(t *testing.T) store.Store) {
 
 	t.Run("ConnectStateCarriesTheGrantBinding", func(t *testing.T) {
 		s := newStore(t)
-		c := store.ConnectState{Hash: "grant1", Owner: "pat", Verifier: "v", Provider: store.ProviderMicrosoft,
+		c := store.ConnectState{Hash: "grant1", Owner: "owner", Verifier: "v", Provider: store.ProviderMicrosoft,
 			GrantAccountID: "acc_1", Service: store.ServiceCalendar, Expires: now.Add(10 * time.Minute)}
 		must(t, s.PutConnectState(ctx, c))
 		got, err := s.TakeConnectState(ctx, "grant1", now)
@@ -83,7 +83,7 @@ func runCalendar(t *testing.T, newStore func(t *testing.T) store.Store) {
 	})
 
 	row := func(id, acct, op string, at time.Time) store.CalendarRow {
-		return store.CalendarRow{RequestID: id, Owner: "pat", AccountID: acct, Operation: op, Created: at}
+		return store.CalendarRow{RequestID: id, Owner: "owner", AccountID: acct, Operation: op, Created: at}
 	}
 
 	t.Run("CalendarClaimOnceSharesTheHourlyCap", func(t *testing.T) {
@@ -102,7 +102,7 @@ func runCalendar(t *testing.T, newStore func(t *testing.T) store.Store) {
 		}
 		// The counter is the send ledger's: a send claim takes the second slot,
 		// and a calendar claim then hits the cap.
-		must(t, s.ClaimSend(ctx, store.SendRow{RequestID: "s1", Owner: "pat", AccountID: "acc_1", Created: now}, 2))
+		must(t, s.ClaimSend(ctx, store.SendRow{RequestID: "s1", Owner: "owner", AccountID: "acc_1", Created: now}, 2))
 		if err := s.ClaimCalendarRequest(ctx, row("c2", "acc_1", "update", now), 2); !errors.Is(err, store.ErrRateLimited) {
 			t.Fatalf("claim at the shared cap err = %v, want ErrRateLimited", err)
 		}
@@ -144,7 +144,7 @@ func runCalendar(t *testing.T, newStore func(t *testing.T) store.Store) {
 
 	t.Run("CalendarFailReleasesTheCapSlotAndRecordsTheReason", func(t *testing.T) {
 		s := newStore(t)
-		must(t, s.ClaimCalendarRequest(ctx, store.CalendarRow{RequestID: "f1", Owner: "pat", AccountID: "acc_f", Operation: "update", Created: now, Version: "v1", ProviderEventID: "ev9", DedupeKey: "dk"}, 1))
+		must(t, s.ClaimCalendarRequest(ctx, store.CalendarRow{RequestID: "f1", Owner: "owner", AccountID: "acc_f", Operation: "update", Created: now, Version: "v1", ProviderEventID: "ev9", DedupeKey: "dk"}, 1))
 		if err := s.ClaimCalendarRequest(ctx, row("f2", "acc_f", "update", now), 1); !errors.Is(err, store.ErrRateLimited) {
 			t.Fatalf("second claim at cap 1 err = %v", err)
 		}

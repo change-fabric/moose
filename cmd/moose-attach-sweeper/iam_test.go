@@ -260,33 +260,33 @@ func TestSweeperIAMMatchesTheKeysItUses(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	must(seed.CreateAccount(ctx, store.Account{Owner: "pat", ID: "acc_1", Provider: store.ProviderGoogle, ProviderUID: "me@x.org",
+	must(seed.CreateAccount(ctx, store.Account{Owner: "owner", ID: "acc_1", Provider: store.ProviderGoogle, ProviderUID: "me@x.org",
 		Address: "me@x.org", Nickname: "me", Status: store.StatusOK, Created: at, Updated: at,
 		Services: map[string]store.ServiceGrant{store.ServiceCalendar: {Scopes: []string{
 			"https://www.googleapis.com/auth/calendar.events", "https://www.googleapis.com/auth/calendar.readonly"}, GrantedAt: at}}}))
 	must(seed.PutContact(ctx, store.Contact{AccountID: "acc_1", Address: "blocked@y.org", Trust: store.TrustBlocked, Updated: at}))
-	payload, err := json.Marshal(api.EmailSendPayload{Owner: "pat", AccountID: "acc_1", FromAddress: "me@x.org",
+	payload, err := json.Marshal(api.EmailSendPayload{Owner: "owner", AccountID: "acc_1", FromAddress: "me@x.org",
 		Recipients:   []string{"new@y.org", "blocked@y.org", "known@y.org"},
 		TrustChanges: []api.TrustChange{{Address: "new@y.org", To: store.TrustTrusted}, {Address: "blocked@y.org", To: store.TrustTrusted}}})
 	must(err)
 	for _, id := range []string{"apr_ok", "apr_claimed", "apr_gone"} {
 		if id != "apr_gone" {
-			_, _, err := seed.CreateApproval(ctx, store.Approval{ID: id, Owner: "pat", Kind: store.KindEmailSend, AccountID: "acc_1",
+			_, _, err := seed.CreateApproval(ctx, store.Approval{ID: id, Owner: "owner", Kind: store.KindEmailSend, AccountID: "acc_1",
 				IdempotencyKey: "idem_" + id, Payload: payload, Status: store.ApprovalConsumed}, sent)
 			must(err)
 		}
-		must(seed.ClaimSend(ctx, store.SendRow{RequestID: id, Owner: "pat", AccountID: "acc_1", Created: sent}, 9))
+		must(seed.ClaimSend(ctx, store.SendRow{RequestID: id, Owner: "owner", AccountID: "acc_1", Created: sent}, 9))
 		_, err := seed.AdvanceSend(ctx, id, store.SendClaimed, store.SendSent, "m_"+id, sent)
 		must(err)
 	}
 	// A stalled original call already claimed this request's contact batch.
-	_, err = seed.ApplyContactBatch(ctx, store.ContactBatchRow{RequestID: "apr_claimed", Owner: "pat", AccountID: "acc_1", Created: sent}, []string{"new@y.org"})
+	_, err = seed.ApplyContactBatch(ctx, store.ContactBatchRow{RequestID: "apr_claimed", Owner: "owner", AccountID: "acc_1", Created: sent}, []string{"new@y.org"})
 	must(err)
 
 	// An invite enable and a contact trust batch the owner approved after the
 	// agent had gone.
 	fa := flowtest.New()
-	acct, err := seed.GetAccount(ctx, "pat", "acc_1")
+	acct, err := seed.GetAccount(ctx, "owner", "acc_1")
 	must(err)
 	inv, err := (&inviteflow.Service{Store: seed, Approver: fa, Log: quiet()}).RequestEnable(ctx, acct, acct.Address)
 	must(err)
