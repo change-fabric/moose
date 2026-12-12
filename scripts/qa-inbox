@@ -5,7 +5,9 @@
 #
 #   scripts/qa-inbox pending              Conner's keyed posts on PATRICK with no ack yet
 #   scripts/qa-inbox ack '[issue #133]' [--note TEXT]
-#                                         post "ack [issue #133]" on CONNER
+#                                         post "ack [issue #133]" on CONNER; for a
+#                                         [question] or [finding], pass its whole
+#                                         subject, as pending prints it
 #   scripts/qa-inbox <cf-inbox-remote args>   pass through, e.g. whoami, poll PATRICK, doc get NAME
 #
 # It runs the reference client from origin/agent-inbox (scripts/cf-inbox-remote)
@@ -24,26 +26,37 @@ require 'tempfile'
 module QaInbox
   URL = 'https://ocpmyde3yfuq6ket6dqkorrjte0jdbyn.lambda-url.us-east-1.on.aws/'
   SECRET_ID = 'moose/agent-inbox/secret/patrick'
-  KEY = /\A\s*(\[(?:issue|pr|ready|comment|finding|question|resend)[^\]]*\])/i
-  ACK = /\A\s*ack\s+(\[[^\]]+\])/i
+  KEY = /\A\s*(\[(?:issue|pr|ready|comment|finding|question)[^\]]*\])/i
+  ACK = /\A\s*ack\s+(.+)\z/im
 
   module_function
 
   # Conner's keyed posts (role PATRICK) that have no matching ack from
-  # patrick (role CONNER). A [resend] key is matched by the key it wraps.
-  # [status] posts need no ack.
+  # patrick (role CONNER). A numbered key ([issue #N], [pr #N], [ready #N],
+  # [comment #N]) is its own identity; an unnumbered one ([finding],
+  # [question]) is identified by its whole subject, so two questions stay
+  # distinct. A [resend] prefix is ignored. [status] posts need no ack.
   def pending(conner_posts, patrick_posts)
-    acked = patrick_posts.filter_map { |m| m['subject'].to_s[ACK, 1]&.downcase }.to_set
+    acks = patrick_posts.filter_map { |m| m['subject'].to_s[ACK, 1]&.strip&.downcase }
     conner_posts.filter_map do |m|
       next unless m['from'] == 'conner'
 
-      subject = m['subject'].to_s
-      key = subject[KEY, 1] or next
-      key = subject.sub(/\A\s*\[resend\]\s*/i, '')[KEY, 1] || key if key.casecmp?('[resend]')
-      next if acked.include?(key.downcase)
+      subject = m['subject'].to_s.sub(/\A\s*\[resend\]\s*/i, '').strip
+      next unless subject.match?(KEY)
 
-      { 'key' => key, 'subject' => subject, 'created' => m['created'], 'cursor' => m['cursor'] }
+      id = identity(subject)
+      next if acks.any? { |a| a == id.downcase || (numbered?(id) && a.start_with?("#{id.downcase} ")) }
+
+      { 'key' => id, 'subject' => m['subject'].to_s, 'created' => m['created'], 'cursor' => m['cursor'] }
     end.uniq { |r| r['key'].downcase }
+  end
+
+  def numbered?(key) = key.match?(/\A\[[a-z]+ #\d+\]\z/i)
+
+  # The ack identity of a subject: the numbered key, else the whole subject.
+  def identity(subject)
+    key = subject[KEY, 1]
+    numbered?(key) ? key : subject
   end
 
   def load_client
@@ -100,7 +113,7 @@ module QaInbox
     when 'pending' then print_pending(pending(all_messages('PATRICK'), all_messages('CONNER')))
     when 'ack'
       key = argv[1].to_s
-      abort("usage: ack '[issue #N]' [--note TEXT]") unless key.match?(/\A\[[^\]]+\]\z/)
+      abort("usage: ack '[issue #N]' or ack '<full [question] or [finding] subject>' [--note TEXT]") unless key.match?(KEY)
       note = (i = argv.index('--note')) ? argv[i + 1].to_s : ''
       body = JSON.generate(subject: "ack #{key}", body: note)
       res = CfInboxRemote.request('POST', 'messages/CONNER', body: body)
