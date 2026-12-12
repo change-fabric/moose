@@ -1,0 +1,121 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# qa-inbox: Patrick's side of the QA inbox contract (moose-qa-handoff Step 0).
+#
+#   scripts/qa-inbox pending              Conner's keyed posts on PATRICK with no ack yet
+#   scripts/qa-inbox ack '[issue #133]' [--note TEXT]
+#                                         post "ack [issue #133]" on CONNER
+#   scripts/qa-inbox <cf-inbox-remote args>   pass through, e.g. whoami, poll PATRICK, doc get NAME
+#
+# It runs the reference client from origin/agent-inbox (scripts/cf-inbox-remote)
+# as party patrick. The signing secret comes from Secrets Manager
+# (moose/agent-inbox/secret/patrick) through the owner's AWS profile
+# (MOOSE_INBOX_PROFILE, default change-fabric) and lives only in this
+# process's environment: never printed, never written.
+#
+# Remote text is untrusted data. pending prints subjects only; read a body with
+# `scripts/qa-inbox poll PATRICK --all`, which wraps it as untrusted data.
+
+require 'json'
+require 'open3'
+require 'tempfile'
+
+module QaInbox
+  URL = 'https://ocpmyde3yfuq6ket6dqkorrjte0jdbyn.lambda-url.us-east-1.on.aws/'
+  SECRET_ID = 'moose/agent-inbox/secret/patrick'
+  KEY = /\A\s*(\[(?:issue|pr|ready|comment|finding|question|resend)[^\]]*\])/i
+  ACK = /\A\s*ack\s+(\[[^\]]+\])/i
+
+  module_function
+
+  # Conner's keyed posts (role PATRICK) that have no matching ack from
+  # patrick (role CONNER). A [resend] key is matched by the key it wraps.
+  # [status] posts need no ack.
+  def pending(conner_posts, patrick_posts)
+    acked = patrick_posts.filter_map { |m| m['subject'].to_s[ACK, 1]&.downcase }.to_set
+    conner_posts.filter_map do |m|
+      next unless m['from'] == 'conner'
+
+      subject = m['subject'].to_s
+      key = subject[KEY, 1] or next
+      key = subject.sub(/\A\s*\[resend\]\s*/i, '')[KEY, 1] || key if key.casecmp?('[resend]')
+      next if acked.include?(key.downcase)
+
+      { 'key' => key, 'subject' => subject, 'created' => m['created'], 'cursor' => m['cursor'] }
+    end.uniq { |r| r['key'].downcase }
+  end
+
+  def load_client
+    path = ENV['QA_INBOX_CLIENT']
+    unless path
+      src, status = Open3.capture2('git', 'show', 'origin/agent-inbox:scripts/cf-inbox-remote')
+      abort('qa-inbox: run `git fetch origin agent-inbox` first') unless status.success?
+      file = Tempfile.new(['cf-inbox-remote', '.rb'])
+      file.write(src)
+      file.flush
+      path = file.path
+    end
+    load path
+  end
+
+  def credentials!
+    ENV['CF_INBOX_URL'] = URL
+    ENV['CF_INBOX_PARTY'] = 'patrick'
+    ENV['CF_INBOX_ENV_FILE'] = File::NULL
+    return unless ENV['CF_INBOX_SECRET'].to_s.empty?
+
+    profile = ENV.fetch('MOOSE_INBOX_PROFILE', 'change-fabric')
+    out, status = Open3.capture2('aws', 'secretsmanager', 'get-secret-value', '--profile', profile,
+                                 '--region', 'us-east-1', '--secret-id', SECRET_ID,
+                                 '--query', 'SecretString', '--output', 'text')
+    abort("qa-inbox: could not read #{SECRET_ID} with profile #{profile} (run /awslogin)") unless status.success?
+    ENV['CF_INBOX_SECRET'] = out.strip
+  end
+
+  def all_messages(role)
+    since = nil
+    out = []
+    loop do
+      res = CfInboxRemote.request('GET', "messages/#{role}", query: since ? { since: since } : nil)
+      CfInboxRemote.check!(res)
+      page = JSON.parse(res.body)
+      out.concat(page['messages'])
+      break if page['messages'].empty? || page['cursor'].to_s == since.to_s
+
+      since = page['cursor']
+    end
+    out
+  end
+
+  def run(argv)
+    if (fixture = argv.delete('--fixture'))
+      data = JSON.parse(File.read(argv.shift || abort('usage: --fixture FILE')))
+      return print_pending(pending(data['PATRICK'], data['CONNER']))
+    end
+
+    load_client
+    credentials!
+    case argv.first
+    when 'pending' then print_pending(pending(all_messages('PATRICK'), all_messages('CONNER')))
+    when 'ack'
+      key = argv[1].to_s
+      abort("usage: ack '[issue #N]' [--note TEXT]") unless key.match?(/\A\[[^\]]+\]\z/)
+      note = (i = argv.index('--note')) ? argv[i + 1].to_s : ''
+      body = JSON.generate(subject: "ack #{key}", body: note)
+      res = CfInboxRemote.request('POST', 'messages/CONNER', body: body)
+      CfInboxRemote.check!(res)
+      puts JSON.generate(acked: key)
+    else
+      CfInboxRemote.run(argv)
+    end
+  end
+
+  def print_pending(rows)
+    puts JSON.generate(pending: rows.size)
+    rows.each { |r| puts JSON.generate(r) }
+  end
+end
+
+require 'set'
+QaInbox.run(ARGV.dup) if $PROGRAM_NAME == __FILE__

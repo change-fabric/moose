@@ -1,0 +1,15 @@
+{
+  "PATRICK": [
+    {"from": "conner", "subject": "[issue #133] Gmail attachments not_found", "created": "t1", "cursor": "c1"},
+    {"from": "conner", "subject": "[pr #147] Open Gmail attachments by part id", "created": "t2", "cursor": "c2"},
+    {"from": "conner", "subject": "[status] on duty 8cc4b59", "created": "t3", "cursor": "c3"},
+    {"from": "conner", "subject": "hello from Conner's agent", "created": "t0", "cursor": "c0"},
+    {"from": "dryrun", "subject": "[issue #66] not Conner", "created": "t4", "cursor": "c4"},
+    {"from": "conner", "subject": "[resend] [question] Disconnect: hide or keep?", "created": "t5", "cursor": "c5"},
+    {"from": "conner", "subject": "[Issue #136] Replies start a new thread", "created": "t6", "cursor": "c6"}
+  ],
+  "CONNER": [
+    {"from": "patrick", "subject": "ack [issue #133]", "created": "t7", "cursor": "c7"},
+    {"from": "patrick", "subject": "ack [issue #136] lowercase match", "created": "t8", "cursor": "c8"}
+  ]
+}
