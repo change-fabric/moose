@@ -159,4 +159,9 @@ run "secret_container_and_alarms" {
     condition     = length(aws_secretsmanager_secret.qa_mail) == 1 && length(aws_cloudwatch_metric_alarm.qa_mail_status) == 1 && length(aws_cloudwatch_metric_alarm.qa_mail_runtime) == 1
     error_message = "secret container and both alarms exist"
   }
+
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.qa_mail_runtime[0].period == 3600 && aws_cloudwatch_metric_alarm.qa_mail_runtime[0].evaluation_periods == 12 && aws_cloudwatch_metric_alarm.qa_mail_runtime[0].datapoints_to_alarm == 12
+    error_message = "runtime alarm fires after 12 consecutive running hours"
+  }
 }

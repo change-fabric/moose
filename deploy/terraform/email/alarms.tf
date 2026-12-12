@@ -255,19 +255,22 @@ resource "aws_cloudwatch_metric_alarm" "qa_mail_status" {
   ok_actions          = [aws_sns_topic.alerts.arn]
 }
 
-# Basic monitoring emits one CPUUtilization point per 5 minutes while the host
-# runs, so more than 144 points in a day means it ran over 12 hours.
+# The host publishes CPUUtilization only while it runs. Twelve straight hourly
+# periods that each have any data mean it ran 12 hours without stopping, which
+# the 30 minute idle stop should make impossible. This does not depend on how
+# many samples each published point aggregates.
 resource "aws_cloudwatch_metric_alarm" "qa_mail_runtime" {
   count               = var.qa_mail_enabled ? 1 : 0
   alarm_name          = "${local.qa_mail_name}-runtime"
-  alarm_description   = "The QA mail host ran more than 12 hours in a day; the idle stop is not working or a session never ended."
+  alarm_description   = "The QA mail host ran 12 hours without stopping; the idle stop is not working or a session never ended."
   namespace           = "AWS/EC2"
   metric_name         = "CPUUtilization"
   dimensions          = { InstanceId = aws_instance.qa_mail[0].id }
   statistic           = "SampleCount"
-  period              = 86400
-  evaluation_periods  = 1
-  threshold           = 144
+  period              = 3600
+  evaluation_periods  = 12
+  datapoints_to_alarm = 12
+  threshold           = 0
   comparison_operator = "GreaterThanThreshold"
   treat_missing_data  = "notBreaching"
   alarm_actions       = [aws_sns_topic.alerts.arn]
