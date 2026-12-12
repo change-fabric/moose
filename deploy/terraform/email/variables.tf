@@ -167,7 +167,7 @@ variable "calendar_invite_live" {
 }
 
 variable "qa_mail_enabled" {
-  description = "Turns on the SMTP and IMAP provider on the email function (MOOSE_EMAIL_SMTPIMAP_ENABLED) and allows it to connect only to qa-mail.<domain_name>. The QA mail host resources arrive in a later change."
+  description = "Turns on the SMTP and IMAP provider on the email function (MOOSE_EMAIL_SMTPIMAP_ENABLED) and allows it to connect only to qa-mail.<domain_name>. Also creates the QA mail host (qa_mail.tf)."
   type        = bool
   default     = false
 }

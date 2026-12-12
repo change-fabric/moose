@@ -1,0 +1,173 @@
+#!/bin/bash
+# First boot only (user_data is in the instance's ignore_changes). Later updates
+# arrive through the reconcile step of scripts/qa-mail, never through user data.
+# Installs docker, the compose plugin and certbot, lays down deploy/qa-mail/,
+# and registers the systemd units. It does not issue a certificate and does not
+# create credentials: both happen on the first `make qa-mail-start`, using only
+# this instance's role.
+set -euo pipefail
+exec > >(tee -a /var/log/qa-mail-firstboot.log) 2>&1
+
+HOST="qa-mail.${domain_name}"
+ZONE_ID="${zone_id}"
+REGION="${region}"
+IDLE_MINUTES="${idle_minutes}"
+
+dnf install -y docker nftables python3-pip
+systemctl enable --now docker
+
+# Compose plugin, pinned and checked against its published digest.
+install -d /usr/local/lib/docker/cli-plugins
+curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-compose \
+  https://github.com/docker/compose/releases/download/v2.32.4/docker-compose-linux-aarch64
+echo "0c4591cf3b1ed039adcd803dbbeddf757375fc08c11245b0154135f838495a2f  /usr/local/lib/docker/cli-plugins/docker-compose" | sha256sum -c -
+chmod 0755 /usr/local/lib/docker/cli-plugins/docker-compose
+
+# certbot with the dns-route53 plugin on the host, not in the mail container.
+python3 -m venv /opt/certbot
+/opt/certbot/bin/pip install --no-cache-dir certbot==3.3.0 certbot-dns-route53==3.3.0
+
+# The repo's deploy/qa-mail files, rendered in by Terraform (no git clone).
+install -d -m 0755 /opt/qa-mail /var/lib/qa-mail /var/lib/qa-mail/tls
+cat > /opt/qa-mail/compose.yaml <<'QA_MAIL_EOF'
+${compose_yaml}
+QA_MAIL_EOF
+cat > /opt/qa-mail/maddy.conf <<'QA_MAIL_EOF'
+${maddy_conf}
+QA_MAIL_EOF
+cat > /opt/qa-mail/seed.sh <<'QA_MAIL_EOF'
+${seed_sh}
+QA_MAIL_EOF
+chmod 0755 /opt/qa-mail/seed.sh
+
+# Host-side second layer for "no outbound": new connections forwarded from a
+# compose or docker bridge are dropped. Replies to published ports are
+# established and still pass.
+cat > /etc/nftables/qa-mail.nft <<'NFT_EOF'
+table inet qa_mail {
+  chain forward {
+    type filter hook forward priority -10; policy accept;
+    iifname { "br-*", "docker0" } ct state new drop
+  }
+}
+NFT_EOF
+echo 'include "/etc/nftables/qa-mail.nft"' >> /etc/sysconfig/nftables.conf
+systemctl enable --now nftables
+
+# Certificate: issue or renew with DNS-01, copy to the directory compose mounts.
+cat > /usr/local/sbin/qa-mail-cert <<'SH_EOF'
+#!/bin/bash
+set -euo pipefail
+/opt/certbot/bin/certbot certonly --dns-route53 --non-interactive --agree-tos \
+  --register-unsafely-without-email -d "$1" \
+  --deploy-hook 'install -m 0644 "$RENEWED_LINEAGE/fullchain.pem" /var/lib/qa-mail/tls/fullchain.pem && install -m 0600 "$RENEWED_LINEAGE/privkey.pem" /var/lib/qa-mail/tls/privkey.pem'
+SH_EOF
+chmod 0755 /usr/local/sbin/qa-mail-cert
+
+# DNS: UPSERT the A record to the current public IPv4 (TTL 60) after removing a
+# stale one; DELETE it on shutdown. Never an Elastic IP.
+cat > /usr/local/sbin/qa-mail-dns <<'SH_EOF'
+#!/bin/bash
+set -euo pipefail
+host="$1"; zone="$2"; action="$3"
+current() {
+  aws route53 list-resource-record-sets --hosted-zone-id "$zone" \
+    --start-record-name "$host." --start-record-type A --max-items 1 \
+    --query "ResourceRecordSets[?Name=='$host.' && Type=='A'].ResourceRecords[0].Value" --output text | grep -v '^None$' || true
+}
+change() {
+  aws route53 change-resource-record-sets --hosted-zone-id "$zone" --change-batch \
+    "{\"Changes\":[{\"Action\":\"$1\",\"ResourceRecordSet\":{\"Name\":\"$host.\",\"Type\":\"A\",\"TTL\":60,\"ResourceRecords\":[{\"Value\":\"$2\"}]}}]}" >/dev/null
+}
+old="$(current)"
+case "$action" in
+  up)
+    token="$(curl -fsS -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 60')"
+    ip="$(curl -fsS -H "X-aws-ec2-metadata-token: $token" http://169.254.169.254/latest/meta-data/public-ipv4)"
+    if [ -n "$old" ] && [ "$old" != "$ip" ]; then change DELETE "$old"; fi
+    change UPSERT "$ip" ;;
+  down)
+    if [ -n "$old" ]; then change DELETE "$old"; fi ;;
+esac
+SH_EOF
+chmod 0755 /usr/local/sbin/qa-mail-dns
+
+# Idle shutdown: only the SSM-driven touch resets the timestamp. Inbound SMTP
+# or IMAP traffic never does. poweroff plus shutdown behavior "stop" stops the
+# instance without any ec2 permission on the role.
+cat > /usr/local/sbin/qa-mail-idle <<'SH_EOF'
+#!/bin/bash
+set -euo pipefail
+limit="$1"
+f=/var/lib/qa-mail/last-activity
+[ -e "$f" ] || touch "$f"
+up=$(( $(cut -d. -f1 /proc/uptime) / 60 ))
+[ "$up" -ge "$limit" ] || exit 0
+age=$(( ( $(date +%s) - $(stat -c %Y "$f") ) / 60 ))
+if [ "$age" -ge "$limit" ]; then systemctl poweroff; fi
+SH_EOF
+chmod 0755 /usr/local/sbin/qa-mail-idle
+
+cat > /etc/systemd/system/qa-mail-dns.service <<UNIT_EOF
+[Unit]
+Description=qa-mail DNS A record
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Environment=AWS_DEFAULT_REGION=$REGION
+ExecStart=/usr/local/sbin/qa-mail-dns $HOST $ZONE_ID up
+ExecStop=/usr/local/sbin/qa-mail-dns $HOST $ZONE_ID down
+
+[Install]
+WantedBy=multi-user.target
+UNIT_EOF
+
+cat > /etc/systemd/system/qa-mail.service <<UNIT_EOF
+[Unit]
+Description=qa-mail (Maddy via compose)
+After=docker.service qa-mail-dns.service network-online.target
+Requires=docker.service
+ConditionPathExists=/var/lib/qa-mail/tls/fullchain.pem
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/qa-mail
+Environment=MADDY_HOSTNAME=$HOST
+Environment=QA_MAIL_TLS_DIR=/var/lib/qa-mail/tls
+Environment=QA_MAIL_BIND=0.0.0.0
+ExecStart=/usr/bin/docker compose up -d --wait
+ExecStop=/usr/bin/docker compose down
+
+[Install]
+WantedBy=multi-user.target
+UNIT_EOF
+
+cat > /etc/systemd/system/qa-mail-idle.service <<UNIT_EOF
+[Unit]
+Description=qa-mail idle check
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/qa-mail-idle $IDLE_MINUTES
+UNIT_EOF
+
+cat > /etc/systemd/system/qa-mail-idle.timer <<UNIT_EOF
+[Unit]
+Description=qa-mail idle check every 5 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target
+UNIT_EOF
+
+systemctl daemon-reload
+systemctl enable --now qa-mail-dns.service qa-mail-idle.timer
+systemctl enable qa-mail.service
+touch /var/lib/qa-mail/last-activity

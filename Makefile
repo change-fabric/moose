@@ -182,6 +182,7 @@ tf-validate:
 	@for d in $(TF_DIRS); do \
 	  echo "== $$d"; \
 	  TF_DATA_DIR=.terraform-validate $(TF) -chdir=$$d init -backend=false -input=false >/dev/null && TF_DATA_DIR=.terraform-validate $(TF) -chdir=$$d validate || exit 1; \
+	  if [ -d $$d/tests ]; then TF_DATA_DIR=.terraform-validate $(TF) -chdir=$$d test || exit 1; fi; \
 	done
 
 tf-plan:
