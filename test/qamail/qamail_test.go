@@ -28,6 +28,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
 	"github.com/emersion/go-sasl"
 	"github.com/emersion/go-smtp"
@@ -279,16 +280,16 @@ func TestMixedEnvelopeRefusesExternal(t *testing.T) {
 }
 
 func TestSenderMustMatchLogin(t *testing.T) {
+	// One SendMail on a fresh authenticated connection: a failure here can only
+	// be the sender policy, not a second MAIL FROM inside an open transaction.
 	c := authedSMTP(t, alice)
-	err := c.Mail(bob, nil)
-	if err == nil {
-		err = c.Rcpt(alice, nil)
-	}
-	if err == nil {
-		err = c.SendMail(bob, []string{alice}, strings.NewReader("Subject: spoof\r\n\r\nx\r\n"))
-	}
+	err := c.SendMail(bob, []string{alice}, strings.NewReader("From: "+bob+"\r\nSubject: spoof\r\n\r\nx\r\n"))
 	if err == nil {
 		t.Fatal("alice submitting as bob was accepted")
+	}
+	var se *smtp.SMTPError
+	if !errors.As(err, &se) || se.Code < 500 {
+		t.Fatalf("want a permanent SMTP refusal, got %v", err)
 	}
 }
 
@@ -309,15 +310,22 @@ func TestDeliveryAliceToBob(t *testing.T) {
 	}
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		sel, err := ic.Select("INBOX", nil).Wait()
+		if _, err := ic.Select("INBOX", nil).Wait(); err != nil {
+			t.Fatal(err)
+		}
+		// Search for this run's unique subject: the data volume can hold older
+		// messages when the stack was not torn down.
+		found, err := ic.Search(&imap.SearchCriteria{
+			Header: []imap.SearchCriteriaHeaderField{{Key: "Subject", Value: subject}},
+		}, nil).Wait()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if sel.NumMessages > 0 {
+		if len(found.AllSeqNums()) > 0 {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("message never reached bob's INBOX")
+			t.Fatalf("message %q never reached bob's INBOX", subject)
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
