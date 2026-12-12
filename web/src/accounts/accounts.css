@@ -124,7 +124,10 @@
 .provider-row.is-disabled { cursor: not-allowed; background: var(--surface-subtle); border-color: var(--border); }
 .provider-help { color: var(--muted); font-size: var(--text-sm); }
 .provider-help p { margin: var(--space-2) 0 0; }
-.picker-actions { display: flex; justify-content: flex-end; }
+.picker-actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
+.smtpimap-form { margin-top: var(--space-3); }
+.smtpimap-form .field p { margin: var(--space-1) 0 0; font-size: var(--text-sm); }
+.smtpimap-form .field-error { font-size: var(--text-base); }
 
 @media (min-width: 768px) {
   .picker { margin: auto; width: 440px; max-width: calc(100vw - 2 * var(--gutter)); border-radius: var(--radius-lg); }

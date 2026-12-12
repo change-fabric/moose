@@ -167,7 +167,7 @@ variable "calendar_invite_live" {
 }
 
 variable "qa_mail_enabled" {
-  description = "Reserved for the QA mail host. Declared now so tfvars files can set it; nothing consumes it yet."
+  description = "Turns on the SMTP and IMAP provider on the email function (MOOSE_EMAIL_SMTPIMAP_ENABLED) and allows it to connect only to qa-mail.<domain_name>. The QA mail host resources arrive in a later change."
   type        = bool
   default     = false
 }

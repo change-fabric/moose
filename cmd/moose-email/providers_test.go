@@ -188,3 +188,33 @@ func TestMicrosoftCredentialsFromTheSecretOrTheEnvironment(t *testing.T) {
 		t.Error("no secret reader: want an error")
 	}
 }
+
+// email.smtpimap.enabled alone decides whether the SMTP and IMAP provider has a
+// picker row, a connect route and live accounts.
+func TestSMTPIMAPFollowsItsOwnFlag(t *testing.T) {
+	cfg := devConfig(t)
+	cfg.DevIdentity = "pat"
+	off, err := buildConnect(context.Background(), cfg, quiet, noAWS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer off.store.Close()
+	if activeProviders(t, off)[store.ProviderSMTPIMAP] {
+		t.Fatal("smtpimap is offered with the flag off")
+	}
+
+	cfg = devConfig(t)
+	cfg.DevIdentity = "pat"
+	cfg.Email.SMTPIMAP = &config.EmailSMTPIMAP{Enabled: true, AllowedHosts: []string{"qa-mail.example.org"}}
+	on, err := buildConnect(context.Background(), cfg, quiet, noAWS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer on.store.Close()
+	if !activeProviders(t, on)[store.ProviderSMTPIMAP] {
+		t.Fatal("smtpimap is not offered with the flag on")
+	}
+	if !enabledProviders(*cfg.Email)(store.ProviderSMTPIMAP) || enabledProviders(*devConfig(t).Email)(store.ProviderSMTPIMAP) {
+		t.Error("enabledProviders does not follow email.smtpimap.enabled")
+	}
+}

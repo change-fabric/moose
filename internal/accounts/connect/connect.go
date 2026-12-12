@@ -154,6 +154,9 @@ type Deps struct {
 	// The page and the JSON API call it before rendering, for each account
 	// with sending off and an open request in the store. Nil skips it.
 	Enables EnableApplier
+	// SMTPIMAP turns on the SMTP and IMAP provider (email.smtpimap.enabled): its
+	// row in the picker and POST /connect/smtpimap/connect. Nil leaves both off.
+	SMTPIMAP *SMTPIMAPDeps
 	// CalendarEnabled offers Grant calendar on each account (email.calendar.enabled).
 	CalendarEnabled bool
 	// BaseURL is the public origin, used for origin checks and to confine approval redirects.
@@ -217,7 +220,7 @@ func New(d Deps) (*Server, error) {
 	case d.Approver != nil && d.Enables == nil:
 		// Without it an approved Enable sending never turns sending on.
 		return nil, errors.New("connect: Enables is required when Approver is set")
-	case d.OAuth == nil && len(d.Adapters) == 0:
+	case d.OAuth == nil && len(d.Adapters) == 0 && d.SMTPIMAP == nil:
 		return nil, errors.New("connect: at least one provider is required: OAuth and Profile, or Adapters")
 	}
 	u, err := url.Parse(d.BaseURL)
@@ -237,6 +240,9 @@ func New(d Deps) (*Server, error) {
 	for _, a := range d.Adapters {
 		adapters.Register(a)
 	}
+	if d.SMTPIMAP != nil {
+		adapters.Register(smtpimapAdapter{})
+	}
 	s := &Server{d: d, adapters: adapters, order: adapters.Names(), baseURL: u, origin: u.Scheme + "://" + u.Host}
 	if d.Bundle != nil {
 		if s.shell, err = d.Bundle.ShellWithCSP(s.shellCSP()); err != nil {
@@ -250,6 +256,7 @@ func New(d Deps) (*Server, error) {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+PagePath, s.page)
+	mux.HandleFunc("POST "+SMTPIMAPPath, s.connectSMTPIMAP)
 	mux.HandleFunc("POST "+Prefix+"{provider}/start", s.start)
 	mux.HandleFunc("GET "+Prefix+"{provider}/callback", s.callback)
 	mux.HandleFunc("POST "+Prefix+"accounts/{id}/enable-send", s.enableSend)
@@ -401,7 +408,8 @@ func randomToken(n int) string {
 // that is not registered (unknown, or switched off in config) is not found.
 func (s *Server) adapterFor(w http.ResponseWriter, r *http.Request) (Adapter, bool) {
 	ad, err := s.adapters.Get(r.PathValue("provider"))
-	if err != nil {
+	if err != nil || s.adapters.isCredential(ad.Name()) {
+		// A provider that connects by form has no OAuth start or callback.
 		s.fail(w, http.StatusNotFound, "Provider not available", "That account provider is not available on this moose.")
 		return nil, false
 	}
@@ -583,8 +591,11 @@ func providerLabel(r *Registry, name string) string {
 	if ad, err := r.Get(name); err == nil {
 		return ad.Label()
 	}
-	if name == ProviderMicrosoft {
+	switch name {
+	case ProviderMicrosoft:
 		return "Microsoft"
+	case ProviderSMTPIMAP:
+		return smtpimapAdapter{}.Label()
 	}
 	return strings.ToUpper(name[:1]) + name[1:]
 }

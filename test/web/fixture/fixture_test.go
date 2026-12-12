@@ -337,3 +337,61 @@ func mailAndApprove(t *testing.T, f *Server, in mailIn) string {
 	}
 	return id
 }
+
+func TestSMTPIMAPStackHasARealMailServerAndOnlyReachesIt(t *testing.T) {
+	f := newServer(t, Options{Providers: "google,smtpimap", Corpus: "empty", Enrolled: true})
+	c := signedIn(t, f)
+	inf := f.stack().info("t")
+	if inf.SMTPIMAP == nil || inf.SMTPIMAP.SMTPPort == 0 || inf.SMTPIMAP.IMAPPort == 0 || inf.Accounts["acct-smtpimap"] != "alice@qa.test" {
+		t.Fatalf("info = %+v", inf)
+	}
+	list := call(t, f, http.MethodGet, "/connect/api/accounts", nil, c)
+	if !strings.Contains(list.Body, `"id":"acct-smtpimap"`) || !strings.Contains(list.Body, `"id":"smtpimap","label":"Other mail (SMTP and IMAP)","availability":"active"`) {
+		t.Fatalf("accounts = %.600s", list.Body)
+	}
+	// Other stacks have no smtpimap row and no mail server.
+	g := newServer(t, Options{Providers: "google", Corpus: "empty", Enrolled: true})
+	if gl := call(t, g, http.MethodGet, "/connect/api/accounts", nil, signedIn(t, g)); strings.Contains(gl.Body, "smtpimap") {
+		t.Errorf("a Google-only stack lists smtpimap: %.300s", gl.Body)
+	}
+	if r := call(t, g, http.MethodGet, "/__fixture/inbox?address=bob@qa.test", nil); r.Code != http.StatusNotFound {
+		t.Errorf("inbox on a Google-only stack = %d, want 404", r.Code)
+	}
+}
+
+// A mail sent from the smtpimap account goes through the real send engine, an
+// approval and a real SMTP submission, and lands in the recipient's inbox.
+func TestSMTPIMAPSendReachesTheRecipientsMailbox(t *testing.T) {
+	f := newServer(t, Options{Providers: "google,smtpimap", Corpus: "empty", Enrolled: true})
+	signedIn(t, f)
+	r := call(t, f, http.MethodPost, "/__fixture/mail", map[string]any{
+		"account": "acct-smtpimap", "to": []string{"bob@qa.test"}, "subject": "Hello over SMTP", "body": "From the fixture."})
+	if r.Code != http.StatusOK {
+		t.Fatalf("mail = %d %s", r.Code, r.Body)
+	}
+	var out struct {
+		Items []struct {
+			RequestID string `json:"request_id"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(r.Body), &out); err != nil || len(out.Items) != 1 {
+		t.Fatalf("mail answer = %s (%v)", r.Body, err)
+	}
+	id := out.Items[0].RequestID
+	if got := call(t, f, http.MethodGet, "/__fixture/inbox?address=bob@qa.test&subject=Hello", nil); got.Body != "[]\n" {
+		t.Fatalf("bob's inbox before the approval = %q", got.Body)
+	}
+	if d := call(t, f, http.MethodPost, "/__fixture/decide?id="+id+"&action=approve", nil); d.Code != http.StatusNoContent {
+		t.Fatalf("decide = %d %s", d.Code, d.Body)
+	}
+	if st := call(t, f, http.MethodPost, "/__fixture/send-status?id="+id, nil); !strings.Contains(st.Body, `"status":"sent"`) {
+		t.Fatalf("send-status = %d %s", st.Code, st.Body)
+	}
+	got := call(t, f, http.MethodGet, "/__fixture/inbox?address=bob@qa.test&subject=Hello", nil)
+	if !strings.Contains(got.Body, `"subject":"Hello over SMTP"`) || !strings.Contains(got.Body, `"from":"alice@qa.test"`) {
+		t.Fatalf("bob's inbox after the send = %s", got.Body)
+	}
+	if call(t, f, http.MethodGet, "/__fixture/inbox?address=nobody@qa.test", nil).Code != http.StatusNotFound {
+		t.Error("an unknown mailbox was searched")
+	}
+}

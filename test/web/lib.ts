@@ -15,11 +15,14 @@ export interface Info {
   history: number;
   accounts: Record<string, string>;
   server_now: string;
+  // The in-process mail server of a google,smtpimap stack.
+  smtpimap?: { host: string; smtp_port: number; imap_port: number; users: Record<string, string> };
 }
 
 export interface Stack {
   providers: string;
   microsoft: boolean;
+  smtpimap: boolean;
   info: Info;
   reset(o?: { corpus?: "small" | "large" | "empty"; enrolled?: boolean }): Promise<Info>;
   signIn(): Promise<void>;
@@ -74,6 +77,7 @@ export const test = base.extend<{ providers: string; stub: boolean; stack: Stack
     const stack: Stack = {
       providers,
       microsoft: providers.includes("microsoft"),
+      smtpimap: providers.includes("smtpimap"),
       get info() {
         return info;
       },

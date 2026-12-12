@@ -20,7 +20,9 @@ describe("provider picker", () => {
     expect(document.activeElement).toBe(within(dialog).getByRole("heading", { name: "Connect an account" }));
     const names = Array.from(dialog.querySelectorAll(".provider-name")).map((e) => e.textContent);
     expect(names).toEqual(fix.catalog.map((e) => e.label));
-    expect(names).toEqual(["Google", "Microsoft", "Proton Mail"]);
+    expect(names).toEqual(
+      activeSet() === "google,smtpimap" ? ["Google", "Microsoft", "Other mail (SMTP and IMAP)", "Proton Mail"] : ["Google", "Microsoft", "Proton Mail"],
+    );
     // Tab order: the providers, then Close.
     const stops = Array.from(dialog.querySelectorAll<HTMLElement>("button, a[href]")).map((b) => b.textContent);
     expect(stops[stops.length - 1]).toBe("Close");
@@ -34,8 +36,8 @@ describe("provider picker", () => {
     const disabled = within(dialog)
       .getAllByRole("button")
       .filter((b) => b.getAttribute("aria-disabled") === "true");
-    // Proton is always coming soon; Microsoft only on a Google-only deployment.
-    expect(disabled.length).toBe(activeSet() === "google" ? 2 : 1);
+    // Proton is always coming soon; Microsoft unless email.microsoft.enabled.
+    expect(disabled.length).toBe(activeSet() === "google,microsoft" ? 1 : 2);
     for (const b of disabled) {
       expect(b.textContent).toContain("Coming soon");
       expect(b.closest("form")).toBeNull();
@@ -61,11 +63,11 @@ describe("provider picker", () => {
   it("follows the catalog for Microsoft and never for Proton", async () => {
     const { dialog } = await openPicker();
     const ms = within(dialog).getByRole("button", { name: /Microsoft/ });
-    if (activeSet() === "google") {
-      expect(ms.getAttribute("aria-disabled")).toBe("true");
-    } else {
+    if (activeSet() === "google,microsoft") {
       expect(ms.getAttribute("aria-disabled")).toBeNull();
       expect(ms.closest("form")?.getAttribute("action")).toBe("/connect/microsoft/start");
+    } else {
+      expect(ms.getAttribute("aria-disabled")).toBe("true");
     }
     const proton = within(dialog).getByRole("button", { name: /Proton Mail/ });
     expect(proton.getAttribute("aria-disabled")).toBe("true");

@@ -1,6 +1,7 @@
-import { useEffect, useId, useRef, type KeyboardEvent, type MouseEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import type { CatalogEntry } from "./types";
 import { ProviderMark } from "./ProviderMark";
+import { SmtpImapForm } from "./SmtpImapForm";
 
 function offers(e: CatalogEntry): string {
   if (e.availability !== "active") return "Coming soon";
@@ -16,6 +17,8 @@ export function ProviderPicker({ catalog, csrf, onClose }: { catalog: CatalogEnt
   const ref = useRef<HTMLDialogElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const titleId = useId();
+  // The provider whose credential form is showing instead of the list.
+  const [filling, setFilling] = useState<CatalogEntry | null>(null);
 
   useEffect(() => {
     const dlg = ref.current;
@@ -54,13 +57,32 @@ export function ProviderPicker({ catalog, csrf, onClose }: { catalog: CatalogEnt
     >
       <div className="picker-body">
         <h2 id={titleId} ref={title} tabIndex={-1}>
-          Connect an account
+          {filling ? `Connect ${filling.label}` : "Connect an account"}
         </h2>
+        {filling ? (
+          <SmtpImapForm
+            entry={filling}
+            csrf={csrf}
+            onBack={() => {
+              setFilling(null);
+              title.current?.focus();
+            }}
+          />
+        ) : (
+        <>
         <p className="muted">Choose where the mailbox lives. You approve access on that provider's own page.</p>
         <ul className="providers">
           {catalog.map((e) => (
             <li key={e.id}>
-              {e.availability === "active" ? (
+              {e.availability === "active" && e.connect === "credentials" ? (
+                <button type="button" className="provider-row" onClick={() => setFilling(e)}>
+                  <ProviderMark name={e.mark} />
+                  <span className="provider-text">
+                    <span className="provider-name">{e.label}</span>
+                    <span className="provider-sub">{offers(e)}</span>
+                  </span>
+                </button>
+              ) : e.availability === "active" ? (
                 <form method="post" action={`/connect/${encodeURIComponent(e.id)}/start`}>
                   <input type="hidden" name="csrf" value={csrf} />
                   <button type="submit" className="provider-row">
@@ -105,6 +127,8 @@ export function ProviderPicker({ catalog, csrf, onClose }: { catalog: CatalogEnt
             Close
           </button>
         </div>
+        </>
+        )}
       </div>
     </dialog>
   );

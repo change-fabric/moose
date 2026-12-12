@@ -37,12 +37,18 @@ func TestEmailLambdaConfigAcceptsTheEnvironmentTerraformSets(t *testing.T) {
 		"MOOSE_EMAIL_RP_ID":               "moose.example.org",
 		"MOOSE_EMAIL_RECEIPT_PUBLIC_KEY":  testPublicKeyPEM(t),
 		"MOOSE_EMAIL_APPROVER_SECRET_ARN": "arn:aws:secretsmanager:us-east-1:111122223333:secret:h",
+		// What lambdas.tf sets where qa_mail_enabled is false.
+		"MOOSE_EMAIL_SMTPIMAP_ENABLED":       "false",
+		"MOOSE_EMAIL_SMTPIMAP_ALLOWED_HOSTS": "",
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := cfg.ValidateEmail(); err != nil {
 		t.Fatal(err)
+	}
+	if cfg.Email.SMTPIMAPEnabled() {
+		t.Fatal("the SMTP and IMAP provider must be off in prod")
 	}
 	// Live sending was turned on deliberately after the end-to-end approval
 	// check; every send still needs a passkey receipt and fits the hourly cap.

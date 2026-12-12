@@ -33,6 +33,7 @@ var update = flag.Bool("update", false, "rewrite testdata/accounts/*.json from t
 const (
 	setGoogle    = "google"
 	setMicrosoft = "google,microsoft"
+	setSMTPIMAP  = "google,smtpimap"
 )
 
 func providerSet(t *testing.T) string {
@@ -42,8 +43,10 @@ func providerSet(t *testing.T) string {
 		return setGoogle
 	case setMicrosoft:
 		return setMicrosoft
+	case setSMTPIMAP:
+		return setSMTPIMAP
 	default:
-		t.Fatalf("MOOSE_PROVIDERS=%q, want %q or %q", v, setGoogle, setMicrosoft)
+		t.Fatalf("MOOSE_PROVIDERS=%q, want %q, %q or %q", v, setGoogle, setMicrosoft, setSMTPIMAP)
 		return ""
 	}
 }
@@ -89,6 +92,9 @@ func newAPIRig(t *testing.T, set string, bundle bool) *apiRig {
 	deps := connect.Deps{
 		Store: r.st, Seal: r.seal, Adapters: adapters, BaseURL: r.app.URL, InsecureCookies: true,
 		Approver: r.approver, Auth: connect.SessionAuth{Guard: r.guard}, Guard: r.guard, ServiceSecret: r.secret, CalendarEnabled: true, Enables: nopEnables{},
+	}
+	if set == setSMTPIMAP {
+		deps.SMTPIMAP = &connect.SMTPIMAPDeps{AllowedHost: func(h string) bool { return h == "mail.qa.test" }}
 	}
 	if bundle {
 		if deps.Bundle, err = webui.Embedded(); err != nil {
@@ -160,6 +166,15 @@ func (r *apiRig) seedAll() {
 		Color: "#8253a6", Pattern: "diagonal", Caps: provider.Capabilities{ReadOnly: true}, Scopes: []string{"Mail.ReadWrite"}, Created: epoch.Add(6 * time.Minute)})
 	r.put(store.Account{ID: "acct-ms-personal", Address: "pat@outlook.example", Nickname: "outlook", Provider: store.ProviderMicrosoft, ProviderUID: msPersonalUID,
 		Color: "#b8638d", Pattern: "crosshatch", Scopes: []string{"Mail.ReadWrite", "Mail.Send"}, Created: epoch.Add(7 * time.Minute)})
+}
+
+// seedSMTPIMAP stores the SMTP and IMAP accounts the workspace has to draw: one
+// that works and one whose login the server refused.
+func (r *apiRig) seedSMTPIMAP() {
+	r.put(store.Account{ID: "acct-smtpimap", Address: "alice@qa.test", Nickname: "alice", Provider: store.ProviderSMTPIMAP,
+		Color: "#2f8f5b", Pattern: "dots", Created: epoch.Add(8 * time.Minute), Scopes: []string{}})
+	r.put(store.Account{ID: "acct-smtpimap-reauth", Address: "bob@qa.test", Nickname: "bob", Provider: store.ProviderSMTPIMAP,
+		Color: "#b34456", Pattern: "solid", Status: store.StatusNeedsReauth, LastError: "provider_auth_failed", Created: epoch.Add(9 * time.Minute), Scopes: []string{}})
 }
 
 // api sends one JSON API request. csrf puts the cookie's token in the header.
@@ -262,11 +277,14 @@ func checkGolden(t *testing.T, set string, got []byte) {
 func TestAccountsAPIGolden(t *testing.T) {
 	sets := []string{providerSet(t)}
 	if *update {
-		sets = []string{setGoogle, setMicrosoft}
+		sets = []string{setGoogle, setMicrosoft, setSMTPIMAP}
 	}
 	for _, set := range sets {
 		r := newAPIRig(t, set, false)
 		r.seedAll()
+		if set == setSMTPIMAP {
+			r.seedSMTPIMAP()
+		}
 		checkGolden(t, set, r.goldenJSON())
 	}
 }

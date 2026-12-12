@@ -20,6 +20,7 @@ import (
 
 	"github.com/go-webauthn/webauthn/protocol"
 
+	"github.com/change-fabric/moose/internal/accounts/accountprov"
 	"github.com/change-fabric/moose/internal/accounts/connect"
 	"github.com/change-fabric/moose/internal/accounts/envelope"
 	estore "github.com/change-fabric/moose/internal/accounts/store"
@@ -31,6 +32,7 @@ import (
 	"github.com/change-fabric/moose/internal/approver/webauthn"
 	"github.com/change-fabric/moose/internal/approver/webauthn/webauthntest"
 	"github.com/change-fabric/moose/internal/email/sendflow"
+	"github.com/change-fabric/moose/internal/email/smtpimap/smtpimaptest"
 	"github.com/change-fabric/moose/internal/oauthas"
 	"github.com/change-fabric/moose/internal/webui"
 	"github.com/change-fabric/moose/internal/workspace/session"
@@ -40,8 +42,9 @@ const owner = "pat"
 
 // Options pick what a stack is seeded with.
 type Options struct {
-	// Providers is "google" (a Google-only deployment) or "google,microsoft"
-	// (email.microsoft.enabled), both with fake adapters.
+	// Providers is "google" (a Google-only deployment), "google,microsoft"
+	// (email.microsoft.enabled) or "google,smtpimap" (email.smtpimap.enabled,
+	// with in-process SMTP and IMAP servers), all with fake adapters.
 	Providers string `json:"providers"`
 	// Corpus is "small", "large" (600 history items) or "empty".
 	Corpus string `json:"corpus"`
@@ -60,6 +63,17 @@ type Info struct {
 	History   int               `json:"history"`
 	Accounts  map[string]string `json:"accounts"`
 	ServerNow time.Time         `json:"server_now"`
+	// SMTPIMAP is the in-process mail server a "google,smtpimap" stack runs,
+	// for the connect form's host and port fields. Nil on other stacks.
+	SMTPIMAP *SMTPIMAPInfo `json:"smtpimap,omitempty"`
+}
+
+// SMTPIMAPInfo says where the in-process mail server listens and who may log in.
+type SMTPIMAPInfo struct {
+	Host     string            `json:"host"`
+	SMTPPort int               `json:"smtp_port"`
+	IMAPPort int               `json:"imap_port"`
+	Users    map[string]string `json:"users"` // address to password
 }
 
 // clock is real time plus an offset the tests move.
@@ -82,6 +96,8 @@ type stack struct {
 	client  *api.Client
 	send    *sendflow.Service
 	provs   *fakeProviders
+	seal    envelope.Sealer
+	mail    *smtpimaptest.Server
 	handler http.Handler
 	closers []func()
 
@@ -116,8 +132,8 @@ func newStack(opts Options, origin string) (*stack, error) {
 	if opts.Corpus == "" {
 		opts.Corpus = "small"
 	}
-	if opts.Providers != "google" && opts.Providers != "google,microsoft" {
-		return nil, fmt.Errorf("providers %q: want google or google,microsoft", opts.Providers)
+	if opts.Providers != "google" && opts.Providers != "google,microsoft" && opts.Providers != "google,smtpimap" {
+		return nil, fmt.Errorf("providers %q: want google, google,microsoft or google,smtpimap", opts.Providers)
 	}
 	dir, err := os.MkdirTemp("", "moose-webfixture-")
 	if err != nil {
@@ -143,6 +159,7 @@ func newStack(opts Options, origin string) (*stack, error) {
 	if err != nil {
 		return fail(err)
 	}
+	s.seal = seal
 	s.emailSt = estore.NewWithClock(eb, s.clk.Now)
 	s.apprSt = store.NewWithClock(ab, seal, s.clk.Now)
 	signer, err := receipt.GenerateLocalSigner()
@@ -175,6 +192,16 @@ func newStack(opts Options, origin string) (*stack, error) {
 	s.client = &api.Client{BaseURL: origin, Secret: s.secret, Now: s.clk.Now, HTTP: &http.Client{Transport: handlerTransport{apiSrv}}}
 
 	s.provs = &fakeProviders{log: slog.New(slog.NewTextHandler(os.Stderr, nil))}
+	smtp := opts.Providers == "google,smtpimap"
+	if smtp {
+		if s.mail, err = smtpimaptest.New(smtpUsers); err != nil {
+			return fail(err)
+		}
+		s.closers = append(s.closers, s.mail.Close)
+		// The only mail servers an smtpimap account can reach are the
+		// in-process ones: the dialer refuses anything but loopback.
+		s.provs.smtp = &accountprov.Source{Store: s.emailSt, Seal: seal, SMTPIMAPRootCAs: s.mail.Roots, SMTPIMAPDialer: smtpimaptest.Dial}
+	}
 	s.send = &sendflow.Service{Store: s.emailSt, Seal: seal, Approver: s.client, Providers: s.provs,
 		ReceiptKey: pub, RPID: rpID, Live: true, Now: s.clk.Now, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 
@@ -182,11 +209,18 @@ func newStack(opts Options, origin string) (*stack, error) {
 	if opts.Providers == "google,microsoft" {
 		adapters = append(adapters, newFakeMicrosoft(origin))
 	}
-	cs, err := connect.New(connect.Deps{
+	deps := connect.Deps{
 		Store: s.emailSt, Seal: seal, Adapters: adapters, BaseURL: origin, InsecureCookies: true,
 		Approver: approverBridge{sendflow.ConnectApprover{Approver: s.client}}, Auth: connect.SessionAuth{Guard: s.guard},
 		Guard: s.guard, ServiceSecret: s.secret, CalendarEnabled: true, Now: s.clk.Now, Bundle: bundle, Enables: s.send,
-	})
+	}
+	if smtp {
+		deps.SMTPIMAP = &connect.SMTPIMAPDeps{
+			AllowedHost: func(h string) bool { return h == smtpimaptest.Host },
+			RootCAs:     s.mail.Roots, Dialer: smtpimaptest.Dial,
+		}
+	}
+	cs, err := connect.New(deps)
 	if err != nil {
 		return fail(err)
 	}
@@ -316,7 +350,12 @@ func (s *stack) info(commit string) Info {
 	for _, a := range fixtureAccounts(s.opts.Providers == "google,microsoft") {
 		accts[a.ID] = a.Address
 	}
-	return Info{Options: s.opts, Origin: s.origin, Commit: commit, Enroll: s.enroll, Pending: p, History: s.history, Accounts: accts, ServerNow: s.clk.Now()}
+	inf := Info{Options: s.opts, Origin: s.origin, Commit: commit, Enroll: s.enroll, Pending: p, History: s.history, Accounts: accts, ServerNow: s.clk.Now()}
+	if s.mail != nil {
+		accts["acct-smtpimap"] = aliceAddress
+		inf.SMTPIMAP = &SMTPIMAPInfo{Host: smtpimaptest.Host, SMTPPort: s.mail.SMTPPort, IMAPPort: s.mail.IMAPPort, Users: smtpUsers}
+	}
+	return inf
 }
 
 func outcomeBody(state string, seq int64) api.OutcomeBody {

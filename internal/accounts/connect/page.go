@@ -147,6 +147,9 @@ func rows(accts []store.Account, approverReady, calendarEnabled bool, reg *Regis
 		prov := accountProvider(a)
 		_, err := reg.Get(prov)
 		off := err != nil && a.Status != store.StatusDisconnected
+		// A form-connected account has no OAuth redirect to send the owner to;
+		// they reconnect by connecting the same address again.
+		byForm := reg.isCredential(prov)
 		if off {
 			a.Status = store.StatusProviderDisabled
 		}
@@ -189,11 +192,11 @@ func rows(accts []store.Account, approverReady, calendarEnabled bool, reg *Regis
 			// Reconnect is offered only when it fixes something: lost access, a
 			// disconnected account, or a Google grant missing send permission.
 			// Tool calls mark an account needs_reauth on any auth failure.
-			CanReconnect:      !off && needsReconnect(a),
-			CanRefreshConsent: !off && !needsReconnect(a),
+			CanReconnect:      !off && !byForm && needsReconnect(a),
+			CanRefreshConsent: !off && !byForm && !needsReconnect(a),
 			CanEnableSend:     !a.SendEnabled && a.Status == store.StatusOK && approverReady && !a.Caps.ReadOnly && !lacksCompose(a),
 			LastError:         a.LastError,
-			Problem:           problemText(a.LastError, providerLabel(reg, prov)),
+			Problem:           problemFor(a.LastError, providerLabel(reg, prov), byForm),
 			Access:            label, AccessTone: accessTone,
 			Send: sendValue, SendTone: sendTone,
 			Attention: accessTone == "bad",
@@ -264,6 +267,15 @@ func problemText(code, label string) string {
 		return label + " returned an error on the last call. It clears when a call works."
 	}
 	return "Something went wrong with this account. Reconnect with " + label + " to fix it."
+}
+
+// problemFor is problemText for an account's provider: one that connects by
+// form has no Reconnect button, so it says to connect the address again.
+func problemFor(code, label string, byForm bool) string {
+	if byForm && code != "" && code != store.FailProviderError {
+		return "moose cannot log in to this mailbox. Connect the same address again with its current password to restore it."
+	}
+	return problemText(code, label)
 }
 
 // needsReconnect reports an account that Reconnect would fix: lost access,

@@ -7,6 +7,7 @@
 //
 //	fixture -listen 127.0.0.1:8101 -providers google
 //	fixture -listen 127.0.0.1:8102 -providers google,microsoft -corpus large
+//	fixture -listen 127.0.0.1:8103 -providers google,smtpimap
 //
 // Control routes (all under /__fixture/, POST unless noted):
 //
@@ -22,6 +23,7 @@
 //	mail                                 draft a message (JSON account, to, subject, body) and request its send
 //	send-status?id=                      run the status call that dispatches an approved send
 //	GET sent                             what the fake mailboxes delivered (JSON)
+//	GET inbox?address=&subject=          a mailbox of the in-process mail server (google,smtpimap only)
 //	GET oauth/{provider}/authorize, POST oauth/{provider}/token: the fake provider the connect flow uses
 package main
 
@@ -217,7 +219,7 @@ func checkOrigin(origin string) error {
 func main() {
 	listen := flag.String("listen", "127.0.0.1:8101", "address to serve on")
 	originFlag := flag.String("origin", "", "public origin; default http://localhost:<port>")
-	providers := flag.String("providers", "google", "google, or google,microsoft")
+	providers := flag.String("providers", "google", "google, google,microsoft or google,smtpimap")
 	corpus := flag.String("corpus", "small", "small, large or empty")
 	flag.Parse()
 	_, port, err := net.SplitHostPort(*listen)

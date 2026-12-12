@@ -201,3 +201,93 @@ func TestEmailMicrosoftSettingsComeFromTheEnvironment(t *testing.T) {
 		t.Fatalf("env overrides not applied: %+v", m)
 	}
 }
+
+func TestEmailSMTPIMAPIsOffByDefault(t *testing.T) {
+	cfg, err := Load(env(map[string]string{"MOOSE_CONFIG": writeYAML(t, "email:\n  provider: gmail\n")}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Email.SMTPIMAPEnabled() || cfg.Email.SMTPIMAPHostAllowed("qa-mail.example.org") {
+		t.Fatal("smtpimap is on with no config")
+	}
+	if err := cfg.ValidateEmail(); err != nil {
+		t.Fatalf("an off provider needs no allowlist: %v", err)
+	}
+}
+
+func TestEmailSMTPIMAPComesFromYAMLAndTheEnvironment(t *testing.T) {
+	yaml := writeYAML(t, "email:\n  provider: gmail\n  smtpimap:\n    enabled: false\n    allowed_hosts: [yaml.example.org]\n")
+	cfg, err := Load(env(map[string]string{"MOOSE_CONFIG": yaml}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Email.SMTPIMAPEnabled() || cfg.Email.SMTPIMAPHostAllowed("yaml.example.org") {
+		t.Fatal("a disabled provider allows hosts")
+	}
+	cfg, err = Load(env(map[string]string{
+		"MOOSE_CONFIG": yaml, "MOOSE_EMAIL_SMTPIMAP_ENABLED": "true",
+		"MOOSE_EMAIL_SMTPIMAP_ALLOWED_HOSTS": " qa-mail.example.org , Other.Example.ORG,,",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := cfg.Email
+	if !e.SMTPIMAPEnabled() {
+		t.Fatal("MOOSE_EMAIL_SMTPIMAP_ENABLED=true did not turn it on")
+	}
+	if got := strings.Join(e.SMTPIMAP.AllowedHosts, "|"); got != "qa-mail.example.org|Other.Example.ORG" {
+		t.Errorf("allowed hosts = %q (the env list replaces the yaml one)", got)
+	}
+	for host, want := range map[string]bool{"qa-mail.example.org": true, "OTHER.example.org": true, "yaml.example.org": false, "": false, "qa-mail.example.org.evil.test": false} {
+		if got := e.SMTPIMAPHostAllowed(host); got != want {
+			t.Errorf("SMTPIMAPHostAllowed(%q) = %v, want %v", host, got, want)
+		}
+	}
+	if _, err := Load(env(map[string]string{"MOOSE_CONFIG": yaml, "MOOSE_EMAIL_SMTPIMAP_ENABLED": "maybe"})); err == nil {
+		t.Error("a bad boolean was accepted")
+	}
+}
+
+func TestEmailSMTPIMAPEnvAloneCreatesTheSection(t *testing.T) {
+	cfg, err := Load(env(map[string]string{
+		"MOOSE_CONFIG": writeYAML(t, "email:\n  provider: gmail\n"), "MOOSE_EMAIL_SMTPIMAP_ENABLED": "1", "MOOSE_EMAIL_SMTPIMAP_ALLOWED_HOSTS": "h.example.org",
+	}))
+	if err != nil || !cfg.Email.SMTPIMAPEnabled() || !cfg.Email.SMTPIMAPHostAllowed("h.example.org") {
+		t.Fatalf("env only: %+v, %v", cfg.Email, err)
+	}
+}
+
+func TestEmailSMTPIMAPEnabledNeedsAnAllowlistInProd(t *testing.T) {
+	base := map[string]string{
+		"MOOSE_CONFIG": "../../deploy/lambda/moose-email.yaml", "MOOSE_ENV": "prod", "MOOSE_DYNAMO_TABLE": "t",
+		"MOOSE_EMAIL_BASE_URL": "https://moose.example.org", "MOOSE_EMAIL_KMS_KEY_ID": "arn:aws:kms:us-east-1:111122223333:key/abc",
+		"MOOSE_GOOGLE_OAUTH_SECRET_ARN": "arn:g", "MOOSE_EMAIL_OWNER": "patrick", "MOOSE_EMAIL_RP_ID": "moose.example.org",
+		"MOOSE_EMAIL_RECEIPT_PUBLIC_KEY": testPublicKeyPEM(t), "MOOSE_EMAIL_APPROVER_SECRET_ARN": "arn:h",
+	}
+	with := func(extra map[string]string) error {
+		m := map[string]string{}
+		for k, v := range base {
+			m[k] = v
+		}
+		for k, v := range extra {
+			m[k] = v
+		}
+		cfg, err := Load(env(m))
+		if err != nil {
+			return err
+		}
+		return cfg.ValidateEmail()
+	}
+	if err := with(nil); err != nil {
+		t.Fatalf("the shipped config (smtpimap off): %v", err)
+	}
+	if err := with(map[string]string{"MOOSE_EMAIL_SMTPIMAP_ENABLED": "true"}); err == nil || !strings.Contains(err.Error(), "allowed_hosts") {
+		t.Fatalf("enabled with no allowlist in prod = %v, want an allowed_hosts error", err)
+	}
+	if err := with(map[string]string{"MOOSE_EMAIL_SMTPIMAP_ENABLED": "true", "MOOSE_EMAIL_SMTPIMAP_ALLOWED_HOSTS": "qa-mail.moose.example.org"}); err != nil {
+		t.Fatalf("enabled with an allowlist: %v", err)
+	}
+	if err := with(map[string]string{"MOOSE_EMAIL_SMTPIMAP_ENABLED": "false", "MOOSE_EMAIL_SMTPIMAP_ALLOWED_HOSTS": ""}); err != nil {
+		t.Fatalf("the env terraform sets for a non-QA env: %v", err)
+	}
+}

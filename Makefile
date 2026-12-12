@@ -225,10 +225,11 @@ web-cover: base-floors
 web-cover-update:
 	$(GO) run ./tools/coverfloor -web -summary web/coverage/coverage-summary.json -floors web/coverage-floors.json -update
 
-# The suites run once per provider set: a Google-only deployment and one with
-# email.microsoft.enabled, both against fake adapters (no network). The Go
-# golden tests and the vitest fixtures read MOOSE_PROVIDERS.
-PROVIDER_SETS ?= google google,microsoft
+# The suites run once per provider set: a Google-only deployment, one with
+# email.microsoft.enabled and one with email.smtpimap.enabled, all against fake
+# adapters (no network). The Go golden tests and the vitest fixtures read
+# MOOSE_PROVIDERS.
+PROVIDER_SETS ?= google google,microsoft google,smtpimap
 web-test-matrix:
 	@for p in $(PROVIDER_SETS); do \
 	  echo "== web tests, MOOSE_PROVIDERS=$$p"; \
@@ -277,10 +278,11 @@ web-licenses:
 # test/web/fixture is a moose-email plus moose-approver stack on one origin over
 # sqlite with fake provider adapters and a software passkey; the Playwright
 # specs in test/web run in the pinned playwright image (Chromium and WebKit)
-# against it, once for a Google-only deployment and once with
-# email.microsoft.enabled. Only Docker is needed on the host.
+# against it, once for a Google-only deployment, once with
+# email.microsoft.enabled and once with email.smtpimap.enabled (the cases tagged
+# @smtpimap). Only Docker is needed on the host.
 PLAYWRIGHT ?= ./scripts/playwright
-E2E_PROJECTS ?= chromium-google chromium-microsoft webkit-google webkit-microsoft
+E2E_PROJECTS ?= chromium-google chromium-microsoft chromium-smtpimap webkit-google webkit-microsoft webkit-smtpimap
 E2E_FLAGS := $(addprefix --project ,$(E2E_PROJECTS))
 FIXTURE_COMMIT := $(shell git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
 

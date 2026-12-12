@@ -111,6 +111,10 @@ type Email struct {
 	Providers []string `yaml:"providers"`
 	// Microsoft configures the Microsoft (Entra, Graph) provider.
 	Microsoft EmailMicrosoft `yaml:"microsoft"`
+	// SMTPIMAP configures the SMTP and IMAP provider. Nil or disabled means the
+	// connect form does not exist and connected smtpimap accounts read as
+	// provider_disabled.
+	SMTPIMAP *EmailSMTPIMAP `yaml:"smtpimap"`
 	// Calendar configures the calendar service that shares this account store.
 	Calendar EmailCalendar `yaml:"calendar"`
 	// BaseURL is the public origin of this deployment (https://moose.example.org).
@@ -169,6 +173,33 @@ type EmailMicrosoft struct {
 	ClientSecretRef string `yaml:"client_secret_ref"`
 	// ClientSecret is the dev alternative to the secret (MOOSE_MICROSOFT_CLIENT_SECRET).
 	ClientSecret string `yaml:"-"`
+}
+
+// EmailSMTPIMAP configures the SMTP and IMAP provider (MOOSE_EMAIL_SMTPIMAP_ENABLED
+// and MOOSE_EMAIL_SMTPIMAP_ALLOWED_HOSTS override it). Enabled defaults to false.
+// AllowedHosts lists the only hosts a connect may name for SMTP or IMAP; a connect
+// naming any other host is refused before any network call.
+type EmailSMTPIMAP struct {
+	Enabled      bool     `yaml:"enabled"`
+	AllowedHosts []string `yaml:"allowed_hosts"`
+}
+
+// SMTPIMAPEnabled reports whether the SMTP and IMAP provider is on.
+func (e *Email) SMTPIMAPEnabled() bool { return e.SMTPIMAP != nil && e.SMTPIMAP.Enabled }
+
+// SMTPIMAPHostAllowed reports whether host is on the smtpimap allowlist. The
+// match is exact and case-insensitive; an empty list allows nothing.
+func (e *Email) SMTPIMAPHostAllowed(host string) bool {
+	if !e.SMTPIMAPEnabled() {
+		return false
+	}
+	h := strings.ToLower(strings.TrimSpace(host))
+	for _, a := range e.SMTPIMAP.AllowedHosts {
+		if h != "" && strings.ToLower(strings.TrimSpace(a)) == h {
+			return true
+		}
+	}
+	return false
 }
 
 // EmailCalendar configures moose-calendar, the second MCP server that serves
@@ -376,6 +407,20 @@ func applyEnv(cfg *Config, getenv func(string) string) error {
 		set(&cfg.Email.Microsoft.ClientSecret, "MOOSE_MICROSOFT_CLIENT_SECRET")
 		setBool(&cfg.Email.Send.Live, "MOOSE_EMAIL_SEND_LIVE")
 		setBool(&cfg.Email.Calendar.Invite.Live, "MOOSE_CALENDAR_INVITE_LIVE")
+		if getenv("MOOSE_EMAIL_SMTPIMAP_ENABLED") != "" || getenv("MOOSE_EMAIL_SMTPIMAP_ALLOWED_HOSTS") != "" {
+			if cfg.Email.SMTPIMAP == nil {
+				cfg.Email.SMTPIMAP = &EmailSMTPIMAP{}
+			}
+			setBool(&cfg.Email.SMTPIMAP.Enabled, "MOOSE_EMAIL_SMTPIMAP_ENABLED")
+			if v := getenv("MOOSE_EMAIL_SMTPIMAP_ALLOWED_HOSTS"); v != "" {
+				cfg.Email.SMTPIMAP.AllowedHosts = nil
+				for _, h := range strings.Split(v, ",") {
+					if h = strings.TrimSpace(h); h != "" {
+						cfg.Email.SMTPIMAP.AllowedHosts = append(cfg.Email.SMTPIMAP.AllowedHosts, h)
+					}
+				}
+			}
+		}
 	}
 	if cfg.Approver != nil {
 		set(&cfg.Approver.RPID, "MOOSE_APPROVER_RP_ID")
@@ -473,6 +518,9 @@ func (c Config) ValidateEmail() error {
 		errs = append(errs, fmt.Errorf("email.provider %q is not %s", e.Provider, ProviderGmail))
 	}
 	errs = append(errs, e.validateProviders()...)
+	if e.SMTPIMAPEnabled() && len(e.SMTPIMAP.AllowedHosts) == 0 && c.Env == EnvProd {
+		errs = append(errs, errors.New("email.smtpimap.allowed_hosts (or MOOSE_EMAIL_SMTPIMAP_ALLOWED_HOSTS) is required when email.smtpimap.enabled is true and env is prod"))
+	}
 	if e.BaseURL != "" {
 		errs = append(errs, c.validateEmailConnect()...)
 	}

@@ -121,6 +121,9 @@ locals {
     "GET /authorize/continue",
     "ANY /token",
     "ANY /connect/{proxy+}",
+    # The SMTP and IMAP credential form. It falls under the proxy route above;
+    # it is named on its own so a route that takes a password is never implicit.
+    "POST /connect/smtpimap/connect",
   ]
   # The calendar MCP endpoint. Its protected-resource metadata
   # (/.well-known/oauth-protected-resource/calendar/mcp) and the authorization

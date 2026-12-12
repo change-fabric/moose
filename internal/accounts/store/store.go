@@ -76,8 +76,11 @@ const (
 // store reads that as ProviderGoogle (see Account.upgrade) and rewrites the
 // record the next time it is patched.
 const (
-	ProviderGoogle      = "google"
-	ProviderMicrosoft   = "microsoft"
+	ProviderGoogle    = "google"
+	ProviderMicrosoft = "microsoft"
+	// ProviderSMTPIMAP is the general SMTP submission and IMAP provider. Its
+	// secret is a sealed JSON blob (smtpimap.Credential), not an OAuth token.
+	ProviderSMTPIMAP    = "smtpimap"
 	providerLegacyGmail = "gmail"
 )
 
@@ -100,7 +103,7 @@ type ServiceGrant struct {
 type Account struct {
 	Owner string `json:"owner"`
 	ID    string `json:"id"`
-	// Provider names the mailbox provider: ProviderGoogle or ProviderMicrosoft.
+	// Provider names the mailbox provider: ProviderGoogle, ProviderMicrosoft or ProviderSMTPIMAP.
 	Provider string `json:"provider"`
 	// ProviderUID is the provider's stable identity for the mailbox, used to
 	// recognise a reconnect: for Gmail it is the lowercased profile address.

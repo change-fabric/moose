@@ -10,10 +10,12 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/change-fabric/moose/internal/accounts/accountprov"
 	"github.com/change-fabric/moose/internal/email/fake"
 	"github.com/change-fabric/moose/internal/email/mailmsg"
 	"github.com/change-fabric/moose/internal/email/provider"
 	"github.com/change-fabric/moose/internal/email/sendflow"
+	"github.com/change-fabric/moose/internal/email/smtpimap"
 
 	estore "github.com/change-fabric/moose/internal/accounts/store"
 )
@@ -27,9 +29,15 @@ type fakeProviders struct {
 	// also handed to (checkSMTP has passed it).
 	relay string
 	log   *slog.Logger
+	// smtp builds the provider of an smtpimap account over the in-process mail
+	// servers; nil on a stack that has none.
+	smtp *accountprov.Source
 }
 
-func (p *fakeProviders) Provider(_ context.Context, a estore.Account) (provider.Provider, error) {
+func (p *fakeProviders) Provider(ctx context.Context, a estore.Account) (provider.Provider, error) {
+	if a.Provider == estore.ProviderSMTPIMAP && p.smtp != nil {
+		return p.smtp.Provider(ctx, a)
+	}
 	if p.relay != "" {
 		return relayProvider{Provider: p.of(a.ID), addr: p.relay, log: p.log}, nil
 	}
@@ -82,6 +90,12 @@ func (p *fakeProviders) sent() []sentMail {
 	return out
 }
 
+// inboxMail is one message a mailbox search found.
+type inboxMail struct {
+	From    string `json:"from"`
+	Subject string `json:"subject"`
+}
+
 // mailIn is the body of POST /__fixture/mail.
 type mailIn struct {
 	Account string   `json:"account"`
@@ -112,7 +126,12 @@ func (f *Server) sendRoutes(mux *http.ServeMux) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		d, err := s.provs.of(a.ID).CreateDraft(r.Context(), provider.DraftInput{Raw: raw})
+		prov, err := s.provs.Provider(r.Context(), a)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		d, err := prov.CreateDraft(r.Context(), provider.DraftInput{Raw: raw})
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -129,6 +148,35 @@ func (f *Server) sendRoutes(mux *http.ServeMux) {
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
+		}
+		writeJSON(w, out)
+	})
+	// inbox searches one of the in-process mailboxes by subject, over IMAP with
+	// the mailbox's own login, so a test sees what a recipient would.
+	mux.HandleFunc("GET /__fixture/inbox", func(w http.ResponseWriter, r *http.Request) {
+		s := f.stack()
+		if s.mail == nil {
+			http.Error(w, "this stack has no in-process mail server", http.StatusNotFound)
+			return
+		}
+		addr := r.URL.Query().Get("address")
+		if _, ok := smtpUsers[addr]; !ok {
+			http.Error(w, "unknown mailbox", http.StatusNotFound)
+			return
+		}
+		p, err := smtpimap.New(s.mail.Config(addr))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		res, err := p.Search(r.Context(), provider.Query{Subject: r.URL.Query().Get("subject"), Limit: 20})
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		out := []inboxMail{}
+		for _, m := range res.Messages {
+			out = append(out, inboxMail{From: m.From.Email, Subject: m.Subject})
 		}
 		writeJSON(w, out)
 	})
