@@ -557,12 +557,30 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		s := newStore(t)
 		a := newAcct("pat", "Work", "a@x.example", 0)
 		a.SendEnabled = true
+		a.InviteEnabled = true
+		a.RefreshToken = []byte("sealed-refresh-token")
+		a.Scopes = []string{"scope-mail", "scope-calendar"}
+		a.Services = map[string]store.ServiceGrant{
+			store.ServiceMail: {Scopes: []string{"scope-mail"}, GrantedAt: now},
+		}
 		must(t, s.CreateAccount(ctx, a))
 		must(t, s.DisconnectAccount(ctx, "pat", a.ID, now))
 		got, err := s.GetAccount(ctx, "pat", a.ID)
 		must(t, err)
-		if len(got.RefreshToken) != 0 || got.SendEnabled || got.Status != store.StatusDisconnected || got.Nickname != "Work" {
+		// The sealed secret and both switches are cleared.
+		if len(got.RefreshToken) != 0 || got.SendEnabled || got.InviteEnabled || got.Status != store.StatusDisconnected {
 			t.Fatalf("after disconnect: %+v", got)
+		}
+		// The row, id and nickname stay.
+		if got.ID != a.ID || got.Nickname != "Work" || got.Address != a.Address {
+			t.Fatalf("disconnect changed the identity: %+v", got)
+		}
+		// Grants persist, so a reconnect re-grants. There is no purge.
+		if len(got.Scopes) != 2 || got.Scopes[0] != "scope-mail" || got.Scopes[1] != "scope-calendar" {
+			t.Fatalf("disconnect changed Scopes: %v", got.Scopes)
+		}
+		if g, ok := got.Services[store.ServiceMail]; !ok || len(g.Scopes) != 1 || g.Scopes[0] != "scope-mail" {
+			t.Fatalf("disconnect changed Services: %+v", got.Services)
 		}
 		if err := s.DisconnectAccount(ctx, "pat", "acc_missing", now); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("disconnect of a missing account err = %v", err)

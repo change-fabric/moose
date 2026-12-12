@@ -237,3 +237,41 @@ test.describe("accounts: SMTP and IMAP", () => {
     await expect(page.getByText("smtp.elsewhere.example is not an allowed mail server")).toBeVisible();
   });
 });
+
+test.describe("accounts: disconnect and reconnect", () => {
+  test.use({ viewport: { width: WIDE, height: 900 } });
+
+  type Listed = { id: string; address: string; nickname: string; status: string };
+  const list = async (page: import("@playwright/test").Page): Promise<Listed[]> =>
+    (await (await page.request.get("/connect/api/accounts")).json()).accounts;
+
+  test("a disconnected account leaves the list and a reconnect brings back the same account", async ({ page, stack }) => {
+    await stack.signIn();
+    await openAccounts(page);
+    const before = (await list(page)).find((a) => a.id === "acct-custom")!;
+    expect(before.address).toBe("studio@whitfield.example");
+
+    await page.getByRole("button", { name: /studio@whitfield\.example/ }).click();
+    const panel = page.getByRole("region", { name: "studio@whitfield.example details" });
+    await panel.getByRole("button", { name: "Disconnect", exact: true }).click();
+    await panel.getByLabel(/Type studio@whitfield\.example to confirm/).fill("studio@whitfield.example");
+    await panel.getByRole("button", { name: "Disconnect account" }).click();
+
+    // The page confirms in place; the account is gone from the API list and,
+    // after a reload, from the page.
+    await expect(page.getByText(/Disconnected/).first()).toBeVisible();
+    expect((await list(page)).some((a) => a.id === "acct-custom")).toBe(false);
+    await page.reload();
+    await expect(page.locator('[data-account="acct-custom"]')).toHaveCount(0);
+
+    // Reconnecting the same address restores the same id and nickname.
+    const q = new URLSearchParams({ provider: "google", address: "studio@whitfield.example", deny: "false" });
+    expect((await page.request.post(`/__fixture/oauth/next?${q}`)).ok()).toBe(true);
+    await page.getByRole("button", { name: "Connect", exact: true }).click();
+    await page.getByRole("dialog", { name: "Connect an account" }).getByRole("button", { name: /Google/ }).click();
+    await expect(page.locator('[data-account="acct-custom"]')).toHaveCount(1);
+    const after = (await list(page)).find((a) => a.id === "acct-custom")!;
+    expect(after.nickname).toBe(before.nickname);
+    expect(after.status).toBe("ok");
+  });
+});

@@ -18,7 +18,7 @@ github.com/change-fabric/moose/cmd/moose-migrate-request-content 19.7
 github.com/change-fabric/moose/cmd/moose-relay-proxy 15.9
 github.com/change-fabric/moose/internal/accounts/accountprov 91.9
 github.com/change-fabric/moose/internal/accounts/accountspage 100.0
-github.com/change-fabric/moose/internal/accounts/connect 87.3
+github.com/change-fabric/moose/internal/accounts/connect 88.1
 github.com/change-fabric/moose/internal/accounts/envelope 88.1
 github.com/change-fabric/moose/internal/accounts/fanout 14.6
 github.com/change-fabric/moose/internal/accounts/oauthwire 0.0
