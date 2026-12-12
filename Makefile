@@ -341,7 +341,9 @@ qa-mail-up:
 qa-mail-down:
 	$(QA_MAIL_COMPOSE) down -v
 
+QAMAIL_ENV = MOOSE_QAMAIL_ADDR=$(QAMAIL_ADDR) MOOSE_QAMAIL_CA=dist/qa-mail/tls/ca.pem MOOSE_QAMAIL_ALICE_PASSWORD=$(QA_MAIL_ALICE_PASSWORD) MOOSE_QAMAIL_BOB_PASSWORD=$(QA_MAIL_BOB_PASSWORD) \
+	  MOOSE_GO_NETWORK=$(QAMAIL_NETWORK) MOOSE_GO_DOCKER_SOCK=1
+
 qa-mail-test: qa-mail-up
-	MOOSE_QAMAIL_ADDR=$(QAMAIL_ADDR) MOOSE_QAMAIL_CA=dist/qa-mail/tls/ca.pem MOOSE_QAMAIL_ALICE_PASSWORD=$(QA_MAIL_ALICE_PASSWORD) MOOSE_QAMAIL_BOB_PASSWORD=$(QA_MAIL_BOB_PASSWORD) \
-	  MOOSE_GO_NETWORK=$(QAMAIL_NETWORK) MOOSE_GO_DOCKER_SOCK=1 \
-	  $(GO) test -count=1 -tags qamail ./test/qamail/
+	$(QAMAIL_ENV) $(GO) test -count=1 -tags qamail ./test/qamail/
+	$(QAMAIL_ENV) $(GO) test -count=1 -tags qamail ./internal/email/smtpimap/
