@@ -19,8 +19,23 @@ data "aws_vpc" "qa_mail" {
   default = true
 }
 
+# t4g.micro is not offered in every AZ (us-east-1e has none), and the default VPC
+# has a subnet in each, so only subnets in an offering AZ are candidates.
+data "aws_ec2_instance_type_offerings" "qa_mail" {
+  count         = var.qa_mail_enabled ? 1 : 0
+  location_type = "availability-zone"
+  filter {
+    name   = "instance-type"
+    values = ["t4g.micro"]
+  }
+}
+
 data "aws_subnets" "qa_mail" {
   count = var.qa_mail_enabled ? 1 : 0
+  filter {
+    name   = "availability-zone"
+    values = data.aws_ec2_instance_type_offerings.qa_mail[0].locations
+  }
   filter {
     name   = "vpc-id"
     values = [data.aws_vpc.qa_mail[0].id]
