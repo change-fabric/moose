@@ -42,6 +42,25 @@ jobs:
       - name: License check
         run: make license-check
 
+  qa-mail:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: QA mail stack (Maddy, protocol checks over the loopback ports)
+        run: make qa-mail-test GO=go QAMAIL_ADDR=localhost
+      - name: Stack logs
+        if: failure()
+        run: docker logs qa-mail-maddy
+      - name: Tear down
+        if: always()
+        run: make qa-mail-down
+
   a11y:
     runs-on: ubuntu-latest
     timeout-minutes: 15
