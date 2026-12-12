@@ -12,3 +12,21 @@ if [ "$out" != "$expect" ]; then
   exit 1
 fi
 echo "qa-inbox pending: ok (acked, status, unkeyed and other-party posts skipped; resend unwrapped; case-insensitive acks)"
+
+# ack posts "ack <key>" with the note to role CONNER as party patrick.
+record=$(mktemp)
+QA_INBOX_CLIENT=scripts/testdata/qa-inbox/stub-client.rb QA_INBOX_RECORD="$record" CF_INBOX_SECRET=test-only \
+  ruby scripts/qa-inbox ack '[issue #133]' --note 'merged in #147' >/dev/null
+got=$(cat "$record"); rm -f "$record"
+want='{"method":"POST","path":"messages/CONNER","body":{"subject":"ack [issue #133]","body":"merged in #147"},"party":"patrick"}'
+if [ "$got" != "$want" ]; then
+  echo "qa-inbox ack: unexpected request: $got" >&2
+  exit 1
+fi
+# ack refuses a key without brackets.
+if QA_INBOX_CLIENT=scripts/testdata/qa-inbox/stub-client.rb QA_INBOX_RECORD=/dev/null CF_INBOX_SECRET=test-only \
+  ruby scripts/qa-inbox ack 'issue 133' 2>/dev/null; then
+  echo "qa-inbox ack: accepted an unbracketed key" >&2
+  exit 1
+fi
+echo "qa-inbox ack: ok (posts ack [key] with note to CONNER as patrick; rejects unbracketed keys)"
