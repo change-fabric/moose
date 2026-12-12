@@ -18,6 +18,6 @@ test("@deployed an approved mail from alice lands in bob's inbox", async ({ appr
 
   expect((await sendStatus(request, send.request_id)).status).toBe("sent");
   const hit = await pollInbox(request, bob, subject);
-  const msg = await callTool<{ body?: string; text?: string }>(request, "email_get_message", { id: hit.id });
-  expect(msg.body ?? msg.text ?? "").toContain(body);
+  const msg = await callTool<{ content: string }>(request, "email_get_message", { id: hit.id });
+  expect(msg.content).toContain(body);
 });

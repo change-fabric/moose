@@ -1,4 +1,4 @@
-import type { APIRequestContext } from "@playwright/test";
+import type { APIRequestContext, Page } from "@playwright/test";
 
 // Helpers for the deployed project. Nothing here calls /__fixture/*: the
 // deployed stack has no test hooks, only its real MCP endpoint.
@@ -51,8 +51,9 @@ export interface SendRequest {
 // requestSend drafts a plain-text mail and asks to send it; the owner then
 // approves at the returned approval_url.
 export async function requestSend(req: APIRequestContext, from: string, to: string, subject: string, body: string): Promise<SendRequest> {
-  const draft = await callTool<{ draft_id: string }>(req, "email_create_draft", { from_address: from, to: [to], subject, body });
+  const draft = await callTool<{ draft_id: string }>(req, "email_create_draft", { account_id: from, from_address: from, to: [to], subject, body });
   const sent = await callTool<{ items: { request_id: string; approval_url?: string }[]; watch_url?: string }>(req, "email_request_send", {
+    account_id: from,
     from_address: from,
     draft_id: draft.draft_id,
   });
@@ -65,13 +66,27 @@ export async function sendStatus(req: APIRequestContext, requestId: string): Pro
 }
 
 // pollInbox searches the account for a subject until it appears or the deadline passes.
-export async function pollInbox(req: APIRequestContext, account: string, subject: string, deadlineMs = 60_000): Promise<{ id?: string; subject?: string }> {
+export async function pollInbox(req: APIRequestContext, account: string, subject: string, deadlineMs = 60_000): Promise<{ id: string; content: string }> {
   const end = Date.now() + deadlineMs;
   for (;;) {
-    const out = await callTool<{ results: { id?: string; subject?: string }[] }>(req, "email_search", { account, subject });
-    const hit = out.results?.find((m) => m.subject === subject);
+    const out = await callTool<{ results: { id: string; content: string }[] }>(req, "email_search", { account, subject });
+    const hit = out.results?.find((m) => m.content.includes(subject));
     if (hit) return hit;
     if (Date.now() > end) throw new Error(`no message "${subject}" in ${account} within ${deadlineMs}ms`);
     await new Promise((r) => setTimeout(r, 2_000));
   }
+}
+
+// enableSend turns sending on for an account through the owner's passkey
+// approval, driven in the page that holds the imported credential. It does
+// nothing when sending is already on.
+export async function enableSend(req: APIRequestContext, page: Page, address: string): Promise<void> {
+  const ask = () => callTool<{ status: string; send_enabled: boolean; approval_url?: string; watch_url?: string }>(req, "email_account_enable_send", { account_id: address, from_address: address, enable: true });
+  const first = await ask();
+  if (first.send_enabled) return;
+  await page.goto(first.approval_url ?? first.watch_url ?? "");
+  await page.getByRole("button", { name: /^Approve/ }).click();
+  await page.getByText(/Approved/).first().waitFor({ timeout: 15_000 });
+  const done = await ask();
+  if (!done.send_enabled) throw new Error(`sending is still off for ${address}: ${done.status}`);
 }
