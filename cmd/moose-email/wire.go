@@ -177,6 +177,9 @@ func buildConnect(ctx context.Context, cfg config.Config, log *slog.Logger, load
 		BaseURL: e.BaseURL, InsecureCookies: base.Scheme != "https", Log: log,
 		CalendarEnabled: e.Calendar.Enabled,
 	}
+	if e.SMTPIMAPEnabled() {
+		deps.SMTPIMAP = &connect.SMTPIMAPDeps{AllowedHost: e.SMTPIMAPHostAllowed}
+	}
 	if google != nil {
 		deps.OAuth, deps.Profile = google, connect.GmailProfile()
 	}
@@ -223,7 +226,8 @@ func buildConnect(ctx context.Context, cfg config.Config, log *slog.Logger, load
 }
 
 // enabledProviders reports which providers are on: Google when email.providers
-// lists it, Microsoft when it is listed and email.microsoft.enabled is true.
+// lists it, Microsoft when it is listed and email.microsoft.enabled is true,
+// SMTP and IMAP when email.smtpimap.enabled is true.
 func enabledProviders(e config.Email) func(provider string) bool {
 	return func(p string) bool {
 		switch p {
@@ -231,6 +235,8 @@ func enabledProviders(e config.Email) func(provider string) bool {
 			return e.HasProvider(config.MailProviderGoogle)
 		case store.ProviderMicrosoft:
 			return e.MicrosoftEnabled()
+		case store.ProviderSMTPIMAP:
+			return e.SMTPIMAPEnabled()
 		}
 		return false
 	}

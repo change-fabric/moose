@@ -16,11 +16,13 @@ package accountprov
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -41,6 +43,7 @@ import (
 	"github.com/change-fabric/moose/internal/email/gmail"
 	"github.com/change-fabric/moose/internal/email/graph"
 	"github.com/change-fabric/moose/internal/email/provider"
+	"github.com/change-fabric/moose/internal/email/smtpimap"
 	"github.com/change-fabric/moose/internal/graphapi"
 )
 
@@ -75,7 +78,11 @@ type Source struct {
 	// GoogleCalendarBaseURL overrides the Google Calendar API root (tests).
 	// Empty means the public API.
 	GoogleCalendarBaseURL string
-	Now                   func() time.Time
+	// SMTPIMAPRootCAs and SMTPIMAPDialer are test seams for smtpimap accounts:
+	// the trusted roots (nil means the system pool) and how TCP is opened.
+	SMTPIMAPRootCAs *x509.CertPool
+	SMTPIMAPDialer  func(ctx context.Context, network, addr string) (net.Conn, error)
+	Now             func() time.Time
 	// Log receives write-back failures and the codes of refused refreshes and
 	// Graph requests. Nil discards them. It never receives a token.
 	Log *slog.Logger
@@ -109,8 +116,31 @@ func (s *Source) Provider(ctx context.Context, a store.Account) (provider.Provid
 			g.BaseURL = s.GraphBaseURL
 		}
 		return graph.New(g), nil
+	case store.ProviderSMTPIMAP:
+		return s.smtpimapProvider(ctx, a)
 	}
 	return nil, fmt.Errorf("accountprov: unsupported provider %q", a.Provider)
+}
+
+// smtpimapProvider opens the account's sealed credential (the newest stored
+// one, so a reconnect is used at once) and builds the SMTP and IMAP provider.
+// Nothing is dialed here; each call connects for itself.
+func (s *Source) smtpimapProvider(ctx context.Context, a store.Account) (provider.Provider, error) {
+	a = s.freshest(ctx, a)
+	if len(a.RefreshToken) == 0 {
+		return nil, fmt.Errorf("%w: account has no stored credential", provider.ErrAuth)
+	}
+	blob, err := s.Seal.Open(ctx, a.RefreshToken, envelope.Context{Owner: a.Owner, AccountID: a.ID})
+	if err != nil {
+		return nil, fmt.Errorf("accountprov: open stored credential: %w", err)
+	}
+	cred, err := smtpimap.ParseCredential(blob)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", provider.ErrAuth, err)
+	}
+	cfg := cred.Config(a.Address, a.ID)
+	cfg.RootCAs, cfg.Dialer = s.SMTPIMAPRootCAs, s.SMTPIMAPDialer
+	return smtpimap.New(cfg)
 }
 
 // CalendarProvider returns the calendar provider for account a, sharing the

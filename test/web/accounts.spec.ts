@@ -144,3 +144,96 @@ test.describe("accounts: provider states", () => {
     await expect(pp.getByText(/personal/i).first()).toBeVisible();
   });
 });
+
+test.describe("accounts: SMTP and IMAP", () => {
+  test.use({ viewport: { width: WIDE, height: 900 } });
+
+  async function openForm(page: import("@playwright/test").Page) {
+    await openAccounts(page);
+    await page.getByRole("button", { name: "Connect", exact: true }).click();
+    await page.getByRole("dialog", { name: "Connect an account" }).getByRole("button", { name: /Other mail/ }).click();
+    const dialog = page.getByRole("dialog", { name: "Connect Other mail (SMTP and IMAP)" });
+    await expect(dialog).toBeVisible();
+    return dialog;
+  }
+
+  async function fill(dialog: import("@playwright/test").Locator, stack: { info: { smtpimap?: { host: string; smtp_port: number; imap_port: number; users: Record<string, string> } } }, address: string, password?: string) {
+    const m = stack.info.smtpimap!;
+    await dialog.getByLabel("Mailbox address").fill(address);
+    await dialog.getByLabel("SMTP server").fill(m.host);
+    await dialog.getByLabel("SMTP port").fill(String(m.smtp_port));
+    await dialog.getByLabel("IMAP server").fill(m.host);
+    await dialog.getByLabel("IMAP port").fill(String(m.imap_port));
+    await dialog.getByLabel("Password").fill(password ?? m.users[address]);
+  }
+
+  test("only a smtpimap deployment offers the Other mail row", async ({ page, stack }) => {
+    test.skip(stack.smtpimap, "the smtpimap stack has its own cases");
+    await stack.signIn();
+    await openAccounts(page);
+    await page.getByRole("button", { name: "Connect", exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "Connect an account" }).getByRole("button", { name: /Other mail/ })).toHaveCount(0);
+    // And the credential route does not exist.
+    const csrf = ((await (await page.request.get("/connect/api/accounts")).json()) as { csrf: string }).csrf;
+    const res = await page.request.post("/connect/smtpimap/connect", { form: { address: "alice@qa.test", csrf } });
+    expect(res.status()).toBe(404);
+  });
+
+  test("@smtpimap a mailbox connects through the form and is listed", async ({ page, stack }) => {
+    await stack.signIn();
+    const dialog = await openForm(page);
+    await expect(dialog.getByLabel("SMTP port")).toHaveValue("587");
+    await expect(dialog.getByLabel("IMAP port")).toHaveValue("993");
+    await expect(dialog.getByLabel("Password")).toHaveAttribute("type", "password");
+    await expect(dialog.getByLabel("Password")).toHaveAttribute("autocomplete", "off");
+    await expect(page.locator('[data-account="acct-smtpimap"]')).toHaveCount(1);
+
+    await fill(dialog, stack, "bob@qa.test");
+    await dialog.getByRole("button", { name: "Connect and verify" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Connected bob@qa.test." })).toBeVisible();
+    const bob = page.getByRole("list", { name: "Connected accounts" }).locator("li", { hasText: "bob@qa.test" });
+    await expect(bob).toBeVisible();
+    await bob.getByRole("button", { name: /bob@qa\.test/ }).click();
+    const panel = page.getByRole("region", { name: "bob@qa.test details" });
+    // No calendar over IMAP, and nothing in the page holds the password.
+    await expect(panel.getByText("Calendar is not available for Other mail")).toBeVisible();
+    expect(await page.content()).not.toContain(stack.info.smtpimap!.users["bob@qa.test"]);
+    const api = await (await page.request.get("/connect/api/accounts")).text();
+    expect(api).not.toContain(stack.info.smtpimap!.users["bob@qa.test"]);
+  });
+
+  test("@smtpimap the form names what is missing and posts nothing until it is right", async ({ page, stack }) => {
+    await stack.signIn();
+    const dialog = await openForm(page);
+    const posts: string[] = [];
+    page.on("request", (r) => r.method() === "POST" && posts.push(r.url()));
+    await dialog.getByRole("button", { name: "Connect and verify" }).click();
+    await expect(dialog.getByRole("alert")).toContainText("5 fields need attention.");
+    await expect(dialog.getByLabel("Mailbox address")).toBeFocused();
+    await expect(dialog.getByText("Enter the mailbox address, like name@example.com.")).toBeVisible();
+    expect(posts).toEqual([]);
+  });
+
+  test("@smtpimap a wrong password stores nothing and says so", async ({ page, stack }) => {
+    await stack.signIn();
+    const dialog = await openForm(page);
+    await fill(dialog, stack, "bob@qa.test", "not-bobs-password");
+    await dialog.getByRole("button", { name: "Connect and verify" }).click();
+    await expect(page.getByRole("heading", { name: "Could not log in" })).toBeVisible();
+    await expect(page.getByText("The mail server refused the login name or password. Nothing was saved.")).toBeVisible();
+    expect(await page.content()).not.toContain("not-bobs-password");
+    await page.getByRole("link", { name: "Back to accounts" }).click();
+    await expect(page.getByRole("list", { name: "Connected accounts" })).toBeVisible();
+    await expect(page.locator("li", { hasText: "bob@qa.test" })).toHaveCount(0);
+  });
+
+  test("@smtpimap a mail server that is not allowed is refused before any connection", async ({ page, stack }) => {
+    await stack.signIn();
+    const dialog = await openForm(page);
+    await fill(dialog, stack, "bob@qa.test");
+    await dialog.getByLabel("SMTP server").fill("smtp.elsewhere.example");
+    await dialog.getByRole("button", { name: "Connect and verify" }).click();
+    await expect(page.getByRole("heading", { name: "Mail server not allowed" })).toBeVisible();
+    await expect(page.getByText("smtp.elsewhere.example is not an allowed mail server")).toBeVisible();
+  });
+});

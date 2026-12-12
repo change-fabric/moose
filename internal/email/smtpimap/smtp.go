@@ -75,38 +75,54 @@ func (p *Provider) SendDraft(ctx context.Context, raw []byte, threadID string) (
 	return provider.SentMessage{MessageID: msgID, ThreadID: thread}, nil
 }
 
+// smtpAuth dials the submission port, upgrades with STARTTLS (required,
+// verified TLS 1.2 or newer) and authenticates with AUTH PLAIN. The returned
+// release func must be called when the client is done.
+func (p *Provider) smtpAuth(ctx context.Context) (*smtp.Client, func(), error) {
+	conn, release, err := p.dial(ctx, p.cfg.SMTPHost, p.cfg.SMTPPort)
+	if err != nil {
+		return nil, nil, err
+	}
+	c, err := smtp.NewClientStartTLS(conn, p.tlsConfig(p.cfg.SMTPHost))
+	if err != nil {
+		_ = conn.Close()
+		release()
+		if strings.Contains(err.Error(), "doesn't support STARTTLS") {
+			return nil, nil, ErrStartTLSRequired
+		}
+		return nil, nil, mapSMTP(ctx, "starttls", err)
+	}
+	done := func() { _ = c.Close(); release() }
+	// go-smtp starts the handshake on the next command, so force it here: the
+	// chain and hostname are verified before any credential is written.
+	if err := c.Noop(); err != nil {
+		done()
+		return nil, nil, mapSMTP(ctx, "tls", err)
+	}
+	if st, ok := c.TLSConnectionState(); !ok || !st.HandshakeComplete || st.Version < tls.VersionTLS12 {
+		done()
+		return nil, nil, errors.New("smtpimap: SMTP connection is not TLS 1.2 or newer")
+	}
+	if !c.SupportsAuth("PLAIN") {
+		done()
+		return nil, nil, fmt.Errorf("%w: SMTP server does not offer AUTH PLAIN", provider.ErrAuth)
+	}
+	if err := c.Auth(sasl.NewPlainClient("", p.cfg.Username, p.cfg.Password)); err != nil {
+		done()
+		return nil, nil, mapSMTP(ctx, "auth", err)
+	}
+	return c, done, nil
+}
+
 // submit speaks SMTP submission: STARTTLS (required), verified TLS 1.2 or
 // newer, AUTH PLAIN, then MAIL, RCPT and DATA. It never uses net/smtp.SendMail,
 // which upgrades to TLS only if the server offers it.
 func (p *Provider) submit(ctx context.Context, rcpts []string, msg []byte) error {
-	conn, release, err := p.dial(ctx, p.cfg.SMTPHost, p.cfg.SMTPPort)
+	c, done, err := p.smtpAuth(ctx)
 	if err != nil {
 		return err
 	}
-	defer release()
-	c, err := smtp.NewClientStartTLS(conn, p.tlsConfig(p.cfg.SMTPHost))
-	if err != nil {
-		_ = conn.Close()
-		if strings.Contains(err.Error(), "doesn't support STARTTLS") {
-			return ErrStartTLSRequired
-		}
-		return mapSMTP(ctx, "starttls", err)
-	}
-	defer c.Close()
-	// go-smtp starts the handshake on the next command, so force it here: the
-	// chain and hostname are verified before any credential is written.
-	if err := c.Noop(); err != nil {
-		return mapSMTP(ctx, "tls", err)
-	}
-	if st, ok := c.TLSConnectionState(); !ok || !st.HandshakeComplete || st.Version < tls.VersionTLS12 {
-		return errors.New("smtpimap: SMTP connection is not TLS 1.2 or newer")
-	}
-	if !c.SupportsAuth("PLAIN") {
-		return fmt.Errorf("%w: SMTP server does not offer AUTH PLAIN", provider.ErrAuth)
-	}
-	if err := c.Auth(sasl.NewPlainClient("", p.cfg.Username, p.cfg.Password)); err != nil {
-		return mapSMTP(ctx, "auth", err)
-	}
+	defer done()
 	if err := c.Mail(p.cfg.Address, nil); err != nil {
 		return mapSMTP(ctx, "mail", err)
 	}

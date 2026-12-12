@@ -65,6 +65,9 @@ export interface CatalogEntry {
   capabilities: { read: boolean; send: string; calendar: boolean };
   help: string;
   states: ProviderState[];
+  // "credentials" when the provider connects with a form of its own; absent
+  // for the usual OAuth redirect.
+  connect?: "credentials";
 }
 
 export interface Preset {

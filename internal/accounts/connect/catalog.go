@@ -63,6 +63,9 @@ type Entry struct {
 	Capabilities Capabilities `json:"capabilities"`
 	Help         string       `json:"help"`
 	States       []State      `json:"states"`
+	// Connect is ConnectKindCredentials when the provider connects with a form
+	// of its own; empty means the usual OAuth redirect.
+	Connect string `json:"connect,omitempty"`
 }
 
 // State returns the entry's state with the given id.
@@ -119,6 +122,9 @@ type known struct {
 	calendar        bool
 	soonHelp        string
 	states          []State
+	// credentials marks a provider that connects by form; hideOff leaves it out
+	// of the catalog entirely while it is not registered.
+	credentials, hideOff bool
 }
 
 var knownProviders = []known{
@@ -151,6 +157,14 @@ var knownProviders = []known{
 		},
 	},
 	{
+		id: ProviderSMTPIMAP, label: "Other mail (SMTP and IMAP)", mark: "",
+		read: true, send: SendApproval, calendar: false, credentials: true, hideOff: true,
+		states: []State{
+			{ID: StateNeedsReauth, Kind: StateReconnect, Title: "Reconnect this mailbox",
+				Help: "The mail server refused the saved login. Connect the same address again with the current password to restore it."},
+		},
+	},
+	{
 		id: "proton", label: "Proton Mail", mark: "",
 		read: false, send: SendUnsupported, calendar: false,
 		soonHelp: "Proton Mail is coming soon.",
@@ -171,6 +185,9 @@ func (r *Registry) Catalog() []Entry {
 	seen := map[string]bool{}
 	for _, k := range knownProviders {
 		seen[k.id] = true
+		if _, err := r.Get(k.id); err != nil && k.hideOff {
+			continue
+		}
 		out = append(out, r.entry(k))
 	}
 	for _, name := range r.Names() {
@@ -195,6 +212,9 @@ func (r *Registry) entry(k known) Entry {
 		e.Availability = Active
 		e.Label = a.Label()
 		e.Help = a.Help()
+	}
+	if k.credentials {
+		e.Connect = ConnectKindCredentials
 	}
 	if e.Availability == ComingSoon {
 		// A disabled row offers nothing: no capabilities to claim, no states.

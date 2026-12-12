@@ -1,13 +1,16 @@
 import { defineConfig, devices } from "@playwright/test";
 
-// Two fixture stacks, one per provider set, started from the binary
+// Three fixture stacks, one per provider set, started from the binary
 // `make webfixture` builds. Every project is a browser against one of them, so
 // each spec runs in Chromium and WebKit, on a Google-only deployment and on one
-// with email.microsoft.enabled (fake adapters).
+// with email.microsoft.enabled (fake adapters). The third, email.smtpimap.enabled
+// over in-process SMTP and IMAP servers, runs only the cases tagged @smtpimap;
+// the other two never run them.
 const FIXTURE = process.env.MOOSE_FIXTURE_BIN ?? "/src/dist/webfixture";
 const STACKS = {
   google: { port: 8101, providers: "google" },
   microsoft: { port: 8102, providers: "google,microsoft" },
+  smtpimap: { port: 8103, providers: "google,smtpimap" },
 } as const;
 
 type Set = keyof typeof STACKS;
@@ -20,6 +23,7 @@ const projects = (["chromium", "webkit"] as const).flatMap((b) =>
   (Object.keys(STACKS) as Set[]).map((set) => ({
     name: `${b}-${set}`,
     use: { ...browsers[b], baseURL: `http://localhost:${STACKS[set].port}`, providers: STACKS[set].providers },
+    ...(set === "smtpimap" ? { grep: /@smtpimap/ } : { grepInvert: /@smtpimap/ }),
   })),
 );
 

@@ -10,11 +10,13 @@ import (
 	"time"
 
 	"github.com/change-fabric/moose/internal/accounts/connect"
+	"github.com/change-fabric/moose/internal/accounts/envelope"
 	"github.com/change-fabric/moose/internal/accounts/scopes"
 	estore "github.com/change-fabric/moose/internal/accounts/store"
 	"github.com/change-fabric/moose/internal/approver/api"
 	"github.com/change-fabric/moose/internal/approver/store"
 	"github.com/change-fabric/moose/internal/email/provider"
+	"github.com/change-fabric/moose/internal/email/smtpimap"
 )
 
 const (
@@ -81,6 +83,39 @@ func fixtureAccounts(ms bool) []estore.Account {
 		}
 	}
 	return out
+}
+
+// The two mailboxes the in-process mail server holds. Alice is a connected
+// account; Bob is the recipient the tests read from, and an address the connect
+// form can add.
+const (
+	aliceAddress = "alice@qa.test"
+	bobAddress   = "bob@qa.test"
+)
+
+var smtpUsers = map[string]string{aliceAddress: "alice-fixture-password", bobAddress: "bob-fixture-password"}
+
+// smtpAccount is the connected SMTP and IMAP account, with its login sealed the
+// way a connect form seals it.
+func (s *stack) smtpAccount(ctx context.Context) (estore.Account, error) {
+	const id = "acct-smtpimap"
+	blob, err := s.mail.Credential(aliceAddress).Marshal()
+	if err != nil {
+		return estore.Account{}, err
+	}
+	sealed, err := s.seal.Seal(ctx, blob, envelope.Context{Owner: owner, AccountID: id})
+	if err != nil {
+		return estore.Account{}, err
+	}
+	p, err := smtpimap.New(s.mail.Config(aliceAddress))
+	if err != nil {
+		return estore.Account{}, err
+	}
+	return estore.Account{
+		Owner: owner, ID: id, Provider: estore.ProviderSMTPIMAP, ProviderUID: aliceAddress, Address: aliceAddress, Nickname: "alice",
+		DisplayName: "Alice QA", Color: "#2f8f5b", Pattern: "dots", Status: estore.StatusOK, SendEnabled: true, HourlyCap: estore.DefaultHourlyCap,
+		RefreshToken: sealed, Caps: p.Capabilities(), Scopes: []string{}, Created: epoch.Add(11 * time.Minute),
+	}, nil
 }
 
 func sum(s string) string {
@@ -175,6 +210,15 @@ func (s *stack) createInvite(from who, key, title, desc string, attendees ...str
 func (s *stack) seed() error {
 	ctx := context.Background()
 	for _, a := range fixtureAccounts(s.opts.Providers == "google,microsoft") {
+		if err := s.emailSt.CreateAccount(ctx, a); err != nil {
+			return fmt.Errorf("account %s: %w", a.ID, err)
+		}
+	}
+	if s.mail != nil {
+		a, err := s.smtpAccount(ctx)
+		if err != nil {
+			return err
+		}
 		if err := s.emailSt.CreateAccount(ctx, a); err != nil {
 			return fmt.Errorf("account %s: %w", a.ID, err)
 		}

@@ -14,6 +14,10 @@ email:
     # acceptance run is recorded. While false, connected Microsoft accounts are hidden from
     # tools (provider_disabled) with their credentials kept, and /connect/microsoft is not found.
     enabled: false
+  smtpimap:
+    # The SMTP and IMAP provider. Off in prod; QA turns it on through
+    # MOOSE_EMAIL_SMTPIMAP_ENABLED and MOOSE_EMAIL_SMTPIMAP_ALLOWED_HOSTS (Terraform).
+    enabled: false
   calendar:
     # On for Google (owner decision 2026-11-30, ahead of the acceptance run in
     # docs/acceptance/calendar.md). Microsoft stays off via microsoft.enabled, and invites to

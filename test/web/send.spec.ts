@@ -25,3 +25,28 @@ test("an approved mail is delivered with the approved recipients and subject", a
     { account_id: "acct-sending", from: expect.stringContaining("dana@gmail.example"), to: ["lee@elsewhere.example"], subject: "Quarterly figures" },
   ]);
 });
+
+// The same send, through an SMTP and IMAP account: the approved bytes go out
+// over SMTP submission to the in-process mail server and land in the
+// recipient's mailbox, which the test reads over IMAP.
+test("@smtpimap an approved mail from the SMTP account lands in the recipient's mailbox", async ({ page, stack, request }) => {
+  await stack.signIn();
+  const subject = "Hello from the SMTP account";
+  const res = await request.post("/__fixture/mail", {
+    data: { account: "acct-smtpimap", to: ["bob@qa.test"], subject, body: "Sent over SMTP submission." },
+  });
+  expect(res.ok()).toBe(true);
+  const id = ((await res.json()) as { items: { request_id: string }[] }).items[0].request_id;
+  const inbox = async () => (await request.get("/__fixture/inbox?address=bob@qa.test&subject=Hello")).json();
+  expect(await inbox()).toEqual([]);
+
+  await openApprovals(page);
+  await row(page, new RegExp(subject)).click();
+  await page.getByRole("group", { name: "Decide this request" }).getByRole("button", { name: /^Approve/ }).click();
+  await expect(page.locator(".toast")).toContainText("Approved, waiting for Claude.");
+  expect(await inbox()).toEqual([]);
+
+  const status = await request.post(`/__fixture/send-status?id=${id}`);
+  expect(((await status.json()) as { status: string }).status).toBe("sent");
+  await expect.poll(inbox).toEqual([{ from: "alice@qa.test", subject }]);
+});

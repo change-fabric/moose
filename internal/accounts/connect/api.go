@@ -574,6 +574,9 @@ func (s *Server) shellCSP() string {
 		if err != nil {
 			continue
 		}
+		if s.adapters.isCredential(name) {
+			continue
+		}
 		u, err := url.Parse(ad.OAuthConfig(nil).Endpoint.AuthURL)
 		if err != nil || u.Scheme != "https" || u.Host == "" || seen[u.Host] {
 			continue
