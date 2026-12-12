@@ -37,7 +37,7 @@ module QaInbox
   # [question]) is identified by its whole subject, so two questions stay
   # distinct. A [resend] prefix is ignored. [status] posts need no ack.
   def pending(conner_posts, patrick_posts)
-    acks = patrick_posts.filter_map { |m| m['subject'].to_s[ACK, 1]&.strip&.downcase }
+    acks = patrick_posts.filter_map { |m| m['subject'].to_s[ACK, 1]&.strip&.downcase if m['from'] == 'patrick' }
     conner_posts.filter_map do |m|
       next unless m['from'] == 'conner'
 

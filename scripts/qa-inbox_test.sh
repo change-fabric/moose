@@ -12,7 +12,7 @@ if [ "$out" != "$expect" ]; then
   diff <(echo "$expect") <(echo "$out") >&2 || true
   exit 1
 fi
-echo "qa-inbox pending: ok (acked, status, unkeyed and other-party posts skipped; resend matches its original; acks case-insensitive; two questions stay distinct)"
+echo "qa-inbox pending: ok (acked, status, unkeyed and other-party posts skipped; resend matches its original; acks case-insensitive; two questions stay distinct; acks from other parties ignored)"
 
 # ack posts "ack <key>" with the note to role CONNER as party patrick.
 record=$(mktemp)
