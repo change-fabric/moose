@@ -395,3 +395,29 @@ func TestSMTPIMAPSendReachesTheRecipientsMailbox(t *testing.T) {
 		t.Error("an unknown mailbox was searched")
 	}
 }
+
+func TestAttachmentLinkDownloadsThenExpires(t *testing.T) {
+	f := newServer(t, Options{Providers: "google", Corpus: "small", Enrolled: true})
+	r := call(t, f, http.MethodPost, "/__fixture/attachment", map[string]string{"part_id": "1.2", "filename": "q3 report.txt", "mime": "text/plain", "content": "Q3 revenue 42"})
+	if r.Code != http.StatusOK {
+		t.Fatalf("fetch: %d %s", r.Code, r.Body)
+	}
+	var got struct{ URL, Status, Text string }
+	if err := json.Unmarshal([]byte(r.Body), &got); err != nil || got.Status != "extracted" || !strings.Contains(got.Text, "Q3 revenue") {
+		t.Fatalf("result %+v err %v", got, err)
+	}
+	path := strings.TrimPrefix(got.URL, testOrigin)
+	dl := call(t, f, http.MethodGet, path, nil)
+	if dl.Code != http.StatusOK || dl.Body != "Q3 revenue 42" {
+		t.Fatalf("download: %d %q", dl.Code, dl.Body)
+	}
+	if r := call(t, f, http.MethodPost, "/__fixture/advance?seconds=901", nil); r.Code != http.StatusOK {
+		t.Fatal(r.Body)
+	}
+	if dl := call(t, f, http.MethodGet, path, nil); dl.Code != http.StatusForbidden || !strings.Contains(dl.Body, "expired") {
+		t.Fatalf("expired link: %d %q", dl.Code, dl.Body)
+	}
+	if r := call(t, f, http.MethodPost, "/__fixture/attachment", map[string]string{"filename": "x"}); r.Code != http.StatusBadRequest {
+		t.Fatalf("missing part id: %d", r.Code)
+	}
+}
