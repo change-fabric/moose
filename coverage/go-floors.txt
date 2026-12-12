@@ -9,10 +9,10 @@
 github.com/change-fabric/moose/cmd/moose 0.0
 github.com/change-fabric/moose/cmd/moose-approver 51.6
 github.com/change-fabric/moose/cmd/moose-attach-sweeper 43.1
-github.com/change-fabric/moose/cmd/moose-calendar 53.4
+github.com/change-fabric/moose/cmd/moose-calendar 53.7
 github.com/change-fabric/moose/cmd/moose-drive 0.0
 github.com/change-fabric/moose/cmd/moose-drive-lambda 4.1
-github.com/change-fabric/moose/cmd/moose-email 59.8
+github.com/change-fabric/moose/cmd/moose-email 60.2
 github.com/change-fabric/moose/cmd/moose-migrate-colors 41.1
 github.com/change-fabric/moose/cmd/moose-migrate-request-content 19.7
 github.com/change-fabric/moose/cmd/moose-relay-proxy 15.9
@@ -29,7 +29,7 @@ github.com/change-fabric/moose/internal/accounts/store/dynamo 86.2
 github.com/change-fabric/moose/internal/accounts/store/sqlite 81.9
 github.com/change-fabric/moose/internal/approvalsweep 76.3
 github.com/change-fabric/moose/internal/approver/api 37.8
-github.com/change-fabric/moose/internal/approver/pages 2.4
+github.com/change-fabric/moose/internal/approver/pages 42.9
 github.com/change-fabric/moose/internal/approver/receipt 80.9
 github.com/change-fabric/moose/internal/approver/store 80.6
 github.com/change-fabric/moose/internal/approver/view 78.6
