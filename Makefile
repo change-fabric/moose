@@ -20,7 +20,7 @@ OTHER_CMDS := $(filter-out $(addprefix cmd/,$(SERVER_CMDS) $(SPIKE_CMDS)),$(wild
 GOLANGCI_IMAGE ?= golangci/golangci-lint:v2.15.0
 ALLOWED_LICENSES := MIT,BSD-2-Clause,BSD-3-Clause,Apache-2.0,ISC,MPL-2.0
 
-.PHONY: docs-check build test vet lint license-check test-store clean link-secrets up down logs ps lambda-drive lambda-email lambda-calendar lambda-approver lambda-sweeper approver-enroll a11y-approver relay-proxy tf-validate tf-plan e2e web-install web-typecheck web-test web-test-matrix go-test-providers web-build web-prev web-drift web-size web-licenses webfixture e2e-install e2e-web screens a11y-web sandbox sandbox-down cover cover-update base-floors web-cover web-cover-update
+.PHONY: docs-check build test vet lint license-check test-store clean link-secrets up down logs ps lambda-drive lambda-email lambda-calendar lambda-approver lambda-sweeper approver-enroll a11y-approver relay-proxy tf-validate tf-plan e2e web-install web-typecheck web-test web-test-matrix go-test-providers web-build web-prev web-drift web-size web-licenses webfixture e2e-install e2e-web screens a11y-web sandbox sandbox-down qa-mail-up qa-mail-down qa-mail-test cover cover-update base-floors web-cover web-cover-update
 
 build:
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o dist/ $(addprefix ./,$(OTHER_CMDS))
@@ -315,3 +315,30 @@ sandbox: webfixture
 
 sandbox-down:
 	docker compose -f deploy/sandbox/compose.yaml down -v
+
+# ---- QA mail host: stock Maddy, recipients alice@qa.test and bob@qa.test only ----
+#
+# deploy/qa-mail/compose.yaml is the same file locally, in CI and on the QA EC2
+# host. Local: the containerized Go runner joins the compose network
+# (MOOSE_GO_NETWORK) and dials the service name "maddy"; the test cert has that
+# SAN. CI (GO=go, native runner) dials the loopback-published ports:
+# make qa-mail-test GO=go QAMAIL_ADDR=localhost
+QA_MAIL_COMPOSE := docker compose -f deploy/qa-mail/compose.yaml --profile peer
+export QA_MAIL_TLS_DIR := $(CURDIR)/dist/qa-mail/tls
+export QA_MAIL_ALICE_PASSWORD ?= alice-local-test-only
+export QA_MAIL_BOB_PASSWORD ?= bob-local-test-only
+QAMAIL_ADDR ?= maddy
+QAMAIL_NETWORK ?= qa-mail_qa-mail-net
+
+qa-mail-up:
+	./deploy/qa-mail/dev-tls.sh
+	$(QA_MAIL_COMPOSE) up -d --wait --force-recreate
+	./deploy/qa-mail/seed.sh
+
+qa-mail-down:
+	$(QA_MAIL_COMPOSE) down -v
+
+qa-mail-test: qa-mail-up
+	MOOSE_QAMAIL_ADDR=$(QAMAIL_ADDR) MOOSE_QAMAIL_CA=dist/qa-mail/tls/ca.pem MOOSE_QAMAIL_ALICE_PASSWORD=$(QA_MAIL_ALICE_PASSWORD) MOOSE_QAMAIL_BOB_PASSWORD=$(QA_MAIL_BOB_PASSWORD) \
+	  MOOSE_GO_NETWORK=$(QAMAIL_NETWORK) MOOSE_GO_DOCKER_SOCK=1 \
+	  $(GO) test -count=1 -tags qamail ./test/qamail/

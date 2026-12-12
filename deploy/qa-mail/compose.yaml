@@ -1,0 +1,64 @@
+# QA mail host: stock Maddy with a custom config that accepts mail only for
+# alice@qa.test and bob@qa.test. Same file locally, in CI and on the EC2 host.
+# Image: foxcpp/maddy 0.9.8 multi-arch index (linux/amd64 + linux/arm64
+# verified with `docker buildx imagetools inspect`).
+name: qa-mail
+
+services:
+  maddy:
+    image: foxcpp/maddy:0.9.8@sha256:f2396d08bad7cc3e2ec76422530a6310644ac03d435093991150486a791b08a2
+    container_name: qa-mail-maddy
+    hostname: maddy
+    environment:
+      MADDY_HOSTNAME: ${MADDY_HOSTNAME:-maddy}
+      MADDY_DOMAIN: qa.test
+    volumes:
+      - ./maddy.conf:/data/maddy.conf:ro
+      - ${QA_MAIL_TLS_DIR:?set QA_MAIL_TLS_DIR to a directory with fullchain.pem and privkey.pem}:/data/tls:ro
+      - maddy-data:/data/state
+    ports:
+      - "${QA_MAIL_BIND:-127.0.0.1}:587:587"
+      - "${QA_MAIL_BIND:-127.0.0.1}:993:993"
+    networks: [qa-mail-net]
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /run/maddy
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE, CHOWN, DAC_OVERRIDE, SETUID, SETGID]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 128
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "maddy", "creds", "list"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 3s
+
+  # Test-only: a TCP listener on a second network. TestNoOutboundFromContainer
+  # checks that maddy cannot reach it.
+  peer:
+    profiles: [peer]
+    image: alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
+    container_name: qa-mail-peer
+    command: ["nc", "-lk", "-p", "9000"]
+    networks: [qa-mail-peer-net]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+networks:
+  # No masquerade and no IPv6: published ports answer, but the container cannot
+  # open working outbound connections to the internet.
+  qa-mail-net:
+    driver: bridge
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+  qa-mail-peer-net:
+    driver: bridge
+
+volumes:
+  maddy-data:

@@ -13,6 +13,14 @@ while IFS= read -r v; do
   env_args+=(-e "$v=${!v}")
 done < <(compgen -e | grep '^MOOSE_' || true)
 
+# MOOSE_GO_NETWORK joins a compose network (the qa-mail tests dial the service
+# name); the default is the host network. MOOSE_GO_DOCKER_SOCK=1 mounts the
+# Docker socket for tests that drive containers through the Engine API.
+net_args=(--network "${MOOSE_GO_NETWORK:-host}")
+if [[ -n "${MOOSE_GO_DOCKER_SOCK:-}" ]]; then
+  net_args+=(-v /var/run/docker.sock:/var/run/docker.sock)
+fi
+
 # Keep stdin attached when the caller has one, and add a TTY when both ends are
 # terminals, so interactive tools (the device code prompt of moose-graph-spike)
 # behave as they would on the host.
@@ -28,6 +36,6 @@ exec docker run --rm ${tty_args[@]+"${tty_args[@]}"} \
   -v moose-gobuild:/root/.cache/go-build \
   -w /src \
   -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/src \
-  --network host \
+  "${net_args[@]}" \
   ${env_args[@]+"${env_args[@]}"} \
   "$GO_IMAGE" go "$@"
