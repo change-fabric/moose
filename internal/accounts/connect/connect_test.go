@@ -599,15 +599,15 @@ func TestCallbackRejectsReusedUnknownAndForeignState(t *testing.T) {
 	}
 	// A state started by one session cannot be completed by another owner's.
 	state2, _ := r.startConnect(nil)
-	r.login("conner")
-	r.codes["c3"] = "conner@x.example"
+	r.login("other")
+	r.codes["c3"] = "other@x.example"
 	if res, _ := r.callback(state2, "c3"); res.StatusCode != http.StatusForbidden {
 		t.Fatalf("foreign owner's callback = %d, want 403", res.StatusCode)
 	}
 	if n := len(r.accounts()); n != 1 {
 		t.Fatalf("%d accounts for the first owner, want 1", n)
 	}
-	if other, _ := r.st.ListAccounts(context.Background(), "conner"); len(other) != 0 {
+	if other, _ := r.st.ListAccounts(context.Background(), "other"); len(other) != 0 {
 		t.Fatalf("foreign callback created an account: %+v", other)
 	}
 }
@@ -829,7 +829,7 @@ func TestDisconnectNeedsTheTypedAddress(t *testing.T) {
 
 func TestAnotherOwnersAccountIsNotFound(t *testing.T) {
 	r := newRig(t)
-	other := store.Account{Owner: "conner", ID: store.NewAccountID(), Provider: store.ProviderGoogle, ProviderUID: "c@x.example", Address: "c@x.example",
+	other := store.Account{Owner: "other", ID: store.NewAccountID(), Provider: store.ProviderGoogle, ProviderUID: "c@x.example", Address: "c@x.example",
 		Nickname: "Mine", Status: store.StatusOK, RefreshToken: []byte("sealed")}
 	if err := r.st.CreateAccount(context.Background(), other); err != nil {
 		t.Fatal(err)
@@ -838,7 +838,7 @@ func TestAnotherOwnersAccountIsNotFound(t *testing.T) {
 		res, _ := r.post("/connect/accounts/"+other.ID+"/"+act, url.Values{"confirm": {"Mine"}})
 		r.wantStatus(res, http.StatusNotFound)
 	}
-	if got, _ := r.st.GetAccount(context.Background(), "conner", other.ID); got.Status != store.StatusOK {
+	if got, _ := r.st.GetAccount(context.Background(), "other", other.ID); got.Status != store.StatusOK {
 		t.Fatalf("another owner's account changed: %+v", got)
 	}
 }

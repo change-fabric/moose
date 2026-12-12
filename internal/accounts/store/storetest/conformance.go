@@ -293,7 +293,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		if _, err := s.GetAccount(ctx, "pat", dup.ID); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("account of a rejected nickname was written: %v", err)
 		}
-		other := newAcct("conner", "Work", "c@x.example", 0)
+		other := newAcct("other", "Work", "c@x.example", 0)
 		must(t, s.CreateAccount(ctx, other)) // nicknames are unique per owner
 		for _, bad := range []string{"", "   ", "this nickname is far too long", "tab\there"} {
 			if err := s.CreateAccount(ctx, newAcct("pat", bad, "d@x.example", 2)); !errors.Is(err, store.ErrInvalidNickname) {
@@ -309,7 +309,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 			a.Created = now.Add(time.Duration(i) * time.Minute)
 			must(t, s.CreateAccount(ctx, a))
 		}
-		must(t, s.CreateAccount(ctx, newAcct("conner", "Mine", "m@x.example", 0)))
+		must(t, s.CreateAccount(ctx, newAcct("other", "Mine", "m@x.example", 0)))
 		list, err := s.ListAccounts(ctx, "pat")
 		must(t, err)
 		if len(list) != 3 || list[0].Nickname != "One" || list[2].Nickname != "Three" {
@@ -340,7 +340,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		if _, err := s.FindAccountByAddress(ctx, "pat", "nobody@x.example"); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("unknown address err = %v", err)
 		}
-		if _, err := s.FindAccountByAddress(ctx, "conner", "a@x.example"); !errors.Is(err, store.ErrNotFound) {
+		if _, err := s.FindAccountByAddress(ctx, "other", "a@x.example"); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("another owner's address err = %v", err)
 		}
 	})
@@ -1633,7 +1633,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 				AccountID: "acc_1", Tool: "email_search", Recipients: []string{"a@x.example"}, BodySHA256: "deadbeef", ApprovalID: "ap1",
 			}))
 		}
-		must(t, s.AppendAudit(ctx, store.AuditEvent{At: base, Owner: "conner", RequestID: "other", Tool: "email_search"}))
+		must(t, s.AppendAudit(ctx, store.AuditEvent{At: base, Owner: "other", RequestID: "other", Tool: "email_search"}))
 		got, err := s.ListAudit(ctx, "pat", base.Add(-time.Hour), 100)
 		must(t, err)
 		if len(got) != 5 || got[0].RequestID != "r4" || got[4].RequestID != "r0" {

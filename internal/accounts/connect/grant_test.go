@@ -297,8 +297,8 @@ func TestGrantIsUnavailableWhileCalendarIsOff(t *testing.T) {
 func TestAnotherOwnersAccountCannotBeGranted(t *testing.T) {
 	r := newRig(t)
 	a := r.connectMail("pat@gmail.example")
-	r.login("conner")
-	// Swap the session cookie to conner's.
+	r.login("other")
+	// Swap the session cookie to the other owner's.
 	res, _ := r.post(grantPath(a.ID), nil)
 	if res.StatusCode != http.StatusNotFound {
 		t.Errorf("grant of another owner's account = %d, want 404", res.StatusCode)

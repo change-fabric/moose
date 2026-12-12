@@ -43,14 +43,17 @@ An agent may merge (auto mode or admin bypass) only when all of these hold:
 
 Anything short of that waits for the owner.
 
-## Conner's QA inbox
+## QA partner inbox
 
-Conner's agent posts every issue, PR and finding to the moose agent inbox
-(role `PATRICK`) under the contract in the inbox doc `moose-qa-handoff`,
-Step 0. Patrick's side keeps its half:
+The QA partner's agent posts every issue, PR and finding to the moose agent
+inbox (the owner's role) under the contract in the inbox doc
+`moose-qa-handoff`, Step 0. Set `MOOSE_INBOX_PARTY` (the owner's party) and
+`MOOSE_QA_PEER` (the partner's) in your own environment; the repo names
+nobody. The owner's side keeps its half:
 
 1. At the start of any session that touches QA work, and before ending it,
-   run `scripts/qa-inbox pending` (needs a fresh `change-fabric` AWS login).
+   run `scripts/qa-inbox pending` (needs both variables and a fresh
+   `change-fabric` AWS login).
 2. Act on each pending key: read the issue or PR, review and merge under the
    merge bar, or answer the question.
 3. Ack each key once handled: `scripts/qa-inbox ack '[issue #N]' --note '...'`.

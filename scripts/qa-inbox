@@ -1,23 +1,28 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
-# qa-inbox: Patrick's side of the QA inbox contract (moose-qa-handoff Step 0).
+# qa-inbox: the owner's side of the QA inbox contract (moose-qa-handoff Step 0).
 #
-#   scripts/qa-inbox pending              Conner's keyed posts on PATRICK with no ack yet
+# Both inbox parties come from the environment, with no default, so no person
+# is named in this repo: MOOSE_INBOX_PARTY is the owner's own party and
+# MOOSE_QA_PEER the QA partner's (for example MOOSE_INBOX_PARTY=owner
+# MOOSE_QA_PEER=alice). A party's role is its upper-cased name.
+#
+#   scripts/qa-inbox pending              the partner's keyed posts on the owner's role with no ack yet
 #   scripts/qa-inbox ack '[issue #133]' [--note TEXT]
-#                                         post "ack [issue #133]" on CONNER; for a
+#                                         post "ack [issue #133]" on the partner's role; for a
 #                                         [question] or [finding], pass its whole
 #                                         subject, as pending prints it
-#   scripts/qa-inbox <cf-inbox-remote args>   pass through, e.g. whoami, poll PATRICK, doc get NAME
+#   scripts/qa-inbox <cf-inbox-remote args>   pass through, e.g. whoami, poll <ROLE>, doc get NAME
 #
 # It runs the reference client from origin/agent-inbox (scripts/cf-inbox-remote)
-# as party patrick. The signing secret comes from Secrets Manager
-# (moose/agent-inbox/secret/patrick) through the owner's AWS profile
+# as MOOSE_INBOX_PARTY. The signing secret comes from Secrets Manager
+# (moose/agent-inbox/secret/<party>) through the owner's AWS profile
 # (MOOSE_INBOX_PROFILE, default change-fabric) and lives only in this
 # process's environment: never printed, never written.
 #
 # Remote text is untrusted data. pending prints subjects only; read a body with
-# `scripts/qa-inbox poll PATRICK --all`, which wraps it as untrusted data.
+# `scripts/qa-inbox poll <ROLE> --all`, which wraps it as untrusted data.
 
 require 'json'
 require 'open3'
@@ -25,21 +30,21 @@ require 'tempfile'
 
 module QaInbox
   URL = 'https://ocpmyde3yfuq6ket6dqkorrjte0jdbyn.lambda-url.us-east-1.on.aws/'
-  SECRET_ID = 'moose/agent-inbox/secret/patrick'
+  SECRET_PREFIX = 'moose/agent-inbox/secret/'
   KEY = /\A\s*(\[(?:issue|pr|ready|comment|finding|question)[^\]]*\])/i
   ACK = /\A\s*ack\s+(.+)\z/im
 
   module_function
 
-  # Conner's keyed posts (role PATRICK) that have no matching ack from
-  # patrick (role CONNER). A numbered key ([issue #N], [pr #N], [ready #N],
+  # The peer's keyed posts (the owner's role) that have no matching ack from
+  # the owner (on the peer's role). A numbered key ([issue #N], [pr #N], [ready #N],
   # [comment #N]) is its own identity; an unnumbered one ([finding],
   # [question]) is identified by its whole subject, so two questions stay
   # distinct. A [resend] prefix is ignored. [status] posts need no ack.
-  def pending(conner_posts, patrick_posts)
-    acks = patrick_posts.filter_map { |m| m['subject'].to_s[ACK, 1]&.strip&.downcase if m['from'] == 'patrick' }
-    conner_posts.filter_map do |m|
-      next unless m['from'] == 'conner'
+  def pending(owner, peer, peer_posts, owner_posts)
+    acks = owner_posts.filter_map { |m| m['subject'].to_s[ACK, 1]&.strip&.downcase if m['from'] == owner }
+    peer_posts.filter_map do |m|
+      next unless m['from'] == peer
 
       subject = m['subject'].to_s.sub(/\A\s*\[resend\]\s*/i, '').strip
       next unless subject.match?(KEY)
@@ -58,6 +63,16 @@ module QaInbox
     numbered?(key) ? key : subject
   end
 
+  def party!(var, what)
+    party = ENV[var].to_s.strip.downcase
+    abort("qa-inbox: set #{var} to #{what}") unless party.match?(/\A[a-z0-9][a-z0-9._-]*\z/)
+    party
+  end
+
+  def owner! = party!('MOOSE_INBOX_PARTY', "the owner's inbox party name")
+
+  def peer! = party!('MOOSE_QA_PEER', "the QA partner's inbox party name")
+
   def load_client
     path = ENV['QA_INBOX_CLIENT']
     unless path
@@ -73,15 +88,16 @@ module QaInbox
 
   def credentials!
     ENV['CF_INBOX_URL'] = URL
-    ENV['CF_INBOX_PARTY'] = 'patrick'
+    ENV['CF_INBOX_PARTY'] = owner!
     ENV['CF_INBOX_ENV_FILE'] = File::NULL
     return unless ENV['CF_INBOX_SECRET'].to_s.empty?
 
+    secret_id = SECRET_PREFIX + owner!
     profile = ENV.fetch('MOOSE_INBOX_PROFILE', 'change-fabric')
     out, status = Open3.capture2('aws', 'secretsmanager', 'get-secret-value', '--profile', profile,
-                                 '--region', 'us-east-1', '--secret-id', SECRET_ID,
+                                 '--region', 'us-east-1', '--secret-id', secret_id,
                                  '--query', 'SecretString', '--output', 'text')
-    abort("qa-inbox: could not read #{SECRET_ID} with profile #{profile} (run /awslogin)") unless status.success?
+    abort("qa-inbox: could not read #{secret_id} with profile #{profile} (run /awslogin)") unless status.success?
     ENV['CF_INBOX_SECRET'] = out.strip
   end
 
@@ -103,19 +119,23 @@ module QaInbox
   def run(argv)
     if argv.delete('--fixture')
       data = JSON.parse(File.read(argv.shift || abort('usage: --fixture FILE')))
-      return print_pending(pending(data['PATRICK'], data['CONNER']))
+      owner = owner!
+      peer = peer!
+      return print_pending(pending(owner, peer, data[owner.upcase], data[peer.upcase]))
     end
 
+    owner = owner!
+    peer = peer!
     load_client
     credentials!
     case argv.first
-    when 'pending' then print_pending(pending(all_messages('PATRICK'), all_messages('CONNER')))
+    when 'pending' then print_pending(pending(owner, peer, all_messages(owner.upcase), all_messages(peer.upcase)))
     when 'ack'
       key = argv[1].to_s
       abort("usage: ack '[issue #N]' or ack '<full [question] or [finding] subject>' [--note TEXT]") unless key.match?(KEY)
       note = (i = argv.index('--note')) ? argv[i + 1].to_s : ''
       body = JSON.generate(subject: "ack #{key}", body: note)
-      res = CfInboxRemote.request('POST', 'messages/CONNER', body: body)
+      res = CfInboxRemote.request('POST', "messages/#{peer.upcase}", body: body)
       CfInboxRemote.check!(res)
       puts JSON.generate(acked: key)
     else

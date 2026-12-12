@@ -2,6 +2,7 @@
 # Fixture test for scripts/qa-inbox pending: no network, no AWS.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+export MOOSE_INBOX_PARTY=owner MOOSE_QA_PEER=partner
 out=$(ruby scripts/qa-inbox --fixture scripts/testdata/qa-inbox/mixed.json)
 expect='{"pending":3}
 {"key":"[pr #147]","subject":"[pr #147] Open Gmail attachments by part id","created":"t2","cursor":"c2"}
@@ -14,12 +15,12 @@ if [ "$out" != "$expect" ]; then
 fi
 echo "qa-inbox pending: ok (acked, status, unkeyed and other-party posts skipped; resend matches its original; acks case-insensitive; two questions stay distinct; acks from other parties ignored)"
 
-# ack posts "ack <key>" with the note to role CONNER as party patrick.
+# ack posts "ack <key>" with the note to the peer's role as the owner party.
 record=$(mktemp)
 QA_INBOX_CLIENT=scripts/testdata/qa-inbox/stub-client.rb QA_INBOX_RECORD="$record" CF_INBOX_SECRET=test-only \
   ruby scripts/qa-inbox ack '[issue #133]' --note 'merged in #147' >/dev/null
 got=$(cat "$record"); rm -f "$record"
-want='{"method":"POST","path":"messages/CONNER","body":{"subject":"ack [issue #133]","body":"merged in #147"},"party":"patrick"}'
+want='{"method":"POST","path":"messages/PARTNER","body":{"subject":"ack [issue #133]","body":"merged in #147"},"party":"owner"}'
 if [ "$got" != "$want" ]; then
   echo "qa-inbox ack: unexpected request: $got" >&2
   exit 1
@@ -30,4 +31,13 @@ if QA_INBOX_CLIENT=scripts/testdata/qa-inbox/stub-client.rb QA_INBOX_RECORD=/dev
   echo "qa-inbox ack: accepted an unbracketed key" >&2
   exit 1
 fi
-echo "qa-inbox ack: ok (posts ack [key] with note to CONNER as patrick; rejects unbracketed keys)"
+echo "qa-inbox ack: ok (posts ack [key] with note to the peer's role as the owner; rejects unbracketed keys)"
+
+# no defaults: without either party the script refuses, so no one is named in the repo.
+for var in MOOSE_QA_PEER MOOSE_INBOX_PARTY; do
+  if env -u "$var" ruby scripts/qa-inbox --fixture scripts/testdata/qa-inbox/mixed.json 2>/dev/null; then
+    echo "qa-inbox: ran without $var" >&2
+    exit 1
+  fi
+done
+echo "qa-inbox parties: ok (refuses without MOOSE_INBOX_PARTY or MOOSE_QA_PEER)"

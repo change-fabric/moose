@@ -101,7 +101,7 @@ func TestOpenRefusesAnotherOwnerOrAccount(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, other := range []envelope.Context{
-				{Owner: "conner", AccountID: ec.AccountID},
+				{Owner: "other", AccountID: ec.AccountID},
 				{Owner: ec.Owner, AccountID: "acc_bbbb"},
 			} {
 				if got, err := s.Open(ctx, blob, other); err == nil {

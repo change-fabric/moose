@@ -9,8 +9,8 @@
 // environment as moose-email (MOOSE_STORE and friends); the owners to migrate
 // are named with --owner, repeatable, because the store has no owner listing.
 //
-//	moose-migrate-colors --owner patrick --dry-run
-//	moose-migrate-colors --owner patrick
+//	moose-migrate-colors --owner <owner> --dry-run
+//	moose-migrate-colors --owner <owner>
 package main
 
 import (
