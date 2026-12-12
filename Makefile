@@ -20,7 +20,7 @@ OTHER_CMDS := $(filter-out $(addprefix cmd/,$(SERVER_CMDS) $(SPIKE_CMDS)),$(wild
 GOLANGCI_IMAGE ?= golangci/golangci-lint:v2.15.0
 ALLOWED_LICENSES := MIT,BSD-2-Clause,BSD-3-Clause,Apache-2.0,ISC,MPL-2.0
 
-.PHONY: docs-check qa-inbox-test build test vet lint license-check test-store clean link-secrets up down logs ps lambda-drive lambda-email lambda-calendar lambda-approver lambda-sweeper approver-enroll a11y-approver relay-proxy tf-validate tf-plan e2e web-install web-typecheck web-test web-test-matrix go-test-providers web-build web-prev web-drift web-size web-licenses webfixture e2e-install e2e-web screens a11y-web sandbox sandbox-down qa-mail-up qa-mail-down qa-mail-test cover cover-update base-floors web-cover web-cover-update
+.PHONY: docs-check qa-inbox-test build test vet lint license-check test-store clean link-secrets up down logs ps lambda-drive lambda-email lambda-calendar lambda-approver lambda-sweeper approver-enroll a11y-approver relay-proxy tf-validate tf-plan e2e web-install web-typecheck web-test web-test-matrix go-test-providers web-build web-prev web-drift web-size web-licenses webfixture e2e-install e2e-web screens a11y-web sandbox sandbox-down qa-mail-up qa-mail-down qa-mail-test qa-mail-host-test qa-mail-start qa-mail-stop qa-mail-status cover cover-update base-floors web-cover web-cover-update
 
 build:
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o dist/ $(addprefix ./,$(OTHER_CMDS))
@@ -350,3 +350,23 @@ QAMAIL_ENV = MOOSE_QAMAIL_ADDR=$(QAMAIL_ADDR) MOOSE_QAMAIL_CA=dist/qa-mail/tls/c
 qa-mail-test: qa-mail-up
 	$(QAMAIL_ENV) $(GO) test -count=1 -tags qamail ./test/qamail/
 	$(QAMAIL_ENV) $(GO) test -count=1 -tags qamail ./internal/email/smtpimap/
+
+# QA mail host lifecycle (scripts/qa-mail). The host tests need no AWS: idle
+# logic, reconcile digest handling and the heartbeat run in a pinned alpine
+# container with stubs. start, stop and status talk to the QA account through
+# scripts/aws.
+QA_MAIL_TEST_IMAGE := alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
+export QA_ENV_DIR ?= deploy/terraform/email
+
+qa-mail-host-test:
+	docker run --rm -v "$(CURDIR):/src:ro" -w /src $(QA_MAIL_TEST_IMAGE) sh -c \
+	  'apk add -q --no-cache bash >/dev/null && sh deploy/qa-mail/host/idle_test.sh && sh deploy/qa-mail/host/reconcile_test.sh && bash scripts/qa-mail_heartbeat_test.sh'
+
+qa-mail-start:
+	./scripts/qa-mail start
+
+qa-mail-stop:
+	./scripts/qa-mail stop
+
+qa-mail-status:
+	./scripts/qa-mail status

@@ -63,6 +63,16 @@ jobs:
         if: always()
         run: make qa-mail-down
 
+  qa-mail-host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: QA mail host lifecycle (idle stop, reconcile digest, heartbeat)
+        run: make qa-mail-host-test && bash -n scripts/qa-mail
+
   a11y:
     runs-on: ubuntu-latest
     timeout-minutes: 15
