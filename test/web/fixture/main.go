@@ -22,6 +22,7 @@
 //	oauth/next?provider=&address=&deny=  who the fake provider signs in as next, or that it declines
 //	mail                                 draft a message (JSON account, to, subject, body) and request its send
 //	send-status?id=                      run the status call that dispatches an approved send
+//	attachment                           fetch an attachment by part id (JSON part_id, filename, mime, content); GET attachment/download/{id} is its link, 403 once expired
 //	GET sent                             what the fake mailboxes delivered (JSON)
 //	GET inbox?address=&subject=          a mailbox of the in-process mail server (google,smtpimap only)
 //	GET oauth/{provider}/authorize, POST oauth/{provider}/token: the fake provider the connect flow uses
@@ -44,6 +45,7 @@ import (
 
 	estore "github.com/change-fabric/moose/internal/accounts/store"
 	"github.com/change-fabric/moose/internal/approver/api"
+	"github.com/change-fabric/moose/internal/email/attach/attachtest"
 )
 
 // Server holds the current stack and swaps it on reset.
@@ -53,6 +55,8 @@ type Server struct {
 	origin string
 	commit string
 	mu     sync.RWMutex
+	attMu  sync.Mutex
+	att    *attachtest.Mem
 	cur    *stack
 }
 
@@ -103,6 +107,7 @@ func (f *Server) Handler() http.Handler {
 	})
 	f.oauth.routes(mux)
 	f.sendRoutes(mux)
+	f.attachRoutes(mux)
 	mux.HandleFunc("GET /__fixture/info", func(w http.ResponseWriter, _ *http.Request) { f.writeInfo(w) })
 	mux.HandleFunc("GET /__fixture/session", func(w http.ResponseWriter, r *http.Request) {
 		s := f.stack()
