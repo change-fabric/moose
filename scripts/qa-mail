@@ -47,11 +47,14 @@ secret_arn() { tf_out SECRET_ARN qa_mail_secret_arn; }
 # Returns nonzero on failure so callers choose: start dies, heartbeat retries,
 # stop still stops the instance.
 ssm_run() {
-  local id="$1" cmd="$2" dir="dist/qa-mail" cid status
+  local id="$1" cmd="$2" dir="dist/qa-mail" cid status payload
   mkdir -p "$dir"
-  ruby -rjson -e 'puts JSON.generate({"commands" => [ARGV[0]]})' "$cmd" > "$dir/ssm.json"
+  # One payload file per call: the heartbeat runs beside start, status and stop.
+  payload="$(mktemp "$dir/ssm.XXXXXX")"
+  ruby -rjson -e 'puts JSON.generate({"commands" => [ARGV[0]]})' "$cmd" > "$payload"
   cid="$(aws_ ssm send-command --instance-ids "$id" --document-name AWS-RunShellScript \
-    --parameters "file://$dir/ssm.json" --query Command.CommandId --output text | tr -d '\r')"
+    --parameters "file://$payload" --query Command.CommandId --output text | tr -d '\r')"
+  rm -f "$payload"
   local i=0
   while :; do
     status="$(aws_ ssm get-command-invocation --command-id "$cid" --instance-id "$id" --query Status --output text 2>/dev/null | tr -d '\r' || true)"
