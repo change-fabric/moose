@@ -236,3 +236,43 @@ resource "aws_sns_topic_policy" "alerts" {
   arn    = aws_sns_topic.alerts.arn
   policy = data.aws_iam_policy_document.alerts_topic[0].json
 }
+
+# QA mail host alarms (resources in qa_mail.tf).
+resource "aws_cloudwatch_metric_alarm" "qa_mail_status" {
+  count               = var.qa_mail_enabled ? 1 : 0
+  alarm_name          = "${local.qa_mail_name}-status-check"
+  alarm_description   = "The QA mail host failed an EC2 status check."
+  namespace           = "AWS/EC2"
+  metric_name         = "StatusCheckFailed"
+  dimensions          = { InstanceId = aws_instance.qa_mail[0].id }
+  statistic           = "Maximum"
+  period              = 300
+  evaluation_periods  = 2
+  threshold           = 0
+  comparison_operator = "GreaterThanThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
+}
+
+# The host publishes CPUUtilization only while it runs. Twelve straight hourly
+# periods that each have any data mean it ran 12 hours without stopping, which
+# the 30 minute idle stop should make impossible. This does not depend on how
+# many samples each published point aggregates.
+resource "aws_cloudwatch_metric_alarm" "qa_mail_runtime" {
+  count               = var.qa_mail_enabled ? 1 : 0
+  alarm_name          = "${local.qa_mail_name}-runtime"
+  alarm_description   = "The QA mail host ran 12 hours without stopping; the idle stop is not working or a session never ended."
+  namespace           = "AWS/EC2"
+  metric_name         = "CPUUtilization"
+  dimensions          = { InstanceId = aws_instance.qa_mail[0].id }
+  statistic           = "SampleCount"
+  period              = 3600
+  evaluation_periods  = 12
+  datapoints_to_alarm = 12
+  threshold           = 0
+  comparison_operator = "GreaterThanThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
+}

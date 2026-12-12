@@ -100,3 +100,18 @@ output "env" {
   description = "Environment name of this deployment."
   value       = var.env
 }
+
+output "qa_mail_instance_id" {
+  description = "Instance id of the QA mail host (null unless qa_mail_enabled)."
+  value       = one(aws_instance.qa_mail[*].id)
+}
+
+output "qa_mail_hostname" {
+  description = "Name the QA mail host publishes on boot (null unless qa_mail_enabled)."
+  value       = var.qa_mail_enabled ? local.qa_mail_host : null
+}
+
+output "qa_mail_secret_arn" {
+  description = "Container for the QA mailbox passwords (null unless qa_mail_enabled)."
+  value       = one(aws_secretsmanager_secret.qa_mail[*].arn)
+}
