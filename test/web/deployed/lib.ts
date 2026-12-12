@@ -85,8 +85,12 @@ export async function enableSend(req: APIRequestContext, page: Page, address: st
   const first = await ask();
   if (first.send_enabled) return;
   await page.goto(first.approval_url ?? first.watch_url ?? "");
-  await page.getByRole("button", { name: /^Approve/ }).click();
-  await page.getByText(/Approved/).first().waitFor({ timeout: 15_000 });
-  const done = await ask();
-  if (!done.send_enabled) throw new Error(`sending is still off for ${address}: ${done.status}`);
+  await page.getByRole("button", { name: /^(Approve|Enable sending)/ }).click();
+  const end = Date.now() + 30_000;
+  for (;;) {
+    const done = await ask();
+    if (done.send_enabled) return;
+    if (Date.now() > end) throw new Error(`sending is still off for ${address}: ${done.status}`);
+    await new Promise((r) => setTimeout(r, 1_500));
+  }
 }
