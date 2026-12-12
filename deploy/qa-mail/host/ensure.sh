@@ -8,7 +8,20 @@ arn="$1"; host="$2"
 tls=/var/lib/qa-mail/tls
 umask 077
 
-existing="$(aws secretsmanager get-secret-value --secret-id "$arn" --query SecretString --output text 2>/dev/null || true)"
+# Only "the secret has no value yet" means first boot. Any other read failure
+# (throttling, a network blip, a permissions error) stops here instead of
+# overwriting credentials that already exist.
+err="$(mktemp)"
+if existing="$(aws secretsmanager get-secret-value --secret-id "$arn" --query SecretString --output text 2>"$err")"; then
+  rc=0
+else
+  rc=$?
+fi
+if [ "$rc" != 0 ]; then
+  grep -q ResourceNotFoundException "$err" || { cat "$err" >&2; rm -f "$err"; echo "ensure: could not read the qa-mail secret" >&2; exit 1; }
+  existing=""
+fi
+rm -f "$err"
 if [ -z "$existing" ] || [ "$existing" = None ]; then
   tmp="$(mktemp)"
   trap 'rm -f "$tmp"' EXIT
