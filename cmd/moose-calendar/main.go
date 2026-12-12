@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/aws/aws-lambda-go/events"
 	"github.com/aws/aws-lambda-go/lambda"
 	"github.com/awslabs/aws-lambda-go-api-proxy/httpadapter"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -67,13 +68,18 @@ func run(log *slog.Logger) error {
 	defer w.store.Close()
 	h := newHandler(version, w.protect, registerTools(w, cfg))
 	if os.Getenv("AWS_LAMBDA_RUNTIME_API") != "" {
-		lambda.Start(httpadapter.NewV2(h).ProxyWithContext)
+		lambda.Start(lambdaHandler(h))
 		return nil
 	}
 	if cfg.Listen == "" {
 		return errors.New("set MOOSE_LISTEN to serve outside Lambda")
 	}
 	return serve(log, cfg.Listen, h)
+}
+
+// lambdaHandler adapts the HTTP handler to API Gateway v2 events.
+func lambdaHandler(h http.Handler) func(context.Context, events.APIGatewayV2HTTPRequest) (events.APIGatewayV2HTTPResponse, error) {
+	return httpadapter.NewV2(h).ProxyWithContext
 }
 
 // registerTools adds the calendar tools. Without a public origin (local
