@@ -1,5 +1,5 @@
 {
-  "PATRICK": [
+  "OWNER": [
     {
       "from": "partner",
       "subject": "[issue #133] Gmail attachments not_found",
@@ -63,19 +63,19 @@
   ],
   "PARTNER": [
     {
-      "from": "patrick",
+      "from": "owner",
       "subject": "ack [issue #133]",
       "created": "t7",
       "cursor": "c7"
     },
     {
-      "from": "patrick",
+      "from": "owner",
       "subject": "ack [issue #136] lowercase match",
       "created": "t8",
       "cursor": "c8"
     },
     {
-      "from": "patrick",
+      "from": "owner",
       "subject": "ack [question] Keep the stack running?",
       "created": "t12",
       "cursor": "c12"

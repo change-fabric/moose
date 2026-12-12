@@ -46,13 +46,13 @@ Anything short of that waits for the owner.
 ## QA partner inbox
 
 The QA partner's agent posts every issue, PR and finding to the moose agent
-inbox (role `PATRICK`) under the contract in the inbox doc
-`moose-qa-handoff`, Step 0. Set `MOOSE_QA_PEER` to the partner's inbox party
-name in your own environment; the repo names nobody. The owner's side keeps
-its half:
+inbox (the owner's role) under the contract in the inbox doc
+`moose-qa-handoff`, Step 0. Set `MOOSE_INBOX_PARTY` (the owner's party) and
+`MOOSE_QA_PEER` (the partner's) in your own environment; the repo names
+nobody. The owner's side keeps its half:
 
 1. At the start of any session that touches QA work, and before ending it,
-   run `scripts/qa-inbox pending` (needs `MOOSE_QA_PEER` and a fresh
+   run `scripts/qa-inbox pending` (needs both variables and a fresh
    `change-fabric` AWS login).
 2. Act on each pending key: read the issue or PR, review and merge under the
    merge bar, or answer the question.
