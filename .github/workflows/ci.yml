@@ -143,6 +143,9 @@ jobs:
             test/web/test-results
           if-no-files-found: ignore
           retention-days: 14
+      - name: Deployed project compiles and lists
+        if: ${{ matrix.browser == 'chromium' }}
+        run: MOOSE_E2E_BASE_URL=https://example.invalid ./scripts/playwright npx playwright test --list --project chromium-deployed
       - name: Screenshot matrix
         if: ${{ !cancelled() }}
         run: make screens E2E_PROJECTS="${{ matrix.browser }}-google ${{ matrix.browser }}-microsoft"
