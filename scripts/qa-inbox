@@ -53,7 +53,6 @@ module QaInbox
 
   def numbered?(key) = key.match?(/\A\[[a-z]+ #\d+\]\z/i)
 
-  # The ack identity of a subject: the numbered key, else the whole subject.
   def identity(subject)
     key = subject[KEY, 1]
     numbered?(key) ? key : subject
@@ -102,7 +101,7 @@ module QaInbox
   end
 
   def run(argv)
-    if (fixture = argv.delete('--fixture'))
+    if argv.delete('--fixture')
       data = JSON.parse(File.read(argv.shift || abort('usage: --fixture FILE')))
       return print_pending(pending(data['PATRICK'], data['CONNER']))
     end
@@ -130,5 +129,4 @@ module QaInbox
   end
 end
 
-require 'set'
 QaInbox.run(ARGV.dup) if $PROGRAM_NAME == __FILE__
