@@ -2,10 +2,12 @@
 aws_profile          = "REPLACE-with-your-profile"
 env                  = "prod"
 region               = "us-east-1"
-domain_name          = "moose.changefabric.org"
-route53_zone_id      = "Z08930502G3I2NZWQ3V7K"
+# Any hostname in a Route53 zone you control. A convention, not a requirement: moose.<your domain>
+# for production and moose.staging.<your domain> for staging or QA (see qa.tfvars.example).
+domain_name          = "moose.example.com"
+route53_zone_id      = "REPLACE-with-the-zone-id-for-your-domain"
 owner                = "REPLACE-with-the-owner-id"
-github_repository_id = "1428537494" # gh api repos/change-fabric/moose --jq .id
+github_repository_id = "REPLACE" # gh api repos/<owner>/<repo> --jq .id
 budget_emails        = ["you@example.com"]
 budget_limit_usd     = 25
 

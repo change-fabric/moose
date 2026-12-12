@@ -8,7 +8,7 @@
 set -euo pipefail
 exec > >(tee -a /var/log/qa-mail-firstboot.log) 2>&1
 
-HOST="qa-mail.${domain_name}"
+HOST="${qa_mail_host}"
 ZONE_ID="${zone_id}"
 REGION="${region}"
 IDLE_MINUTES="${idle_minutes}"

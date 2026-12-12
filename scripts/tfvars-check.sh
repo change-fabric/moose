@@ -14,6 +14,11 @@ rc=0
 for f in prod qa; do
   file="$root/env/$f.tfvars.example"
   [[ -f "$file" ]] || { echo "missing $file" >&2; rc=1; continue; }
+  # Examples are copied by every deployer: no project's own domain belongs in them.
+  if grep -q -i 'changefabric\.org' "$file"; then
+    echo "$file: names changefabric.org; use example.com placeholders" >&2
+    rc=1
+  fi
   for v in $required; do
     if ! grep -Eq "^[[:space:]]*$v[[:space:]]*=" "$file"; then
       echo "$file: required variable $v is not set" >&2

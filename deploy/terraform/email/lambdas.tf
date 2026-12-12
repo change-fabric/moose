@@ -69,7 +69,7 @@ module "email" {
     # The SMTP and IMAP provider is on only where the QA mail host exists, and
     # may connect only to that host.
     MOOSE_EMAIL_SMTPIMAP_ENABLED       = tostring(var.qa_mail_enabled)
-    MOOSE_EMAIL_SMTPIMAP_ALLOWED_HOSTS = var.qa_mail_enabled ? "qa-mail.${var.domain_name}" : ""
+    MOOSE_EMAIL_SMTPIMAP_ALLOWED_HOSTS = var.qa_mail_enabled ? local.qa_mail_host : ""
     },
     var.microsoft_client_id == "" ? {} : { MOOSE_MICROSOFT_CLIENT_ID = var.microsoft_client_id },
   )
