@@ -1,11 +1,15 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
-# qa-inbox: Patrick's side of the QA inbox contract (moose-qa-handoff Step 0).
+# qa-inbox: the owner's side of the QA inbox contract (moose-qa-handoff Step 0).
 #
-#   scripts/qa-inbox pending              Conner's keyed posts on PATRICK with no ack yet
+# The QA partner's inbox party name comes from MOOSE_QA_PEER (for example
+# MOOSE_QA_PEER=alice). There is no default, so no person is named in this
+# repo. The partner's role is the upper-cased party name.
+#
+#   scripts/qa-inbox pending              the partner's keyed posts on PATRICK with no ack yet
 #   scripts/qa-inbox ack '[issue #133]' [--note TEXT]
-#                                         post "ack [issue #133]" on CONNER; for a
+#                                         post "ack [issue #133]" on the partner's role; for a
 #                                         [question] or [finding], pass its whole
 #                                         subject, as pending prints it
 #   scripts/qa-inbox <cf-inbox-remote args>   pass through, e.g. whoami, poll PATRICK, doc get NAME
@@ -31,15 +35,15 @@ module QaInbox
 
   module_function
 
-  # Conner's keyed posts (role PATRICK) that have no matching ack from
-  # patrick (role CONNER). A numbered key ([issue #N], [pr #N], [ready #N],
+  # The peer's keyed posts (role PATRICK) that have no matching ack from
+  # patrick (the peer's role). A numbered key ([issue #N], [pr #N], [ready #N],
   # [comment #N]) is its own identity; an unnumbered one ([finding],
   # [question]) is identified by its whole subject, so two questions stay
   # distinct. A [resend] prefix is ignored. [status] posts need no ack.
-  def pending(conner_posts, patrick_posts)
+  def pending(peer, peer_posts, patrick_posts)
     acks = patrick_posts.filter_map { |m| m['subject'].to_s[ACK, 1]&.strip&.downcase if m['from'] == 'patrick' }
-    conner_posts.filter_map do |m|
-      next unless m['from'] == 'conner'
+    peer_posts.filter_map do |m|
+      next unless m['from'] == peer
 
       subject = m['subject'].to_s.sub(/\A\s*\[resend\]\s*/i, '').strip
       next unless subject.match?(KEY)
@@ -56,6 +60,12 @@ module QaInbox
   def identity(subject)
     key = subject[KEY, 1]
     numbered?(key) ? key : subject
+  end
+
+  def peer!
+    peer = ENV['MOOSE_QA_PEER'].to_s.strip.downcase
+    abort('qa-inbox: set MOOSE_QA_PEER to the QA partner\'s inbox party name') unless peer.match?(/\A[a-z0-9][a-z0-9._-]*\z/)
+    peer
   end
 
   def load_client
@@ -103,19 +113,21 @@ module QaInbox
   def run(argv)
     if argv.delete('--fixture')
       data = JSON.parse(File.read(argv.shift || abort('usage: --fixture FILE')))
-      return print_pending(pending(data['PATRICK'], data['CONNER']))
+      peer = peer!
+      return print_pending(pending(peer, data['PATRICK'], data[peer.upcase]))
     end
 
+    peer = peer!
     load_client
     credentials!
     case argv.first
-    when 'pending' then print_pending(pending(all_messages('PATRICK'), all_messages('CONNER')))
+    when 'pending' then print_pending(pending(peer, all_messages('PATRICK'), all_messages(peer.upcase)))
     when 'ack'
       key = argv[1].to_s
       abort("usage: ack '[issue #N]' or ack '<full [question] or [finding] subject>' [--note TEXT]") unless key.match?(KEY)
       note = (i = argv.index('--note')) ? argv[i + 1].to_s : ''
       body = JSON.generate(subject: "ack #{key}", body: note)
-      res = CfInboxRemote.request('POST', 'messages/CONNER', body: body)
+      res = CfInboxRemote.request('POST', "messages/#{peer.upcase}", body: body)
       CfInboxRemote.check!(res)
       puts JSON.generate(acked: key)
     else

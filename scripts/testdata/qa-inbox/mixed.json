@@ -1,67 +1,67 @@
 {
   "PATRICK": [
     {
-      "from": "conner",
+      "from": "partner",
       "subject": "[issue #133] Gmail attachments not_found",
       "created": "t1",
       "cursor": "c1"
     },
     {
-      "from": "conner",
+      "from": "partner",
       "subject": "[pr #147] Open Gmail attachments by part id",
       "created": "t2",
       "cursor": "c2"
     },
     {
-      "from": "conner",
+      "from": "partner",
       "subject": "[status] on duty 8cc4b59",
       "created": "t3",
       "cursor": "c3"
     },
     {
-      "from": "conner",
-      "subject": "hello from Conner's agent",
+      "from": "partner",
+      "subject": "hello from the partner's agent",
       "created": "t0",
       "cursor": "c0"
     },
     {
       "from": "dryrun",
-      "subject": "[issue #66] not Conner",
+      "subject": "[issue #66] not the partner",
       "created": "t4",
       "cursor": "c4"
     },
     {
-      "from": "conner",
+      "from": "partner",
       "subject": "[resend] [question] Disconnect: hide or keep?",
       "created": "t5",
       "cursor": "c5"
     },
     {
-      "from": "conner",
+      "from": "partner",
       "subject": "[Issue #136] Replies start a new thread",
       "created": "t6",
       "cursor": "c6"
     },
     {
-      "from": "conner",
+      "from": "partner",
       "subject": "[question] Keep the stack running?",
       "created": "t9",
       "cursor": "c9"
     },
     {
-      "from": "conner",
+      "from": "partner",
       "subject": "[question] Which region for QA?",
       "created": "t10",
       "cursor": "c10"
     },
     {
-      "from": "conner",
+      "from": "partner",
       "subject": "[resend] [issue #133] Gmail attachments not_found",
       "created": "t11",
       "cursor": "c11"
     }
   ],
-  "CONNER": [
+  "PARTNER": [
     {
       "from": "patrick",
       "subject": "ack [issue #133]",
