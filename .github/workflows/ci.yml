@@ -25,6 +25,8 @@ jobs:
           go-version-file: go.mod
       - name: Docs check
         run: make docs-check
+      - name: QA inbox contract
+        run: make qa-inbox-test
       - name: Build
         run: go build ./...
       - name: Vet

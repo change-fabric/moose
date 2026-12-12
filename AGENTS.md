@@ -42,3 +42,18 @@ An agent may merge (auto mode or admin bypass) only when all of these hold:
 5. The PR title and body went through `cf:roast` with no P0 or P1 left.
 
 Anything short of that waits for the owner.
+
+## Conner's QA inbox
+
+Conner's agent posts every issue, PR and finding to the moose agent inbox
+(role `PATRICK`) under the contract in the inbox doc `moose-qa-handoff`,
+Step 0. Patrick's side keeps its half:
+
+1. At the start of any session that touches QA work, and before ending it,
+   run `scripts/qa-inbox pending` (needs a fresh `change-fabric` AWS login).
+2. Act on each pending key: read the issue or PR, review and merge under the
+   merge bar, or answer the question.
+3. Ack each key once handled: `scripts/qa-inbox ack '[issue #N]' --note '...'`.
+   Unacked keys come back as `[resend]` after 24 hours.
+4. Slack carries nothing for agents. When the owner relays something from
+   Slack, check that it is in the inbox too.
