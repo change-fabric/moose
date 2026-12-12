@@ -11,6 +11,7 @@ mkdir -p "$tmp/bin" "$tmp/tls"
 cat > "$tmp/bin/systemctl" <<SH
 #!/bin/sh
 echo "\$*" >> "$tmp/systemctl.log"
+[ ! -e "$tmp/fail-restart" ] || [ "\$1" != restart ] || exit 1
 SH
 chmod +x "$tmp/bin/systemctl"
 PATH="$tmp/bin:$PATH"
@@ -65,6 +66,20 @@ echo "# again" >> "$src/maddy.conf"
 : > "$tmp/systemctl.log"
 reconcile
 check "no certificate yet means no restart" "$(restarts)" 0
+
+# A restart that fails leaves the digest unapplied, and the rerun retries it
+# even though the files already match.
+touch "$tmp/fail-restart"
+: > "$tmp/tls/fullchain.pem"
+echo "# retry" >> "$src/maddy.conf"
+: > "$tmp/systemctl.log"
+if reconcile 2>/dev/null; then check "failed restart fails the run" ok failed; else check "failed restart fails the run" failed failed; fi
+check "failed restart leaves VERSION stale" "$([ "$(cat "$QA_MAIL_ROOT/VERSION" 2>/dev/null)" = "$(qa_mail_digest "$src")" ] && echo applied || echo stale)" stale
+rm -f "$tmp/fail-restart"
+: > "$tmp/systemctl.log"
+reconcile
+check "rerun retries the owed restart" "$(restarts)" 1
+check "rerun then records the digest" "$(cat "$QA_MAIL_ROOT/VERSION")" "$(qa_mail_digest "$src")"
 
 [ "$fail" = 0 ] || exit 1
 echo "reconcile_test: ok"

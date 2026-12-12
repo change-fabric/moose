@@ -29,13 +29,17 @@ new="$root.new"
 rm -rf "$new" "$root.old"
 mkdir -p "$new"
 cp -a "$src/." "$new/"
-printf '%s\n' "$want" > "$new/VERSION"
 chmod 0755 "$new/seed.sh" "$new"/host/*.sh
 
+# A restart that failed last time is still owed even though the files match now.
+pending="$root.restart-pending"
 restart=0
+[ ! -e "$pending" ] || restart=1
 for f in compose.yaml maddy.conf; do
   cmp -s "$root/$f" "$new/$f" 2>/dev/null || restart=1
 done
+
+[ "$restart" = 0 ] || : > "$pending"
 
 # Swap: two renames, the old tree stays on disk until the new one is in place.
 if [ -d "$root" ]; then mv "$root" "$root.old"; fi
@@ -50,9 +54,14 @@ install -m 0644 "$root/host/qa-mail-idle-1min.conf" "$dropin/1min.conf"
 systemctl daemon-reload
 [ "$timer_changed" = 0 ] || systemctl restart qa-mail-idle.timer
 
+# VERSION is written last: a failure above leaves it stale, so a rerun retries.
 if [ "$restart" = 1 ] && [ -e "$tls/fullchain.pem" ]; then
   systemctl restart qa-mail.service
+  rm -f "$pending"
+  printf '%s\n' "$want" > "$root/VERSION"
   echo "reconcile: applied $want and restarted qa-mail"
 else
+  [ "$restart" = 0 ] && rm -f "$pending" || true
+  printf '%s\n' "$want" > "$root/VERSION"
   echo "reconcile: applied $want (no restart)"
 fi
