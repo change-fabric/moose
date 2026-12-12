@@ -219,6 +219,37 @@ func (r *apiRig) list() connect.AccountsResponse {
 	return out
 }
 
+// TestAccountsAPIHidesDisconnectedAccount: a disconnected account keeps its row
+// (seeded acct-gone, and acct-custom once disconnected through the API) but is
+// absent from the list.
+func TestAccountsAPIHidesDisconnectedAccount(t *testing.T) {
+	r := newAPIRig(t, setMicrosoft, false)
+	r.seedAll()
+	has := func(id string) bool {
+		for _, a := range r.list().Accounts {
+			if a.ID == id {
+				return true
+			}
+		}
+		return false
+	}
+	if has("acct-gone") {
+		t.Error("seeded disconnected account acct-gone is listed")
+	}
+	if !has("acct-custom") {
+		t.Fatal("acct-custom missing before disconnect")
+	}
+	res, b := r.mutate("POST", "/connect/api/accounts/acct-custom/disconnect", map[string]string{"confirm": "studio@whitfield.example"})
+	r.wantStatus(res, http.StatusOK)
+	_ = b
+	if has("acct-custom") {
+		t.Error("acct-custom is still listed after disconnect")
+	}
+	if got := r.stored("acct-custom"); got.Status != store.StatusDisconnected || got.Nickname != "studio" {
+		t.Errorf("the row did not survive disconnect: %+v", got)
+	}
+}
+
 func (r *apiRig) view(id string) connect.AccountView {
 	r.t.Helper()
 	for _, a := range r.list().Accounts {
