@@ -3,15 +3,16 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=$(ruby scripts/qa-inbox --fixture scripts/testdata/qa-inbox/mixed.json)
-expect='{"pending":2}
+expect='{"pending":3}
 {"key":"[pr #147]","subject":"[pr #147] Open Gmail attachments by part id","created":"t2","cursor":"c2"}
-{"key":"[question]","subject":"[resend] [question] Disconnect: hide or keep?","created":"t5","cursor":"c5"}'
+{"key":"[question] Disconnect: hide or keep?","subject":"[resend] [question] Disconnect: hide or keep?","created":"t5","cursor":"c5"}
+{"key":"[question] Which region for QA?","subject":"[question] Which region for QA?","created":"t10","cursor":"c10"}'
 if [ "$out" != "$expect" ]; then
   echo "qa-inbox pending: unexpected output" >&2
   diff <(echo "$expect") <(echo "$out") >&2 || true
   exit 1
 fi
-echo "qa-inbox pending: ok (acked, status, unkeyed and other-party posts skipped; resend unwrapped; case-insensitive acks)"
+echo "qa-inbox pending: ok (acked, status, unkeyed and other-party posts skipped; resend matches its original; acks case-insensitive; two questions stay distinct)"
 
 # ack posts "ack <key>" with the note to role CONNER as party patrick.
 record=$(mktemp)
