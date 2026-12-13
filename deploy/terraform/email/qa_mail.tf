@@ -209,5 +209,14 @@ resource "aws_instance" "qa_mail" {
   # step, not from replacing the instance.
   lifecycle {
     ignore_changes = [ami, user_data_base64]
+    # The host's DNS and Maddy units embed the host name from first boot, and
+    # ignore_changes above keeps later user data edits from touching the
+    # instance. A new host name therefore replaces the instance.
+    replace_triggered_by = [terraform_data.qa_mail_host]
   }
+}
+
+resource "terraform_data" "qa_mail_host" {
+  count = var.qa_mail_enabled ? 1 : 0
+  input = local.qa_mail_host
 }
