@@ -65,7 +65,7 @@ github.com/change-fabric/moose/internal/email/smtpimap 86.0
 github.com/change-fabric/moose/internal/email/tools 88.4
 github.com/change-fabric/moose/internal/graphapi 89.1
 github.com/change-fabric/moose/internal/htmltext 100.0
-github.com/change-fabric/moose/internal/mcpkit 89.0
+github.com/change-fabric/moose/internal/mcpkit 90.4
 github.com/change-fabric/moose/internal/oauthas 80.1
 github.com/change-fabric/moose/internal/redact 98.2
 github.com/change-fabric/moose/internal/secheaders 100.0
