@@ -34,6 +34,7 @@ reconcile
 check "first apply writes VERSION" "$(cat "$QA_MAIL_ROOT/VERSION")" "$(qa_mail_digest "$src")"
 check "first apply installs the idle script" "$([ -x "$QA_MAIL_SBIN/qa-mail-idle" ] && echo yes)" yes
 check "first apply restarts once (compose and maddy.conf are new)" "$(restarts)" 1
+check "the idle timer drop-in starts from its own activation" "$(grep -c "^OnActiveSec=1min" "$QA_MAIL_ROOT/host/qa-mail-idle-1min.conf")" 1
 
 : > "$tmp/systemctl.log"
 reconcile
