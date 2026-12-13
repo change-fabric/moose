@@ -43,11 +43,27 @@ func WatchNote(statusTool string) string {
 }
 
 // NewServer builds an MCP server named name. An empty version becomes "dev".
+//
+// It never advertises tools.listChanged: moose tool lists are fixed at start,
+// and the advertisement makes newer clients open a subscriptions/listen stream
+// that parks until the client cancels. Behind API Gateway and Lambda that
+// stream holds the invocation to its timeout, which reads as a failed call and
+// a 5xx and sets off the error, duration and 5xx alarms.
 func NewServer(name, version string, opts *sdk.ServerOptions) *sdk.Server {
 	if version == "" {
 		version = "dev"
 	}
-	return sdk.NewServer(&sdk.Implementation{Name: name, Version: version}, opts)
+	o := sdk.ServerOptions{}
+	if opts != nil {
+		o = *opts
+	}
+	caps := sdk.ServerCapabilities{Logging: &sdk.LoggingCapabilities{}}
+	if o.Capabilities != nil {
+		caps = *o.Capabilities
+	}
+	caps.Tools = &sdk.ToolCapabilities{}
+	o.Capabilities = &caps
+	return sdk.NewServer(&sdk.Implementation{Name: name, Version: version}, &o)
 }
 
 // Handler serves srv as stateless streamable HTTP with JSON responses, which

@@ -1,10 +1,16 @@
 package mcpkit_test
 
 import (
+	"bytes"
 	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -135,5 +141,49 @@ func TestUntrustedCappedKeepsTheWrapperWhole(t *testing.T) {
 	}
 	if got, cut := mcpkit.UntrustedCapped(prov, "short", 4096); cut || got != mcpkit.Untrusted(prov, "short") {
 		t.Fatal("a body that fits must be wrapped unchanged")
+	}
+}
+
+// A client that wants tool list changes must not be told to open a
+// subscriptions/listen stream: on Lambda it parks to the timeout and fires the
+// error, duration and 5xx alarms.
+func TestServerOpensNoListenStream(t *testing.T) {
+	srv := mcpkit.NewServer("t", "", nil)
+	type in struct{}
+	type out struct{}
+	mcpkit.AddTool(srv, &sdk.Tool{Name: "r", InputSchema: map[string]any{"type": "object"}}, mcpkit.ReadOnly(),
+		func(context.Context, *sdk.CallToolRequest, in) (*sdk.CallToolResult, out, error) {
+			return nil, out{}, nil
+		})
+
+	var listens atomic.Int32
+	h := mcpkit.Handler(srv)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if bytes.Contains(body, []byte("subscriptions/listen")) {
+			listens.Add(1)
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		h.ServeHTTP(w, r)
+	}))
+	defer ts.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c := sdk.NewClient(&sdk.Implementation{Name: "c", Version: "1"},
+		&sdk.ClientOptions{ToolListChangedHandler: func(context.Context, *sdk.ToolListChangedRequest) {}})
+	cs, err := c.Connect(ctx, &sdk.StreamableClientTransport{Endpoint: ts.URL}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	if _, err := cs.ListTools(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if tc := cs.InitializeResult().Capabilities.Tools; tc == nil || tc.ListChanged {
+		t.Errorf("tools capability = %+v, want present without listChanged", tc)
+	}
+	if n := listens.Load(); n != 0 {
+		t.Errorf("client sent %d subscriptions/listen requests, want 0", n)
 	}
 }
