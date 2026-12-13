@@ -187,3 +187,45 @@ func TestServerOpensNoListenStream(t *testing.T) {
 		t.Errorf("client sent %d subscriptions/listen requests, want 0", n)
 	}
 }
+
+// Caller options survive, and a caller cannot switch listChanged back on, even
+// once a prompt or resource is registered.
+func TestServerKeepsCallerOptionsWithoutListChanged(t *testing.T) {
+	srv := mcpkit.NewServer("t", "", &sdk.ServerOptions{
+		Instructions: "x",
+		Capabilities: &sdk.ServerCapabilities{Tools: &sdk.ToolCapabilities{ListChanged: true}},
+	})
+	srv.AddPrompt(&sdk.Prompt{Name: "p"}, func(context.Context, *sdk.GetPromptRequest) (*sdk.GetPromptResult, error) {
+		return &sdk.GetPromptResult{}, nil
+	})
+	srv.AddResource(&sdk.Resource{Name: "r", URI: "moose://r"}, func(context.Context, *sdk.ReadResourceRequest) (*sdk.ReadResourceResult, error) {
+		return &sdk.ReadResourceResult{}, nil
+	})
+
+	ct, st := sdk.NewInMemoryTransports()
+	ctx := context.Background()
+	ss, err := srv.Connect(ctx, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ss.Close()
+	cs, err := sdk.NewClient(&sdk.Implementation{Name: "c", Version: "1"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	init := cs.InitializeResult()
+	if init.Instructions != "x" {
+		t.Errorf("instructions = %q, want x", init.Instructions)
+	}
+	c := init.Capabilities
+	if c.Tools == nil || c.Tools.ListChanged {
+		t.Errorf("tools = %+v, want present without listChanged", c.Tools)
+	}
+	if c.Prompts == nil || c.Prompts.ListChanged {
+		t.Errorf("prompts = %+v, want present without listChanged", c.Prompts)
+	}
+	if c.Resources == nil || c.Resources.ListChanged {
+		t.Errorf("resources = %+v, want present without listChanged", c.Resources)
+	}
+}
