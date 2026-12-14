@@ -15,8 +15,9 @@
 //
 // Nothing here prints a credential, an address, a subject or a body: the log
 // carries counts, booleans and mailbox names only. It writes one draft (deleted
-// at the end) and never submits to SMTP: the send step runs the send engine
-// with live sending off.
+// at the end). Steps 1 to 8 never submit to SMTP: step 8 runs the send engine
+// with live sending off. Step 9 sends one real message over Bridge SMTP, and
+// only when PROTON_BRIDGE_REAL_SEND_TO is set; otherwise it is skipped.
 package smtpimap_test
 
 import (
@@ -397,7 +398,7 @@ func TestProtonBridge(t *testing.T) {
 		defer func() { _ = p.DeleteDraft(ctx, d.ID) }()
 		out, err := svc.RequestSend(ctx, sendflow.RequestIn{Account: acct, FromAddress: acct.Address, DraftIDs: []string{d.ID}})
 		if err != nil || len(out.Items) != 1 {
-			t.Fatalf("RequestSend: %v", err)
+			t.Fatalf("RequestSend: err %v, items %d, want 1 item", err, len(out.Items))
 		}
 		ap.Approve(out.Items[0].RequestID)
 		res, err := svc.Status(ctx, "owner", out.Items[0].RequestID)
@@ -419,7 +420,12 @@ func TestProtonBridge(t *testing.T) {
 		if to == "" {
 			t.Skip("PROTON_BRIDGE_REAL_SEND_TO is not set; no mail is sent")
 		}
-		from := pbEnv("SMTP_USERNAME")
+		from := cfg.Address
+		for _, v := range []string{to, from} {
+			if v == "" || strings.ContainsAny(v, "\r\n") {
+				t.Fatal("recipient and sender must be non-empty single-line addresses")
+			}
+		}
 		subject := "moose proton bridge test " + time.Now().UTC().Format("20060102T150405Z")
 		wantID := "<moose-bridge-test-" + time.Now().UTC().Format("20060102T150405.000000000") + "@moose.invalid>"
 		raw := []byte("From: " + from + "\r\nTo: " + to + "\r\nSubject: " + subject + "\r\nMessage-ID: " + wantID +
@@ -431,6 +437,9 @@ func TestProtonBridge(t *testing.T) {
 			t.Fatalf("SendDraft: %v", err)
 		}
 		t.Logf("sent; SendDraft returned the submitted Message-ID: %v", sent.MessageID == wantID)
+		if sent.MessageID != wantID {
+			t.Errorf("SendDraft did not return the submitted Message-ID")
+		}
 		// Bridge indexes its own Sent copy after about 30 s.
 		time.Sleep(40 * time.Second)
 		res, err := p.Search(ctx, provider.Query{Mailbox: provider.MailboxSent, Subject: subject, Limit: 10})
@@ -438,8 +447,13 @@ func TestProtonBridge(t *testing.T) {
 			t.Fatalf("search Sent: %v", err)
 		}
 		t.Logf("Sent holds %d message(s) with the test subject (1 means no duplicate; 2 means Bridge files its own copy and appendSent adds another)", len(res.Messages))
+		preserved := false
 		for i, m := range res.Messages {
 			t.Logf("  sent copy %d: Message-ID preserved %v, present %v", i+1, m.RFCMessageID == wantID, m.RFCMessageID != "")
+			preserved = preserved || m.RFCMessageID == wantID
+		}
+		if len(res.Messages) == 0 || !preserved {
+			t.Errorf("Sent has %d copies and Message-ID preserved %v; want at least one copy that keeps it", len(res.Messages), preserved)
 		}
 	})
 }
