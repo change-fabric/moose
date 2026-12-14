@@ -395,6 +395,7 @@ func TestQueueSignedIn(t *testing.T) {
 // The state of an approved send carries what became of it, so the approved
 // page can follow it; any other request carries none.
 func TestStateReportsExecution(t *testing.T) {
+	past, future := testNow.Add(-time.Minute), testNow.Add(time.Minute)
 	for _, c := range []struct {
 		name string
 		req  store.Request
@@ -412,11 +413,16 @@ func TestStateReportsExecution(t *testing.T) {
 		{"an invalid receipt stays failed", store.Request{Kind: api.KindEmailSend, Status: store.StatusApproved, Outcome: store.OutcomeFailed, OutcomeReason: "receipt_invalid"}, ExecFailed},
 		{"a claimed send that failed stays failed", store.Request{Kind: api.KindEmailSend, Status: store.StatusConsumed, Outcome: store.OutcomeFailed, OutcomeSeq: 2, OutcomeReason: "rate_limited"}, ExecFailed},
 		{"dry run is terminal", store.Request{Kind: api.KindEmailSend, Status: store.StatusConsumed, Outcome: store.OutcomeWouldSend, OutcomeSeq: 1}, ExecWouldSend},
+		{"retryable refusal past the approval's expiry", store.Request{Kind: api.KindEmailSend, Status: store.StatusApproved, Outcome: store.OutcomeFailed, OutcomeReason: "rate_limited", ApprovalExpires: &past}, ExecExpired},
+		{"retryable refusal before the approval's expiry", store.Request{Kind: api.KindEmailSend, Status: store.StatusApproved, Outcome: store.OutcomeFailed, OutcomeReason: "blocked", ApprovalExpires: &future}, ExecRetrying},
+		{"never claimed past the approval's expiry", store.Request{Kind: api.KindEmailSend, Status: store.StatusApproved, ApprovalExpires: &past}, ExecExpired},
+		{"a consumed send is past expiry but claimed", store.Request{Kind: api.KindEmailSend, Status: store.StatusConsumed, ApprovalExpires: &past}, ExecSending},
+		{"expired outcome", store.Request{Kind: api.KindEmailSend, Status: store.StatusApproved, Outcome: store.OutcomeExpired}, ExecExpired},
 		{"pending", store.Request{Kind: api.KindEmailSend, Status: store.StatusPending}, ""},
 		{"denied", store.Request{Kind: api.KindEmailSend, Status: store.StatusDenied}, ""},
 		{"an enable is not a send", store.Request{Kind: api.KindAccountSendEnable, Status: store.StatusApproved}, ""},
 	} {
-		if got := execution(c.req); got != c.want {
+		if got := execution(c.req, testNow); got != c.want {
 			t.Errorf("%s: execution = %q, want %q", c.name, got, c.want)
 		}
 	}
@@ -445,6 +451,8 @@ func TestStateAggregatesBatchChildOutcomes(t *testing.T) {
 		{"one not started", []string{store.OutcomeSent, ""}, ExecSending},
 		{"none started", []string{"", ""}, ExecWaitingForAgent},
 		{"dry run batch", []string{store.OutcomeWouldSend, store.OutcomeWouldSend}, ExecWouldSend},
+		{"every child expired", []string{"expiredchild", "expiredchild"}, ExecExpired},
+		{"expired and sent is a partial failure", []string{store.OutcomeSent, "expiredchild"}, ExecFailed},
 		{"failed and sent", []string{store.OutcomeSent, store.OutcomeFailed}, ExecFailed},
 		{"pending beats failed", []string{store.OutcomeFailed, store.OutcomeExecuting}, ExecSending},
 	} {
@@ -469,7 +477,11 @@ func TestStateAggregatesBatchChildOutcomes(t *testing.T) {
 				id := "child" + string(rune('a'+i))
 				mk(id, api.KindEmailSend, []byte(`{}`))
 				items = append(items, api.BatchItem{RequestID: id, PayloadSHA256: strings.Repeat("ab", 32)})
-				if o != "" {
+				if o == "expiredchild" {
+					if _, err := r.st.ApplyOutcome(ctx, id, store.OutcomeReport{State: store.OutcomeExpired, Seq: 0, Reason: "receipt_lapsed"}, testNow); err != nil {
+						t.Fatal(err)
+					}
+				} else if o != "" {
 					if _, err := r.st.ApplyOutcome(ctx, id, store.OutcomeReport{State: o, Seq: 1}, testNow); err != nil {
 						t.Fatal(err)
 					}

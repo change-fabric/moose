@@ -366,6 +366,9 @@ func (s *Store) ApplyOutcome(ctx context.Context, id string, rep OutcomeReport, 
 			r.OutcomeSeq, r.TrustResults = rep.Seq, append([]estore.TrustResult(nil), rep.Trust...)
 			res.Applied = true
 			return r, nil, nil
+		case outcomeRank(cur) > 0 && cur == OutcomeFailed && r.OutcomeSeq == 0 && rep.Seq > 0:
+			// A refusal made before the claim (sequence 0) is not final: the
+			// retry's own reports, executing included, replace it.
 		case outcomeRank(cur) > 0: // a terminal state is stored
 			if rep.State == OutcomeExecuting {
 				res.Ignored = true

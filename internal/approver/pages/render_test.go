@@ -209,7 +209,7 @@ func TestConsumedSendKeepsExecutionTracker(t *testing.T) {
 // The tracker keeps polling through a transient /state error (a 500 carries no
 // execution) and stops only on a terminal execution.
 func TestScriptPollsThroughTransientStateErrors(t *testing.T) {
-	for _, want := range []string{"r.ok", "backoff", "uncertain: ", "would_send: ", `e === "would_send"`} {
+	for _, want := range []string{"r.ok", "backoff", "expired: ", `e === "expired"`, "uncertain: ", "would_send: ", `e === "would_send"`} {
 		if !strings.Contains(script, want) {
 			t.Errorf("the page script lacks %q", want)
 		}

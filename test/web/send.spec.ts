@@ -134,3 +134,28 @@ test("execution tracker stops on a dry run", async ({ page, stack, request }) =>
   await page.waitForTimeout(7_000);
   expect(polls).toBe(seen);
 });
+
+// An approval that lapsed before it was sent ends the tracker with a plain
+// "request again" instead of promising a send that can no longer happen.
+test("execution tracker stops when the approval expired", async ({ page, stack, request }) => {
+  test.setTimeout(60_000);
+  await stack.signIn();
+  const res = await request.post("/__fixture/mail", {
+    data: { account: "acct-sending", to: ["lee@elsewhere.example"], subject: "Execution expired", body: "Body." },
+  });
+  const id = ((await res.json()) as { items: { request_id: string }[] }).items[0].request_id;
+  await stack.decide(id, "approve");
+  let polls = 0;
+  await page.route(`**/approve/r/${id}/state`, (route) => {
+    polls++;
+    return route.continue();
+  });
+  await page.goto(`/approve/r/${id}`);
+  await expect(page.locator("#execution")).toContainText("Say 'done'");
+  await stack.outcome(id, "expired", { seq: 0 });
+  await expect(page.locator("#execution")).toContainText("approval expired", { timeout: 20_000 });
+  await expect(page.locator("#execution")).toContainText("request the send again");
+  const seen = polls;
+  await page.waitForTimeout(7_000);
+  expect(polls).toBe(seen);
+});

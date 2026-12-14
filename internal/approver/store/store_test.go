@@ -1448,3 +1448,18 @@ func TestOutcomeWouldSendRanksAboveFailed(t *testing.T) {
 		}
 	})
 }
+
+// A refusal reported before the claim (sequence 0) is not final: the retry's
+// own reports, executing included, replace it.
+func TestOutcomeEarlyRefusalIsReplacedByTheRetry(t *testing.T) {
+	backends(t, func(t *testing.T, e env) {
+		approved(t, e, "apr_retry")
+		report(t, e, "apr_retry", store.OutcomeFailed, 0, false)
+		if r := report(t, e, "apr_retry", store.OutcomeExecuting, 1, false); !r.Applied || r.Request.Outcome != store.OutcomeExecuting {
+			t.Fatalf("executing after an early refusal = %+v", r)
+		}
+		if r := report(t, e, "apr_retry", store.OutcomeSent, 2, false); !r.Applied {
+			t.Fatalf("sent = %+v", r)
+		}
+	})
+}

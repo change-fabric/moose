@@ -45,18 +45,24 @@ const (
 	ExecFailed           = "failed"
 	ExecUncertain        = "uncertain"
 	ExecWouldSend        = "would_send"
+	ExecExpired          = "expired"
 	ExecRetrying         = "retrying"
 )
 
 // execution is the execution value of req, or "" when the request is not an
 // approved send (a pending, denied or expired request, or another kind).
-func execution(req store.Request) string {
+func execution(req store.Request, now time.Time) string {
 	if req.Kind != api.KindEmailSend && req.Kind != api.KindEmailSendBatch {
 		return ""
 	}
 	if req.Status != store.StatusApproved && req.Status != store.StatusConsumed {
 		return ""
 	}
+	// An approved request nobody consumed stops being sendable when its
+	// receipt lapses, whether it was never claimed or an early refusal left it
+	// retryable. The page must not promise a send that can no longer happen.
+	// A consumed request already used its receipt, so expiry does not apply.
+	lapsed := req.Status == store.StatusApproved && req.ApprovalExpires != nil && !now.Before(*req.ApprovalExpires)
 	switch req.Outcome {
 	case store.OutcomeSent:
 		return ExecSent
@@ -69,13 +75,19 @@ func execution(req store.Request) string {
 		// (reportEarly in sendflow). Only the reasons that clear on their own are
 		// retryable; an invalid receipt stays terminal.
 		if req.OutcomeSeq == 0 && (req.OutcomeReason == "rate_limited" || req.OutcomeReason == "blocked") {
+			if lapsed {
+				return ExecExpired
+			}
 			return ExecRetrying
 		}
 		return ExecFailed
 	case store.OutcomeExpired:
-		return ExecFailed
+		return ExecExpired
 	case store.OutcomeExecuting:
 		return ExecSending
+	}
+	if lapsed {
+		return ExecExpired
 	}
 	if req.Status == store.StatusConsumed {
 		return ExecSending
@@ -101,6 +113,10 @@ func batchExecution(children []string) string {
 		return ExecSending
 	case has[ExecFailed]:
 		return ExecFailed
+	case has[ExecExpired] && len(has) > 1 && !has[ExecWaitingForAgent]:
+		return ExecFailed // some went out or were dry-run, the rest lapsed
+	case has[ExecExpired]:
+		return ExecExpired
 	case has[ExecWaitingForAgent]:
 		return ExecWaitingForAgent
 	case has[ExecWouldSend] && !has[ExecSent]:
@@ -112,7 +128,7 @@ func batchExecution(children []string) string {
 // executionOf is execution, except that a batch is judged by its children: the
 // send path reports outcomes against each child request, never the parent.
 func (s *Server) executionOf(ctx context.Context, req store.Request) string {
-	ex := execution(req)
+	ex := execution(req, s.now())
 	if ex == "" || req.Kind != api.KindEmailSendBatch {
 		return ex
 	}
@@ -127,10 +143,13 @@ func (s *Server) executionOf(ctx context.Context, req store.Request) string {
 	var kids []string
 	for _, it := range parsed.Batch.Items {
 		c, err := s.Store.GetRequest(ctx, it.RequestID)
+		if errors.Is(err, store.ErrNotFound) {
+			continue // past retention: nothing more to learn from it
+		}
 		if err != nil {
 			return ex
 		}
-		if k := execution(c); k != "" {
+		if k := execution(c, s.now()); k != "" {
 			kids = append(kids, k)
 		}
 	}
