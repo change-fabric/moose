@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# Runs the CI checks that fail most often, locally and fast, before a push.
+# Fails on the first failing step and names its command. See docs/pre-push.md.
+#
+#   ./scripts/pre-push                 # every step that the changed paths need
+#   ./scripts/pre-push --specs PATH... # print the Playwright specs PATHs map to
+#
+# Changed paths are the branch diff against PRE_PUSH_BASE (default origin/main)
+# plus uncommitted and untracked files. Go runs only through scripts/go (make),
+# Node and Playwright only through their scripts/ wrappers.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+ALL_SPECS="all"
+
+# specs_for PATH prints the spec files (relative to test/web) a change to PATH
+# should run, one per line, or "all" when the change touches every flow.
+specs_for() {
+  case "$1" in
+    test/web/deployed/*) ;;
+    test/web/*.spec.ts) basename "$1" ;;
+    test/web/fixture/* | test/web/lib.ts | test/web/states.ts | test/web/playwright.config.ts | test/web/package*.json)
+      echo "$ALL_SPECS" ;;
+    internal/webui/app/*) ;; # the committed bundle follows web/src, mapped there
+    web/src/shell/* | web/src/main.tsx | web/src/styles.css | web/index.html | web/package*.json | web/vite.config.ts)
+      echo "$ALL_SPECS" ;;
+    internal/approver/* | web/src/approvals/*)
+      printf '%s\n' approvals.spec.ts send.spec.ts routes.spec.ts layout.spec.ts ;;
+    internal/accounts/* | web/src/accounts/*)
+      printf '%s\n' accounts.spec.ts enable-send.spec.ts connect-oauth.spec.ts forms.errors.spec.ts ;;
+    internal/email/*)
+      printf '%s\n' send.spec.ts attachments.spec.ts bulk-review.spec.ts history.spec.ts ;;
+    internal/oauthas/* | internal/auth/*)
+      printf '%s\n' signin.spec.ts connect-oauth.spec.ts ;;
+    internal/webui/* | internal/secheaders/*)
+      printf '%s\n' routes.spec.ts layout.spec.ts ;;
+  esac
+}
+
+# map_specs reads paths on stdin and prints the sorted, unique spec list.
+map_specs() {
+  local p out=""
+  while IFS= read -r p; do
+    [[ -n "$p" ]] || continue
+    out+="$(specs_for "$p")"$'\n'
+  done
+  if grep -qx "$ALL_SPECS" <<<"$out"; then echo "$ALL_SPECS"; return; fi
+  grep -v '^$' <<<"$out" | sort -u || true
+}
+
+if [[ "${1:-}" == "--specs" ]]; then
+  shift
+  printf '%s\n' "$@" | map_specs
+  exit 0
+fi
+
+base="${PRE_PUSH_BASE:-origin/main}"
+changed="$(
+  {
+    git diff --name-only "$base"...HEAD
+    git diff --name-only HEAD
+    git ls-files --others --exclude-standard
+  } | sort -u
+)"
+
+summary=()
+total_start=$SECONDS
+
+# step NAME CMD... runs one check, timing it; on failure prints the command and exits.
+step() {
+  local name="$1"; shift
+  local start=$SECONDS
+  echo "== pre-push: $name ($*)"
+  if ! "$@"; then
+    local took=$((SECONDS - start))
+    summary+=("FAIL  ${took}s  $name")
+    printf '%s\n' "${summary[@]}"
+    echo "pre-push: failed: $*" >&2
+    exit 1
+  fi
+  local took=$((SECONDS - start))
+  summary+=("ok    ${took}s  $name")
+  echo "== pre-push: $name ok in ${took}s"
+}
+
+changed_under() { grep -q "^$1" <<<"$changed"; }
+
+step docs-check make docs-check
+step vet make vet
+step cover make cover
+step license-check make license-check
+
+if changed_under deploy/terraform/; then
+  step tf-fmt ./scripts/terraform -chdir=deploy/terraform fmt -check -recursive
+  step tf-validate make tf-validate
+fi
+
+if changed_under web/; then
+  [[ -d web/node_modules ]] || step web-install make web-install
+  step web-typecheck make web-typecheck
+  step web-test make web-test
+  step web-drift make web-drift
+fi
+
+specs="$(map_specs <<<"$changed")"
+if [[ -n "$specs" ]]; then
+  [[ -d test/web/node_modules ]] || step e2e-install make e2e-install
+  step webfixture make webfixture
+  spec_args=()
+  label="all specs"
+  if [[ "$specs" != "$ALL_SPECS" ]]; then
+    while IFS= read -r s; do spec_args+=("$s"); done <<<"$specs"
+    label="$(tr '\n' ' ' <<<"$specs")"
+  fi
+  commit="$(git rev-parse --short=12 HEAD)"
+  step "e2e chromium: $label" \
+    env MOOSE_FIXTURE_COMMIT="$commit" ./scripts/playwright npx playwright test \
+    --project chromium-google --project chromium-microsoft ${spec_args[@]+"${spec_args[@]}"}
+fi
+
+echo "== pre-push summary ($((SECONDS - total_start))s total)"
+printf '%s\n' "${summary[@]}"

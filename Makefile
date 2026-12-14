@@ -20,7 +20,7 @@ OTHER_CMDS := $(filter-out $(addprefix cmd/,$(SERVER_CMDS) $(SPIKE_CMDS)),$(wild
 GOLANGCI_IMAGE ?= golangci/golangci-lint:v2.15.0
 ALLOWED_LICENSES := MIT,BSD-2-Clause,BSD-3-Clause,Apache-2.0,ISC,MPL-2.0
 
-.PHONY: docs-check qa-inbox-test build test vet lint license-check test-store clean link-secrets up down logs ps lambda-drive lambda-email lambda-calendar lambda-approver lambda-sweeper approver-enroll a11y-approver relay-proxy tf-validate tf-plan e2e web-install web-typecheck web-test web-test-matrix go-test-providers web-build web-prev web-drift web-size web-licenses webfixture e2e-install e2e-web e2e-deployed screens a11y-web sandbox sandbox-down qa-mail-up qa-mail-down qa-mail-test qa-mail-host-test qa-mail-start qa-mail-stop qa-mail-status cover cover-update base-floors web-cover web-cover-update
+.PHONY: docs-check qa-inbox-test pre-push build test vet lint license-check test-store clean link-secrets up down logs ps lambda-drive lambda-email lambda-calendar lambda-approver lambda-sweeper approver-enroll a11y-approver relay-proxy tf-validate tf-plan e2e web-install web-typecheck web-test web-test-matrix go-test-providers web-build web-prev web-drift web-size web-licenses webfixture e2e-install e2e-web e2e-deployed screens a11y-web sandbox sandbox-down qa-mail-up qa-mail-down qa-mail-test qa-mail-host-test qa-mail-start qa-mail-stop qa-mail-status cover cover-update base-floors web-cover web-cover-update
 
 build:
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o dist/ $(addprefix ./,$(OTHER_CMDS))
@@ -36,8 +36,14 @@ qa-inbox-test:
 docs-check:
 	./scripts/docs-check.sh
 
+# The pre-push mapping test is plain bash and runs in about a second.
 test:
+	./scripts/pre-push_test.sh
 	$(GO) test ./...
+
+# The fast CI checks for the changed paths, before a push (docs/pre-push.md).
+pre-push:
+	./scripts/pre-push
 
 vet:
 	$(GO) vet ./...
