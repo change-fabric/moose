@@ -1,6 +1,7 @@
 package connect_test
 
 import (
+	"reflect"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -128,6 +129,25 @@ func TestCalendarOnlyThenGmailMerges(t *testing.T) {
 	}
 	if cal := a.Services[store.ServiceCalendar]; len(cal.Scopes) != 2 {
 		t.Errorf("calendar grant lost: %+v", cal)
+	}
+}
+
+func TestCalendarOnlyOverConnectedMailIsRejected(t *testing.T) {
+	r, _ := calRig(t)
+	r.scope = connect.ScopeReadonly + " " + connect.ScopeCompose
+	res, _ := r.connectAccount("pat@example.com", nil)
+	r.wantStatus(res, http.StatusSeeOther)
+	before := r.accounts()[0]
+
+	r.scope = scopes.GoogleCalendarEvents + " " + scopes.GoogleCalendarReadonly
+	res, body, _ := r.connectCalendarOnly("pat@example.com", nil)
+	r.wantStatus(res, http.StatusConflict)
+	if !strings.Contains(body, "already has mail connected") {
+		t.Errorf("body = %q", body)
+	}
+	after := r.accounts()
+	if len(after) != 1 || !reflect.DeepEqual(after[0], before) {
+		t.Errorf("account changed: before %+v after %+v", before, after)
 	}
 }
 

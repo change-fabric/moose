@@ -575,6 +575,9 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, errWrongAccount):
 		s.fail(w, http.StatusConflict, "Different "+label+" account", err.Error())
 		return
+	case errors.Is(err, errCalendarOnlyOverMail):
+		s.fail(w, http.StatusConflict, "Mail is already connected", err.Error())
+		return
 	case err != nil:
 		s.internal(w, "save account", err)
 		return
@@ -587,6 +590,10 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 }
 
 var errWrongAccount = errors.New("wrong account")
+
+// errCalendarOnlyOverMail: a calendar-only sign-in carries no mail scopes, and
+// the account shares one refresh token, so saving it would strip Gmail access.
+var errCalendarOnlyOverMail = errors.New("calendar-only sign-in would replace mail access")
 
 // stProvider is the provider a connect state was started for; a state from
 // before the field existed is Google's.
@@ -715,6 +722,10 @@ func (s *Server) saveAccount(ctx context.Context, owner string, ad Adapter, st s
 			return store.Account{}, fmt.Errorf("%w: you signed in to %s as %s, but %s (%s) belongs to a different mailbox. Nothing was changed.",
 				errWrongAccount, ad.Label(), p.Address, target.Nickname, target.Address)
 		}
+	}
+	if calOnly && existing != nil && hasMail(*existing) {
+		return store.Account{}, fmt.Errorf("%w: %s already has mail connected. A calendar-only sign-in would replace its credential and drop Gmail access, so nothing was changed. Calendar access comes with the full Google connection; use Reconnect on the account instead.",
+			errCalendarOnlyOverMail, existing.Address)
 	}
 	now := s.d.Now().UTC()
 	if existing != nil {
