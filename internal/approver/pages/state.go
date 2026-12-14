@@ -119,7 +119,8 @@ type batchCounts struct{ sent, dryRun, notSent int }
 // parent's. Order matters:
 //
 //  1. a child that can still change (sending, retrying, waiting) keeps the
-//     batch going: waiting_for_agent if every child waits, else sending. This
+//     batch going: waiting_for_agent (or waiting_for_enable) if every child waits
+//     that way, else sending. This
 //     comes first so polling never stops while a child can still move;
 //  2. otherwise all children are final: any uncertain is uncertain (a message
 //     may have gone out, whatever else happened);
@@ -144,7 +145,9 @@ func batchExecution(children []string) (string, batchCounts) {
 		return ExecSending, n
 	case has[ExecWaitingForAgent] && len(has) == 1:
 		return ExecWaitingForAgent, n
-	case has[ExecWaitingForAgent]:
+	case has[ExecWaitingForEnable] && len(has) == 1:
+		return ExecWaitingForEnable, n
+	case has[ExecWaitingForAgent] || has[ExecWaitingForEnable]:
 		return ExecSending, n
 	case has[ExecUncertain]:
 		return ExecUncertain, n

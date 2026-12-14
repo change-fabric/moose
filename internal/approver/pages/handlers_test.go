@@ -476,6 +476,9 @@ func TestStateBatchTruthTable(t *testing.T) {
 		{"retrying only", []string{"retrying", "retrying"}, false, ExecSending, "", true},
 		{"sent and waiting", []string{"sent", "waiting"}, false, ExecSending, "", true},
 		{"all waiting", []string{"waiting", "waiting"}, false, ExecWaitingForAgent, "", true},
+		{"all waiting for enable", []string{"enable", "enable"}, false, ExecWaitingForEnable, "", true},
+		{"sent and waiting for enable keeps polling", []string{"sent", "enable"}, false, ExecSending, "", true},
+		{"failed and waiting for enable keeps polling", []string{"failed", "enable"}, false, ExecSending, "", true},
 		{"a child past retention is skipped", []string{"sent", "gone"}, false, ExecSent, "", true},
 		{"only unreadable children wait for the agent", []string{"gone"}, false, ExecWaitingForAgent, "", true},
 		{"only unreadable children, batch lapsed", []string{"gone"}, true, ExecExpired, "", true},
@@ -522,6 +525,9 @@ func TestStateBatchTruthTable(t *testing.T) {
 					canChange = true
 				case "retrying":
 					out(id, store.OutcomeFailed, 0, "rate_limited")
+					canChange = true
+				case "enable":
+					out(id, store.OutcomeFailed, 0, store.ReasonWaitingForEnable)
 					canChange = true
 				case "waiting":
 					canChange = true
