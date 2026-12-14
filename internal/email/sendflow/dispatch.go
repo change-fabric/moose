@@ -976,7 +976,10 @@ func (s *Service) pushOutcomes(ctx context.Context, requestID string) {
 
 // reportEarly queues a failed outcome for an approval that was refused before
 // the ledger claimed it (receipt invalid, blocked, rate limited). A later send
-// that does go through reports a higher outcome, which replaces it.
+// that does go through reports a higher outcome, which replaces it. The
+// approver page reads sequence 0 with reason "rate_limited" or "blocked" as
+// retryable (nothing was claimed, the same approval can still be sent) and any
+// other early reason as terminal, so those two strings are a contract.
 func (s *Service) reportEarly(ctx context.Context, requestID, reason string) {
 	row := store.OutboxRow{RequestID: requestID, Seq: 0, State: store.PushFailed, Reason: reason}
 	if err := s.Store.EnqueueOutcome(ctx, row, s.now()); err != nil {

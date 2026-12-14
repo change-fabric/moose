@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -28,7 +29,11 @@ const legacyWait = StateRetryAfter * time.Second
 // Execution values report what became of an approved send, so a page can
 // follow it without the owner returning to the chat. The approver knows only
 // what the send path reported: waiting_for_agent until the agent's status call
-// claims it, then sending, sent or failed. waiting_for_enable and retrying are
+// claims it, then sending, sent, failed or uncertain. uncertain means the send
+// may have gone out (a provider timeout after dispatch, or a sent copy that did
+// not match): the owner checks Sent and nothing is ever retried. retrying means
+// an early refusal (the hourly cap, a temporary send block) left the request
+// unclaimed, so the same approval can still be sent. waiting_for_enable is
 // reserved for the send-on-approval phase.
 const (
 	ExecWaitingForAgent  = "waiting_for_agent"
@@ -36,6 +41,7 @@ const (
 	ExecSending          = "sending"
 	ExecSent             = "sent"
 	ExecFailed           = "failed"
+	ExecUncertain        = "uncertain"
 	ExecRetrying         = "retrying"
 )
 
@@ -51,7 +57,17 @@ func execution(req store.Request) string {
 	switch req.Outcome {
 	case store.OutcomeSent:
 		return ExecSent
-	case store.OutcomeFailed, store.OutcomeUncertain, store.OutcomeExpired:
+	case store.OutcomeUncertain:
+		return ExecUncertain
+	case store.OutcomeFailed:
+		// Sequence 0 is a refusal made before the ledger claimed the send
+		// (reportEarly in sendflow). Only the reasons that clear on their own are
+		// retryable; an invalid receipt stays terminal.
+		if req.OutcomeSeq == 0 && (req.OutcomeReason == "rate_limited" || req.OutcomeReason == "blocked") {
+			return ExecRetrying
+		}
+		return ExecFailed
+	case store.OutcomeExpired:
 		return ExecFailed
 	case store.OutcomeExecuting:
 		return ExecSending
@@ -60,6 +76,61 @@ func execution(req store.Request) string {
 		return ExecSending
 	}
 	return ExecWaitingForAgent
+}
+
+// batchExecution folds the executions of a batch's kept children into the
+// parent's: any uncertain is uncertain; otherwise any child still going
+// (sending, retrying) is sending; otherwise any failed is failed; all sent is
+// sent; children none of which has started wait for the agent.
+func batchExecution(children []string) string {
+	has := map[string]bool{}
+	for _, c := range children {
+		has[c] = true
+	}
+	switch {
+	case has[ExecUncertain]:
+		return ExecUncertain
+	case has[ExecSending] || has[ExecRetrying]:
+		return ExecSending
+	case has[ExecWaitingForAgent] && len(has) > 1:
+		return ExecSending
+	case has[ExecFailed]:
+		return ExecFailed
+	case has[ExecWaitingForAgent]:
+		return ExecWaitingForAgent
+	}
+	return ExecSent
+}
+
+// executionOf is execution, except that a batch is judged by its children: the
+// send path reports outcomes against each child request, never the parent.
+func (s *Server) executionOf(ctx context.Context, req store.Request) string {
+	ex := execution(req)
+	if ex == "" || req.Kind != api.KindEmailSendBatch {
+		return ex
+	}
+	h, err := s.Store.Hydrate(ctx, req)
+	if err != nil {
+		return ex
+	}
+	parsed, err := api.ParsePayload(api.KindEmailSendBatch, h.Payload)
+	if err != nil || parsed.Batch == nil {
+		return ex
+	}
+	var kids []string
+	for _, it := range parsed.Batch.Items {
+		c, err := s.Store.GetRequest(ctx, it.RequestID)
+		if err != nil {
+			return ex
+		}
+		if k := execution(c); k != "" {
+			kids = append(kids, k)
+		}
+	}
+	if len(kids) == 0 {
+		return ex
+	}
+	return batchExecution(kids)
 }
 
 func stateJSON(w http.ResponseWriter, code int, v map[string]string) {
@@ -89,7 +160,7 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	body := map[string]string{"state": req.Status}
-	if ex := execution(req); ex != "" {
+	if ex := s.executionOf(r.Context(), req); ex != "" {
 		body["execution"] = ex
 	}
 	if req.Status == store.StatusPending {

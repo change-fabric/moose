@@ -83,3 +83,30 @@ test("approved page shows execution state", async ({ page, stack, request }) => 
   await stack.outcome(bad, "failed", { seq: 1 });
   await expect(page.locator("#execution")).toContainText("The send failed", wait);
 });
+
+// The tracker rides out a transient /state error, follows a send the agent's
+// watcher already consumed, and ends on uncertain with the check-Sent wording.
+test("execution tracker survives a state error and reports uncertain", async ({ page, stack, request }) => {
+  test.setTimeout(90_000);
+  await stack.signIn();
+  const res = await request.post("/__fixture/mail", {
+    data: { account: "acct-sending", to: ["lee@elsewhere.example"], subject: "Execution uncertain", body: "Body." },
+  });
+  const id = ((await res.json()) as { items: { request_id: string }[] }).items[0].request_id;
+  await stack.decide(id, "approve");
+
+  let failures = 0;
+  await page.route(`**/approve/r/${id}/state`, (route) => {
+    if (failures++ === 0) return route.fulfill({ status: 500, contentType: "application/json", body: '{"error":"internal"}' });
+    return route.continue();
+  });
+  await page.goto(`/approve/r/${id}`);
+  await expect.poll(() => failures, { timeout: 20_000 }).toBeGreaterThan(1);
+  await expect(page.locator("#execution")).toContainText("Say 'done'");
+
+  await stack.outcome(id, "executing");
+  await expect(page.locator("#execution")).toHaveText("Sending...", { timeout: 20_000 });
+  await stack.outcome(id, "uncertain", { seq: 2 });
+  await expect(page.locator("#execution")).toContainText("may have gone out", { timeout: 20_000 });
+  await expect(page.locator("#execution")).toContainText("Sent folder");
+});

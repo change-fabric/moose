@@ -112,8 +112,10 @@ const script = `
     ceremony(base + "/begin", base + "/finish", body, get, assertion, action === "approve" ? approvedNext : reload);
   }
   // After an approved send the page follows what happens to it: it asks
-  // /state again after Retry-After (5 s when absent) until the send is sent or
-  // failed, and only ever writes fixed text.
+  // /state again after Retry-After (5 s when absent) until the send is sent,
+  // failed or uncertain, and only ever writes fixed text. An answer without an
+  // execution (a 500 {"error":"internal"}, a dropped connection) is transient:
+  // it backs off, 5 s doubling to 60 s, and asks again. Only a 404 ends it.
   var ex = $("execution");
   if (ex && ex.dataset.poll) {
     var words = {
@@ -122,18 +124,28 @@ const script = `
       sending: "Sending...",
       sent: "Sent.",
       failed: "The send failed. Ask Claude what happened.",
-      retrying: "Retrying the send."
+      uncertain: "The send may have gone out. Check your Sent folder before anything else. It will not be retried.",
+      retrying: "Not sent yet. It can still go out: say 'done' in your chat to try again."
     };
+    var misses = 0;
     var poll = function () {
       fetch(base + "/state", { credentials: "same-origin", cache: "no-store" }).then(function (r) {
         var wait = parseInt(r.headers.get("Retry-After"), 10);
-        return r.json().then(function (j) { return { j: j, wait: wait }; });
+        if (r.status === 404) return { stop: true };
+        return r.json().then(function (j) { return { j: j, wait: wait, ok: r.ok }; });
       }).then(function (x) {
-        var e = x.j.execution;
-        if (e && words[e]) ex.textContent = words[e];
-        if (e === "sent" || e === "failed" || !e) return;
+        if (x.stop) return;
+        var e = x.ok && x.j.execution;
+        if (!e || !words[e]) throw new Error("no execution");
+        misses = 0;
+        ex.textContent = words[e];
+        if (e === "sent" || e === "failed" || e === "uncertain") return;
         setTimeout(poll, (x.wait > 0 ? x.wait : 5) * 1000);
-      }).catch(function () { setTimeout(poll, 5000); });
+      }).catch(function () {
+        misses++;
+        var backoff = Math.min(5 * Math.pow(2, misses - 1), 60);
+        setTimeout(poll, backoff * 1000);
+      });
     };
     poll();
   }

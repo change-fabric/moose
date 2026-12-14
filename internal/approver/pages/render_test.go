@@ -185,3 +185,36 @@ func TestApprovedPageSaysSayDone(t *testing.T) {
 		t.Error("a sign-in approval must not tell the owner to say done")
 	}
 }
+
+// A send the agent's shell watcher already consumed still shows the execution
+// line and polls, so a reload after the consume does not hide it.
+func TestConsumedSendKeepsExecutionTracker(t *testing.T) {
+	for _, c := range []struct {
+		state, kind string
+		want        bool
+	}{
+		{view.StateApproved, api.KindEmailSend, true},
+		{view.StateConsumed, api.KindEmailSend, true},
+		{view.StateConsumed, api.KindEmailSendBatch, true},
+		{view.StateConsumed, api.KindAccountSendEnable, false},
+		{view.StatePending, api.KindEmailSend, false},
+		{view.StateDenied, api.KindEmailSend, false},
+	} {
+		if got := approvalPage(&view.ApprovalView{State: c.state, Kind: c.kind}).Exec; got != c.want {
+			t.Errorf("%s %s: Exec = %v, want %v", c.state, c.kind, got, c.want)
+		}
+	}
+}
+
+// The tracker keeps polling through a transient /state error (a 500 carries no
+// execution) and stops only on a terminal execution.
+func TestScriptPollsThroughTransientStateErrors(t *testing.T) {
+	for _, want := range []string{"r.ok", "backoff", "uncertain: "} {
+		if !strings.Contains(script, want) {
+			t.Errorf("the page script lacks %q", want)
+		}
+	}
+	if strings.Contains(script, `|| !e) return`) {
+		t.Error("the tracker still stops when /state answers without an execution")
+	}
+}

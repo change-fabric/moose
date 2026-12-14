@@ -125,7 +125,7 @@ type pageView struct {
 // approvalPage lays an ApprovalView out as a page.
 func approvalPage(v *view.ApprovalView) pageView {
 	pv := pageView{Title: v.Title, Heading: v.Heading, Kind: v.Kind, V: v, Message: v.Message, Pending: v.State == view.StatePending}
-	pv.Exec = v.State == view.StateApproved && api.IsSendKind(v.Kind)
+	pv.Exec = (v.State == view.StateApproved || v.State == view.StateConsumed) && api.IsSendKind(v.Kind)
 	if v.ExpiresAt != nil {
 		pv.Expires = v.ExpiresAt.UTC().Format("15:04:05 UTC")
 	}

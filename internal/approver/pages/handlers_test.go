@@ -406,6 +406,11 @@ func TestStateReportsExecution(t *testing.T) {
 		{"sent", store.Request{Kind: api.KindEmailSend, Status: store.StatusConsumed, Outcome: store.OutcomeSent}, ExecSent},
 		{"failed", store.Request{Kind: api.KindEmailSend, Status: store.StatusApproved, Outcome: store.OutcomeFailed}, ExecFailed},
 		{"batch sent", store.Request{Kind: api.KindEmailSendBatch, Status: store.StatusConsumed, Outcome: store.OutcomeSent}, ExecSent},
+		{"uncertain is not failed", store.Request{Kind: api.KindEmailSend, Status: store.StatusConsumed, Outcome: store.OutcomeUncertain, OutcomeSeq: 3}, ExecUncertain},
+		{"refused at the hourly cap can still be sent", store.Request{Kind: api.KindEmailSend, Status: store.StatusApproved, Outcome: store.OutcomeFailed, OutcomeReason: "rate_limited"}, ExecRetrying},
+		{"refused by a send block can still be sent", store.Request{Kind: api.KindEmailSend, Status: store.StatusApproved, Outcome: store.OutcomeFailed, OutcomeReason: "blocked"}, ExecRetrying},
+		{"an invalid receipt stays failed", store.Request{Kind: api.KindEmailSend, Status: store.StatusApproved, Outcome: store.OutcomeFailed, OutcomeReason: "receipt_invalid"}, ExecFailed},
+		{"a claimed send that failed stays failed", store.Request{Kind: api.KindEmailSend, Status: store.StatusConsumed, Outcome: store.OutcomeFailed, OutcomeSeq: 2, OutcomeReason: "rate_limited"}, ExecFailed},
 		{"pending", store.Request{Kind: api.KindEmailSend, Status: store.StatusPending}, ""},
 		{"denied", store.Request{Kind: api.KindEmailSend, Status: store.StatusDenied}, ""},
 		{"an enable is not a send", store.Request{Kind: api.KindAccountSendEnable, Status: store.StatusApproved}, ""},
@@ -422,5 +427,58 @@ func TestStateReportsExecution(t *testing.T) {
 	}
 	if got := r.do(http.MethodGet, "/approve/r/"+id+"/state", "", nil).Body.String(); strings.Contains(got, "execution") {
 		t.Errorf("an approved enable reports an execution: %s", got)
+	}
+}
+
+// A batch's outcomes are reported against each child, so the parent's
+// execution is the aggregate of its kept children.
+func TestStateAggregatesBatchChildOutcomes(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		children []string // outcome of each kept child; "" is none yet
+		want     string
+	}{
+		{"all sent", []string{store.OutcomeSent, store.OutcomeSent}, ExecSent},
+		{"one uncertain wins", []string{store.OutcomeSent, store.OutcomeUncertain, store.OutcomeFailed}, ExecUncertain},
+		{"one still executing", []string{store.OutcomeSent, store.OutcomeExecuting}, ExecSending},
+		{"one not started", []string{store.OutcomeSent, ""}, ExecSending},
+		{"none started", []string{"", ""}, ExecWaitingForAgent},
+		{"failed and sent", []string{store.OutcomeSent, store.OutcomeFailed}, ExecFailed},
+		{"pending beats failed", []string{store.OutcomeFailed, store.OutcomeExecuting}, ExecSending},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			ctx := context.Background()
+			sign := func(store.Request) (receipt.Receipt, error) {
+				return receipt.Receipt{Body: receipt.Body{ExpiresAt: testNow.Add(10 * time.Minute)}}, nil
+			}
+			mk := func(id, kind string, payload []byte) {
+				_, _, err := r.st.CreateRequest(ctx, store.Request{ID: id, Owner: testOwner, Kind: kind, IdempotencyKey: id, PayloadSHA256: strings.Repeat("ab", 32),
+					Payload: payload, Created: testNow, Expires: testNow.Add(time.Hour)}, []byte(`{}`))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := r.st.Approve(ctx, id, testNow, false, sign); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var items []api.BatchItem
+			for i, o := range c.children {
+				id := "child" + string(rune('a'+i))
+				mk(id, api.KindEmailSend, []byte(`{}`))
+				items = append(items, api.BatchItem{RequestID: id, PayloadSHA256: strings.Repeat("ab", 32)})
+				if o != "" {
+					if _, err := r.st.ApplyOutcome(ctx, id, store.OutcomeReport{State: o, Seq: 1}, testNow); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			payload, _ := json.Marshal(api.BatchPayload{Owner: testOwner, AccountID: "acc_work", FromAddress: "alice@example.com", Items: items})
+			mk("batch", api.KindEmailSendBatch, payload)
+			got := r.do(http.MethodGet, "/approve/r/batch/state", "", nil).Body.String()
+			if want := `"execution":"` + c.want + `"`; !strings.Contains(got, want) {
+				t.Errorf("state %s, want %s", got, want)
+			}
+		})
 	}
 }
