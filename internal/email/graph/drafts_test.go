@@ -298,3 +298,15 @@ func TestAHTMLOrAttachmentDraftIsNotSendableAsText(t *testing.T) {
 		t.Fatalf("a draft whose body Graph returns as HTML err = %v, want a mailmsg.Problem", err)
 	}
 }
+
+func TestGraphRefusesMultipart(t *testing.T) {
+	c, _ := newGraph(t)
+	raw, err := mailmsg.Build(mailmsg.Message{From: "me@example.com", To: []string{"a@example.com"}, Subject: "s", Body: "t", HTML: "<p>t</p>",
+		Attachments: []mailmsg.Attachment{{Name: "a.txt", MIME: "text/plain", Bytes: []byte("x")}}}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.CreateDraft(context.Background(), provider.DraftInput{Raw: raw}); !mailmsg.IsProblem(err) {
+		t.Fatalf("CreateDraft of a multipart message err = %v, want a mailmsg.Problem", err)
+	}
+}

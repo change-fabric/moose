@@ -121,3 +121,118 @@ func TestParseDecodesEncodedSubjects(t *testing.T) {
 		t.Fatalf("subject %q, err %v", p.Subject, err)
 	}
 }
+
+func multipartMsg() mailmsg.Message {
+	return mailmsg.Message{
+		From: "Pat <pat@example.com>", To: []string{"ann@example.com"}, Subject: "Report",
+		Body: "See attached.\n", HTML: "<p>See <b>attached</b>.</p>\n",
+		Attachments: []mailmsg.Attachment{
+			{Name: "résumé.pdf", MIME: "application/pdf", Bytes: []byte("%PDF-1.4 binary \x00\xff data " + strings.Repeat("z", 300))},
+			{Name: "notes.txt", MIME: "text/plain", Bytes: []byte("hello")},
+		},
+	}
+}
+
+func TestBuildParseRoundTripMultipart(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		m    mailmsg.Message
+	}{
+		{"alternative", func() mailmsg.Message { m := multipartMsg(); m.Attachments = nil; return m }()},
+		{"mixed text only", func() mailmsg.Message { m := multipartMsg(); m.HTML = ""; return m }()},
+		{"mixed alternative", multipartMsg()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, err := mailmsg.Build(tc.m, at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p, err := mailmsg.ParseMultipart(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p.Body != tc.m.Body || p.HTML != tc.m.HTML || len(p.Attachments) != len(tc.m.Attachments) {
+				t.Fatalf("parsed = %q / %q / %d attachments", p.Body, p.HTML, len(p.Attachments))
+			}
+			for i, a := range p.Attachments {
+				w := tc.m.Attachments[i]
+				if a.Name != w.Name || a.MIME != w.MIME || string(a.Bytes) != string(w.Bytes) || a.Size != len(w.Bytes) || len(a.SHA256) != 64 {
+					t.Fatalf("attachment %d = %+v, want %s %s", i, a, w.Name, w.MIME)
+				}
+			}
+			if d := mailmsg.SemanticDiff(p, p); d != "" {
+				t.Fatalf("self diff %q", d)
+			}
+			raw2, err := mailmsg.Build(p.Compose(), at)
+			if err != nil || string(raw2) != string(raw) {
+				t.Fatalf("compose then build changed the bytes (err %v)", err)
+			}
+		})
+	}
+}
+
+func TestSemanticDiffSeesHTMLAndAttachments(t *testing.T) {
+	raw, _ := mailmsg.Build(multipartMsg(), at)
+	a, _ := mailmsg.ParseMultipart(raw)
+	b, _ := mailmsg.ParseMultipart(raw)
+	b.HTML = "<p>other</p>"
+	b.Attachments = b.Attachments[:1]
+	if d := mailmsg.SemanticDiff(a, b); d != "html differs; attachments differ" {
+		t.Fatalf("diff = %q", d)
+	}
+}
+
+func TestBuildDeterministic(t *testing.T) {
+	a, err := mailmsg.Build(multipartMsg(), at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := mailmsg.Build(multipartMsg(), at)
+	if string(a) != string(b) {
+		t.Fatal("two builds of the same message differ")
+	}
+	m := multipartMsg()
+	m.Body = "different\n"
+	c, _ := mailmsg.Build(m, at)
+	if string(a) == string(c) {
+		t.Fatal("a different message built the same bytes")
+	}
+}
+
+func TestPlainTextUnchanged(t *testing.T) {
+	raw, err := mailmsg.Build(mailmsg.Message{From: "pat@example.com", To: []string{"ann@example.com"}, Subject: "Hi", Body: "Café\nline\n"}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "From: <pat@example.com>\r\nTo: <ann@example.com>\r\nSubject: Hi\r\nDate: Wed, 25 Nov 2026 12:00:00 +0000\r\n" +
+		"MIME-Version: 1.0\r\nContent-Type: text/plain; charset=\"UTF-8\"\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n" +
+		"Caf=C3=A9\r\nline\r\n"
+	if string(raw) != want {
+		t.Fatalf("plain text bytes changed:\n got %q\nwant %q", raw, want)
+	}
+}
+
+func TestParseStillRefusesMultipart(t *testing.T) {
+	raw, _ := mailmsg.Build(multipartMsg(), at)
+	if _, err := mailmsg.Parse(raw); !mailmsg.IsProblem(err) {
+		t.Fatalf("Parse accepted a multipart message: %v", err)
+	}
+}
+
+func TestBuildMultipartProblems(t *testing.T) {
+	m := multipartMsg()
+	m.Body = "  "
+	if _, err := mailmsg.Build(m, at); !mailmsg.IsProblem(err) {
+		t.Fatalf("html without text: %v", err)
+	}
+	m = multipartMsg()
+	m.Attachments[0].Name = "a\nb"
+	if _, err := mailmsg.Build(m, at); !mailmsg.IsProblem(err) {
+		t.Fatalf("control char in name: %v", err)
+	}
+	m = multipartMsg()
+	m.Attachments[0].MIME = "multipart/mixed"
+	if _, err := mailmsg.Build(m, at); !mailmsg.IsProblem(err) {
+		t.Fatalf("multipart attachment type: %v", err)
+	}
+}
