@@ -42,5 +42,42 @@ install_want no "marker matches"
 echo '{"v":2}' >"$tmp/package-lock.json"
 install_want yes "lockfile changed"
 
-[[ "$fail" == 0 ]] && echo "pre-push mapping and install guard: ok"
+# Changed paths: a bad base fails loudly; renames, deletes and spaces survive.
+repo="$tmp/repo"
+mkdir -p "$repo/scripts"
+cp scripts/pre-push "$repo/scripts/"
+git -C "$repo" init -q -b main
+git -C "$repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m base
+changed_fails() {
+  local why="$1"; shift
+  if out="$(cd "$repo" && env "$@" ./scripts/pre-push --changed 2>&1)"; then
+    echo "--changed ($why): want failure, got success: $out" >&2; fail=1
+  elif [[ "$out" != *"pre-push: "* ]]; then
+    echo "--changed ($why): no clear message: $out" >&2; fail=1
+  fi
+}
+changed_fails "missing origin/main" PRE_PUSH_BASE=origin/main
+changed_fails "invalid base ref" PRE_PUSH_BASE=no-such-ref
+git -C "$repo" checkout -q --orphan lone
+git -C "$repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m lone
+changed_fails "no merge base" PRE_PUSH_BASE=main
+git -C "$repo" checkout -q main
+mkdir -p "$repo/web/src" "$repo/test/web"
+echo a >"$repo/web/src/old name.ts"; echo b >"$repo/gone.txt"
+git -C "$repo" add -A
+git -C "$repo" -c user.name=t -c user.email=t@t commit -q -m files
+git -C "$repo" branch base
+git -C "$repo" mv "web/src/old name.ts" "test/web/new name.spec.ts"
+git -C "$repo" rm -q gone.txt
+git -C "$repo" -c user.name=t -c user.email=t@t commit -q -m change
+git -C "$repo" checkout -q --detach
+echo x >"$repo/untracked file.txt"
+got="$(cd "$repo" && PRE_PUSH_BASE=base ./scripts/pre-push --changed | tr '\n' '|')"
+want="gone.txt|test/web/new name.spec.ts|untracked file.txt|web/src/old name.ts|"
+[[ "$got" == "$want" ]] || { echo "--changed: want '$want', got '$got'" >&2; fail=1; }
+got="$(cd "$repo" && PRE_PUSH_BASE=HEAD ./scripts/pre-push --changed | tr '\n' '|')"
+[[ "$got" == "untracked file.txt|" ]] || { echo "--changed (no commits ahead): got '$got'" >&2; fail=1; }
+expect "new name.spec.ts" "test/web/new name.spec.ts"
+
+[[ "$fail" == 0 ]] && echo "pre-push mapping, install guard and changed paths: ok"
 exit "$fail"
