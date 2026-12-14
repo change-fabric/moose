@@ -45,10 +45,10 @@ command and never evaluates the variables:
 
 | Target | Command |
 | --- | --- |
-| `pre-push` | `make pre-push` (the target arrives with PR #181; until then the build stops and says the Makefile lacks it) |
+| `pre-push` | `make pre-push` (an upload whose Makefile lacks a target stops with a clear message) |
 | `cover` | `make cover` |
 | `e2e-web` | `make e2e-web` |
-| `e2e-web-shard` | `make e2e-web E2E_EXTRA=--shard=i/N` |
+| `e2e-web-shard` | `make e2e-web E2E_SHARD=i/N` |
 
 The invoker policy denies a StartBuild that overrides the buildspec, image,
 environment type, compute type, privileged mode, service role, artifacts,
@@ -152,10 +152,12 @@ Smoke runs from the branch that added this, 2026-12-14, ARM large:
 | Run | Wall clock (script) | Build time | Estimated cost |
 | --- | --- | --- | --- |
 | `remote-ci run pre-push` (Go steps and Terraform; no spec mapped) | 4m12s | 3m46s | $0.06 (4 min) |
+| `remote-ci run pre-push` after rebasing on main's `make pre-push` (20 changed paths, same steps) | 4m33s | 3m56s | $0.06 (4 min) |
 | `remote-ci run e2e-web-shard --shards 2` (all six projects, 452 tests) | 10m12s | 5m23s and 9m50s | $0.24 (6 + 10 min) |
 
-Both passed. The pre-push run came from this branch merged with the
-`make pre-push` branch, which main did not have yet. Playwright splits
+All passed. The first pre-push run came from this branch merged with the
+`make pre-push` branch before main had it; the second ran main's target.
+Playwright splits
 shards by test order, so shard 2 drew most of the WebKit projects and ran
 almost twice as long. ARM large fits: a full e2e run costs about a quarter,
 so the $20 cap covers about 80 of them a month. A larger machine would cost

@@ -96,6 +96,12 @@ out="$(bash "$m/deploy/ci/remote-ci-build" run pre-push 2>&1 || true)"
 if grep -q "no 'pre-push' target" <<<"$out"; then ok "missing make target named"; else bad "missing make target named: $out"; fi
 if bash "$m/deploy/ci/remote-ci-build" run cover >/dev/null 2>&1; then ok "present make target runs"; else bad "present make target runs"; fi
 
+# CI routing: the terraform job's path filter in ci.yml covers this root.
+tf_re="$(sed -n "s/^ *terraform=\"\$(any '\(.*\)')\"$/\1/p" "$here/../.github/workflows/ci.yml")"
+for p in deploy/terraform/ci/main.tf deploy/terraform/ci/tests/ci.tftest.hcl; do
+  if [[ -n "$tf_re" ]] && grep -Eq "$tf_re" <<<"$p"; then ok "ci.yml terraform filter routes $p"; else bad "ci.yml terraform filter routes $p"; fi
+done
+
 check() { # name want_rc target [shard]
   set +e
   bash "$here/../deploy/ci/remote-ci-build" check "$3" "${4:-}" >/dev/null 2>&1

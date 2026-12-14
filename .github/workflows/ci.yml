@@ -94,6 +94,8 @@ jobs:
         run: bash scripts/ci-ui-filter_test.sh
       - name: QA inbox contract
         run: make qa-inbox-test
+      - name: Remote CI upload deny list and target allow-list
+        run: bash scripts/remote-ci_test.sh
       - name: Build
         run: go build ./...
       - name: Vet
