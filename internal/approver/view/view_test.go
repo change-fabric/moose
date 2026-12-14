@@ -361,3 +361,32 @@ func TestViewKeepsUntrustedTextVerbatimAndEncodesItSafely(t *testing.T) {
 		}
 	}
 }
+
+func TestApprovedSendTellsTheOwnerToSayDoneButOtherKindsKeepTheStateText(t *testing.T) {
+	for name, tc := range map[string]struct {
+		kind, status string
+		sendMessage  bool
+	}{
+		"an approved send":       {api.KindEmailSend, store.StatusApproved, true},
+		"an approved send batch": {api.KindEmailSendBatch, store.StatusApproved, true},
+		"a denied send":          {api.KindEmailSend, store.StatusDenied, false},
+		"an approved enable":     {api.KindAccountSendEnable, store.StatusApproved, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake()
+			r := f.mail("apr_x", work, mailOpts{})
+			r.Kind, r.Status = tc.kind, tc.status
+			f.reqs[r.ID] = r
+			v, err := view.Build(context.Background(), f, r, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := v.Message == "Approved. Say 'done' in your chat."; got != tc.sendMessage {
+				t.Fatalf("message = %q, say-done = %v, want %v", v.Message, got, tc.sendMessage)
+			}
+			if v.Message == "" {
+				t.Fatal("a decided request must still carry a message")
+			}
+		})
+	}
+}

@@ -687,3 +687,29 @@ func (e *env) toolDescription(name string) string {
 	}
 	return ""
 }
+
+func TestRequestSendOnSendOffReportsAnUnreachableApprover(t *testing.T) {
+	for name, prepare := range map[string]func(e *sendEnv, args map[string]any){
+		"no enable was asked yet, so creating one fails": func(e *sendEnv, _ map[string]any) {},
+		"an enable is waiting, so checking it fails": func(e *sendEnv, args map[string]any) {
+			if res := e.call(tools.ToolRequestSend, args, nil); res.IsError {
+				e.t.Fatal(errText(res))
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newSendEnv(t, true)
+			ro := e.account("acc_ro", "ro@x.com", store.StatusOK) // send not enabled
+			raw, _ := mailmsg.Build(mailmsg.Message{From: "ro@x.com", To: []string{"c@x.com"}, Subject: "s", Body: "b"}, now)
+			rd, _ := ro.CreateDraft(context.Background(), provider.DraftInput{Raw: raw})
+			args := map[string]any{"account_id": "acc_ro", "from_address": "ro@x.com", "draft_id": "acc_ro:" + rd.ID}
+			prepare(e, args)
+			e.ap.Down = true
+			var out tools.RequestSendOut
+			res := e.call(tools.ToolRequestSend, args, &out)
+			if !res.IsError || out.Status == "needs_enable" || out.EnableApprovalURL != "" {
+				t.Fatalf("an unreachable approver must be an error, not needs_enable: %+v %q", out, errText(res))
+			}
+		})
+	}
+}
