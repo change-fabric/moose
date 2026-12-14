@@ -34,7 +34,9 @@ const legacyWait = StateRetryAfter * time.Second
 // not match): the owner checks Sent and nothing is ever retried. retrying means
 // an early refusal (the hourly cap, a temporary send block) left the request
 // unclaimed, so the same approval can still be sent. waiting_for_enable is
-// reserved for the send-on-approval phase.
+// reserved for the send-on-approval phase. would_send is terminal: live sending
+// is switched off (email.send.live is false), so the approval was consumed and
+// nothing was sent.
 const (
 	ExecWaitingForAgent  = "waiting_for_agent"
 	ExecWaitingForEnable = "waiting_for_enable"
@@ -42,6 +44,7 @@ const (
 	ExecSent             = "sent"
 	ExecFailed           = "failed"
 	ExecUncertain        = "uncertain"
+	ExecWouldSend        = "would_send"
 	ExecRetrying         = "retrying"
 )
 
@@ -59,6 +62,8 @@ func execution(req store.Request) string {
 		return ExecSent
 	case store.OutcomeUncertain:
 		return ExecUncertain
+	case store.OutcomeWouldSend:
+		return ExecWouldSend
 	case store.OutcomeFailed:
 		// Sequence 0 is a refusal made before the ledger claimed the send
 		// (reportEarly in sendflow). Only the reasons that clear on their own are
@@ -98,6 +103,8 @@ func batchExecution(children []string) string {
 		return ExecFailed
 	case has[ExecWaitingForAgent]:
 		return ExecWaitingForAgent
+	case has[ExecWouldSend] && !has[ExecSent]:
+		return ExecWouldSend
 	}
 	return ExecSent
 }

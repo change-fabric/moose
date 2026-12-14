@@ -110,3 +110,27 @@ test("execution tracker survives a state error and reports uncertain", async ({ 
   await expect(page.locator("#execution")).toContainText("may have gone out", { timeout: 20_000 });
   await expect(page.locator("#execution")).toContainText("Sent folder");
 });
+
+// A dry run (email.send.live off) ends in would_send: the page says nothing was
+// sent and stops asking.
+test("execution tracker stops on a dry run", async ({ page, stack, request }) => {
+  test.setTimeout(60_000);
+  await stack.signIn();
+  const res = await request.post("/__fixture/mail", {
+    data: { account: "acct-sending", to: ["lee@elsewhere.example"], subject: "Execution dry run", body: "Body." },
+  });
+  const id = ((await res.json()) as { items: { request_id: string }[] }).items[0].request_id;
+  await stack.decide(id, "approve");
+  let polls = 0;
+  await page.route(`**/approve/r/${id}/state`, (route) => {
+    polls++;
+    return route.continue();
+  });
+  await page.goto(`/approve/r/${id}`);
+  await expect(page.locator("#execution")).toContainText("Say 'done'");
+  await stack.outcome(id, "would_send", { seq: 1 });
+  await expect(page.locator("#execution")).toContainText("dry-run mode", { timeout: 20_000 });
+  const seen = polls;
+  await page.waitForTimeout(7_000);
+  expect(polls).toBe(seen);
+});

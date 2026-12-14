@@ -113,7 +113,7 @@ const script = `
   }
   // After an approved send the page follows what happens to it: it asks
   // /state again after Retry-After (5 s when absent) until the send is sent,
-  // failed or uncertain, and only ever writes fixed text. An answer without an
+  // failed, uncertain or would_send (a dry run), and only ever writes fixed text. An answer without an
   // execution (a 500 {"error":"internal"}, a dropped connection) is transient:
   // it backs off, 5 s doubling to 60 s, and asks again. Only a 404 ends it.
   var ex = $("execution");
@@ -125,6 +125,7 @@ const script = `
       sent: "Sent.",
       failed: "The send failed. Ask Claude what happened.",
       uncertain: "The send may have gone out. Check your Sent folder before anything else. It will not be retried.",
+      would_send: "Sending is in dry-run mode (email.send.live is off), so nothing was sent.",
       retrying: "Not sent yet. It can still go out: say 'done' in your chat to try again."
     };
     var misses = 0;
@@ -139,7 +140,7 @@ const script = `
         if (!e || !words[e]) throw new Error("no execution");
         misses = 0;
         ex.textContent = words[e];
-        if (e === "sent" || e === "failed" || e === "uncertain") return;
+        if (e === "sent" || e === "failed" || e === "uncertain" || e === "would_send") return;
         setTimeout(poll, (x.wait > 0 ? x.wait : 5) * 1000);
       }).catch(function () {
         misses++;

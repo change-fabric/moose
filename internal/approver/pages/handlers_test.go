@@ -411,6 +411,7 @@ func TestStateReportsExecution(t *testing.T) {
 		{"refused by a send block can still be sent", store.Request{Kind: api.KindEmailSend, Status: store.StatusApproved, Outcome: store.OutcomeFailed, OutcomeReason: "blocked"}, ExecRetrying},
 		{"an invalid receipt stays failed", store.Request{Kind: api.KindEmailSend, Status: store.StatusApproved, Outcome: store.OutcomeFailed, OutcomeReason: "receipt_invalid"}, ExecFailed},
 		{"a claimed send that failed stays failed", store.Request{Kind: api.KindEmailSend, Status: store.StatusConsumed, Outcome: store.OutcomeFailed, OutcomeSeq: 2, OutcomeReason: "rate_limited"}, ExecFailed},
+		{"dry run is terminal", store.Request{Kind: api.KindEmailSend, Status: store.StatusConsumed, Outcome: store.OutcomeWouldSend, OutcomeSeq: 1}, ExecWouldSend},
 		{"pending", store.Request{Kind: api.KindEmailSend, Status: store.StatusPending}, ""},
 		{"denied", store.Request{Kind: api.KindEmailSend, Status: store.StatusDenied}, ""},
 		{"an enable is not a send", store.Request{Kind: api.KindAccountSendEnable, Status: store.StatusApproved}, ""},
@@ -443,6 +444,7 @@ func TestStateAggregatesBatchChildOutcomes(t *testing.T) {
 		{"one still executing", []string{store.OutcomeSent, store.OutcomeExecuting}, ExecSending},
 		{"one not started", []string{store.OutcomeSent, ""}, ExecSending},
 		{"none started", []string{"", ""}, ExecWaitingForAgent},
+		{"dry run batch", []string{store.OutcomeWouldSend, store.OutcomeWouldSend}, ExecWouldSend},
 		{"failed and sent", []string{store.OutcomeSent, store.OutcomeFailed}, ExecFailed},
 		{"pending beats failed", []string{store.OutcomeFailed, store.OutcomeExecuting}, ExecSending},
 	} {

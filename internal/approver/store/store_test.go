@@ -1431,3 +1431,20 @@ func TestSweepRecordsALapsedSweptKindAsExpired(t *testing.T) {
 		})
 	}
 }
+
+// A dry run is a terminal outcome that replaces an early failed report and is
+// never replaced by a lower one.
+func TestOutcomeWouldSendRanksAboveFailed(t *testing.T) {
+	backends(t, func(t *testing.T, e env) {
+		approved(t, e, "apr_dry")
+		if r := report(t, e, "apr_dry", store.OutcomeFailed, 0, false); !r.Applied {
+			t.Fatalf("early failed = %+v", r)
+		}
+		if r := report(t, e, "apr_dry", store.OutcomeWouldSend, 1, false); !r.Applied || r.Request.Outcome != store.OutcomeWouldSend {
+			t.Fatalf("would_send = %+v", r)
+		}
+		if r := report(t, e, "apr_dry", store.OutcomeFailed, 2, false); !r.Ignored {
+			t.Fatalf("failed after would_send = %+v, want ignored", r)
+		}
+	})
+}

@@ -278,15 +278,20 @@ const (
 	OutcomeFailed    = "failed"
 	OutcomeUncertain = "uncertain"
 	OutcomeExpired   = "expired"
+	// OutcomeWouldSend is a dry run: live sending is off, nothing was sent.
+	OutcomeWouldSend = "would_send"
 )
 
-// outcomeRank orders the terminal outcomes: sent > uncertain > failed > expired.
+// outcomeRank orders the terminal outcomes: sent > uncertain > would_send >
+// failed > expired.
 // executing is not terminal.
 func outcomeRank(o string) int {
 	switch o {
 	case OutcomeSent:
-		return 4
+		return 5
 	case OutcomeUncertain:
+		return 4
+	case OutcomeWouldSend:
 		return 3
 	case OutcomeFailed:
 		return 2
