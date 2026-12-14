@@ -49,7 +49,7 @@
 .status.bad { color: var(--error); font-weight: 600; }
 .status.off { color: var(--muted); }
 .mark { width: 20px; height: 20px; flex: none; }
-.mark-none { display: inline-block; }
+.mark-none { display: inline-block; box-sizing: border-box; border: 1px dashed var(--border); border-radius: var(--radius); background: var(--surface-subtle); }
 .inline-form { margin: 0; }
 /* Phones: Reconnect drops to its own line under the address, aligned with
    the text, so the address keeps the full row width. */

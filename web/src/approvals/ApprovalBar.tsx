@@ -46,7 +46,7 @@ export const ApprovalBar = forwardRef<HTMLButtonElement, BarProps>(function Appr
           <button ref={approveRef} type="button" className="btn primary" disabled={p.busy || !p.canApprove} onClick={p.onApprove}>
             {p.busy ? "Waiting for your passkey" : p.verb}
           </button>
-          <button type="button" className="btn" disabled={p.busy || p.dead} onClick={p.onAskDeny}>
+          <button type="button" className="btn deny" disabled={p.busy || p.dead} onClick={p.onAskDeny}>
             Deny
           </button>
           {p.canSkip && (

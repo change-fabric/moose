@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { activeCount, applyFilters, canDecide, compactAge, historyState, NO_FILTERS, type Row, typeOf, untilText } from "./model";
+import { activeCount, applyFilters, canDecide, compactAge, historyRow, historyState, NO_FILTERS, type Row, TYPE_LABEL, typeOf, untilText } from "./model";
 import { inSpans, splitDates, stem } from "./searchIndex";
 import { merge } from "./useQueue";
-import { item, view } from "./__fixtures__";
+import { entry, item, view } from "./__fixtures__";
 
 describe("historyState (A9)", () => {
   const cases: [Record<string, string>, string, string][] = [
@@ -108,5 +108,35 @@ describe("merge", () => {
     const shown = merge(prev, [same, b], false, false);
     expect(shown.items.map((i) => i.id)).toEqual(["apr_ccbcc", "apr_single"]);
     expect(merge([], [a, b], true, true).items).toHaveLength(2); // the first load is never held
+  });
+});
+
+describe("history rows", () => {
+  it("history titles are kind aware", () => {
+    const kinds: [string, string][] = [
+      ["account-send-enable", "Turn on sending"],
+      ["contact-trust-batch", "Trust contacts"],
+      ["calendar-invite", "Calendar invite"],
+      ["account-invite-enable", "Turn on calendar invites"],
+      ["email-send-batch", "Batch of emails"],
+    ];
+    for (const [kind, title] of kinds) {
+      const r = historyRow({ ...entry("enable-send"), kind, view: undefined, account_id: "acct_1" });
+      expect(r.title).toBe(title);
+      expect(r.accountLabel).not.toBe("No account");
+      expect(r.accountLabel).toContain("acct_1");
+    }
+  });
+
+  it("labels the account by nickname then address", () => {
+    const e = entry("enable-send");
+    const from = e.view?.from;
+    expect(from).toBeTruthy();
+    const r = historyRow({ ...e, view: { ...e.view!, from: { ...from!, nickname: "work", address: "a@example.com" } } });
+    expect(r.accountLabel).toBe("work (a@example.com)");
+  });
+
+  it("account settings chip label", () => {
+    expect(TYPE_LABEL.other).toBe("Account settings");
   });
 });

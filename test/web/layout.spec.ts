@@ -173,3 +173,18 @@ test("on a phone the standalone approval shows the start of the message above th
   // At least four lines (4 x 24px) of the message sit above the bar's top edge.
   expect(bar.y - body.y, `message top ${Math.round(body.y)}px, bar top ${Math.round(bar.y)}px`).toBeGreaterThanOrEqual(96);
 });
+
+for (const [label, width, height] of [["desktop", 1280, 900], ["phone", 390, 800]] as const) {
+  test(`deny and approve share width and height on ${label}`, async ({ page, stack }) => {
+    await stack.signIn();
+    await page.setViewportSize({ width, height });
+    await openApprovals(page);
+    await row(page, /Proposal with all recipients/).click();
+    const bar = page.getByRole("group", { name: "Decide this request" });
+    const a = await bar.getByRole("button", { name: /^Approve/ }).boundingBox();
+    const d = await bar.getByRole("button", { name: "Deny" }).boundingBox();
+    expect(a && d, "both buttons have a box").toBeTruthy();
+    expect(Math.abs(a!.width - d!.width)).toBeLessThanOrEqual(1);
+    expect(Math.abs(a!.height - d!.height)).toBeLessThanOrEqual(1);
+  });
+}

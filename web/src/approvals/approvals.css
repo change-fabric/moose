@@ -118,7 +118,8 @@ body[data-bar] .shell-main.full { height: 100dvh; }
 /* The permanent decision bar: the last grid row, always on screen. */
 .bar { padding: var(--space-3) var(--detail-pad, var(--gutter)) calc(var(--space-3) + env(safe-area-inset-bottom)); background: var(--surface); border-top: 1px solid var(--acct-border, var(--border)); }
 .bar-row { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
-.bar-row .btn.primary { flex: 1 1 10rem; }
+.bar-row .btn.primary, .bar-row .btn.deny { flex: 1 1 100%; min-height: 3.5rem; font-size: 1.2rem; }
+.bar-row .btn.deny { background: transparent; color: var(--error); border-color: var(--error); }
 .bar-msg { display: flex; gap: var(--space-2); margin: 0 0 var(--space-2); color: var(--muted); font-size: var(--text-sm); }
 .bar-msg.bad { color: var(--error); font-weight: 600; }
 .bar-ask { flex: 1 1 100%; margin: 0; font-weight: 600; }

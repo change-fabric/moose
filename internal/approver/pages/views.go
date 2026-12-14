@@ -49,10 +49,11 @@ pre.body{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--canvas);bo
 .chip.neutral{color:var(--ink);background:var(--surface-subtle);border-color:var(--border)}
 .way-back a{display:inline-flex;align-items:center;min-height:var(--target,44px)}
 .sha{font-family:var(--mono);font-size:.833rem;overflow-wrap:anywhere}
-.actions.confirm button,#decide #approve,#register,#login{width:100%;min-height:3.5rem;font-size:1.2rem}
+.actions.confirm button,#decide #approve,#decide #deny,#register,#login{width:100%;min-height:3.5rem;font-size:1.2rem}
 #decide{flex-direction:column;align-items:stretch;position:sticky;bottom:0;z-index:1;margin:1rem calc(-1*var(--gutter)) 0;padding:var(--space-3) var(--gutter) calc(var(--space-3) + env(safe-area-inset-bottom));background:var(--canvas);border-top:1px solid var(--border)}
 html{scroll-padding-bottom:9rem}
-#decide #deny{align-self:center;min-width:8rem}
+#decide{max-width:40rem}
+#decide #deny{background:transparent;border:2px solid var(--error);color:var(--error)}
 .error{color:var(--error);font-weight:600}
 details.tech{margin:1rem 0 0}
 details.tech>summary{display:inline-flex;align-items:center;min-height:var(--target);cursor:pointer;color:var(--accent)}
