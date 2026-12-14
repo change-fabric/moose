@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -104,6 +105,42 @@ func TestTextSearchReturnsImmutableIDsOnEveryPage(t *testing.T) {
 	}
 	if searches != 2 {
 		t.Errorf("saw %d $search requests, want 2 (both pages)", searches)
+	}
+}
+
+// A text search id Graph cannot translate is kept as returned, and a refused
+// translate call fails the search rather than returning REST ids.
+func TestTextSearchTranslateFallbacks(t *testing.T) {
+	s := &stub{}
+	var refuse atomic.Bool
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/translateExchangeIds") {
+			if refuse.Load() {
+				gerr(w, http.StatusForbidden, "error_item_not_found.json", nil)
+				return
+			}
+			writeJSON(w, map[string]any{"value": []map[string]any{{"sourceId": "other", "targetId": "x"}}})
+			return
+		}
+		s.ServeHTTP(w, r)
+	}))
+	t.Cleanup(ts.Close)
+	s.base = ts.URL + "/v1.0"
+	g := graphapi.New(nil)
+	g.BaseURL = s.base
+	c := graph.New(g)
+	hit := seed(t, s, provider.MailboxInbox, "Quarterly plan", "numbers", time.Now(), false)
+	res, err := c.Search(context.Background(), provider.Query{Text: "quarterly"})
+	if err != nil || len(res.Messages) != 1 || res.Messages[0].ID != "REST-"+hit.ID {
+		t.Errorf("untranslated search = %+v (%v), want the id as returned", res.Messages, err)
+	}
+	res, err = c.Search(context.Background(), provider.Query{Text: "nothing matches"})
+	if err != nil || len(res.Messages) != 0 {
+		t.Errorf("empty search = %+v (%v), want no messages and no error", res.Messages, err)
+	}
+	refuse.Store(true)
+	if _, err := c.Search(context.Background(), provider.Query{Text: "quarterly"}); err == nil {
+		t.Error("refused translate: err = nil, want the Graph error")
 	}
 }
 

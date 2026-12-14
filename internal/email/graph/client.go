@@ -250,10 +250,8 @@ func (c *Client) immutableIDs(ctx context.Context, msgs []message) error {
 	for i, m := range msgs {
 		in[i] = m.ID
 	}
-	body, err := json.Marshal(map[string]any{"inputIds": in, "sourceIdType": "restId", "targetIdType": "restImmutableEntryId"})
-	if err != nil {
-		return fmt.Errorf("graph: %w", err)
-	}
+	// Marshalling strings cannot fail.
+	body, _ := json.Marshal(map[string]any{"inputIds": in, "sourceIdType": "restId", "targetIdType": "restImmutableEntryId"})
 	var res struct {
 		Value []struct {
 			SourceID string `json:"sourceId"`
