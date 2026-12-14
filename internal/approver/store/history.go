@@ -339,7 +339,10 @@ type OutcomeResult struct {
 // uncertain beats failed beats expired. A lower report than the stored terminal
 // state is acknowledged and not applied, a higher one replaces it, executing
 // never overwrites a terminal state, and a report with an older sequence than
-// the stored one is ignored. Reporting expired after execution began, or
+// the stored one is ignored. A sequence 0 failed report (a refusal before the
+// claim) is provisional: any report at a positive sequence replaces it, and of
+// two such refusals the final one (not RetryableRefusal) wins in either order.
+// Reporting expired after execution began, or
 // anything that is not an outcome, is ErrInvalidTransition. A request that was
 // never approved is ErrInvalidTransition too.
 func (s *Store) ApplyOutcome(ctx context.Context, id string, rep OutcomeReport, now time.Time) (OutcomeResult, error) {
@@ -357,6 +360,17 @@ func (s *Store) ApplyOutcome(ctx context.Context, id string, rep OutcomeReport, 
 		case rep.Seq < r.OutcomeSeq:
 			res.Ignored = true
 			return r, nil, errNoWrite
+		case cur == OutcomeFailed && r.OutcomeSeq == 0 && rep.Seq > 0 && rep.State != OutcomeExpired:
+			// A refusal made before the claim (sequence 0) is not final: the
+			// retry's own reports replace it, whatever their state, so a claimed
+			// send that fails without an executing report still lands.
+		case cur == OutcomeFailed && rep.State == OutcomeFailed && r.OutcomeSeq == 0 && rep.Seq == 0:
+			// Two refusals before the claim: a final one (an invalid receipt)
+			// wins over a retryable one whichever arrives first.
+			if RetryableRefusal(r.OutcomeReason) && !RetryableRefusal(rep.Reason) {
+				break
+			}
+			return r, nil, errNoWrite
 		case cur == rep.State:
 			// moose-email records trust results after the sent report, under a
 			// later sequence, so a sent report that adds them is not a repeat.
@@ -366,9 +380,6 @@ func (s *Store) ApplyOutcome(ctx context.Context, id string, rep OutcomeReport, 
 			r.OutcomeSeq, r.TrustResults = rep.Seq, append([]estore.TrustResult(nil), rep.Trust...)
 			res.Applied = true
 			return r, nil, nil
-		case outcomeRank(cur) > 0 && cur == OutcomeFailed && r.OutcomeSeq == 0 && rep.Seq > 0:
-			// A refusal made before the claim (sequence 0) is not final: the
-			// retry's own reports, executing included, replace it.
 		case outcomeRank(cur) > 0: // a terminal state is stored
 			if rep.State == OutcomeExecuting {
 				res.Ignored = true
@@ -398,6 +409,11 @@ func (s *Store) ApplyOutcome(ctx context.Context, id string, rep OutcomeReport, 
 	}
 	return res, err
 }
+
+// RetryableRefusal reports whether an early (sequence 0) failed reason is one
+// that clears on its own: nothing was claimed and the same approval can still
+// be sent. The approver pages read the same two reasons.
+func RetryableRefusal(reason string) bool { return reason == "rate_limited" || reason == "blocked" }
 
 func addsTrust(r Request, rep OutcomeReport) bool {
 	return rep.State == OutcomeSent && len(rep.Trust) > 0 && len(r.TrustResults) == 0 && rep.Seq > r.OutcomeSeq

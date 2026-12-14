@@ -74,7 +74,7 @@ func execution(req store.Request, now time.Time) string {
 		// Sequence 0 is a refusal made before the ledger claimed the send
 		// (reportEarly in sendflow). Only the reasons that clear on their own are
 		// retryable; an invalid receipt stays terminal.
-		if req.OutcomeSeq == 0 && (req.OutcomeReason == "rate_limited" || req.OutcomeReason == "blocked") {
+		if req.OutcomeSeq == 0 && store.RetryableRefusal(req.OutcomeReason) {
 			if lapsed {
 				return ExecExpired
 			}
