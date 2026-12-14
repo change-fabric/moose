@@ -1,0 +1,191 @@
+#!/usr/bin/env bash
+# Runs the CI checks that fail most often, locally and fast, before a push.
+# Fails on the first failing step and names its command. See docs/pre-push.md.
+#
+#   ./scripts/pre-push                 # every step that the changed paths need
+#   ./scripts/pre-push --specs PATH... # print the Playwright specs PATHs map to
+#   ./scripts/pre-push --changed       # print the changed paths it would act on
+#   ./scripts/pre-push --excluded      # print the excluded specs and reasons
+#
+# Changed paths are the branch diff against PRE_PUSH_BASE (default origin/main)
+# plus uncommitted and untracked files. Go runs only through scripts/go (make),
+# Node and Playwright only through their scripts/ wrappers.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+ALL_SPECS="all"
+
+# Specs the fast check never runs, each with its reason. The default Playwright
+# config ignores screens.spec.ts (it needs MOOSE_E2E_SET=screens, as `make
+# screens` sets); CI runs it. scripts/pre-push_test.sh fails when a spec is
+# neither here nor reachable from a path.
+EXCLUDED_SPECS=(
+  "screens.spec.ts: ignored by the default config; make screens runs it"
+)
+
+excluded() {
+  local e
+  for e in "${EXCLUDED_SPECS[@]}"; do [[ "${e%%:*}" == "$1" ]] && return 0; done
+  return 1
+}
+
+# all_specs prints every spec under test/web the fast check can run.
+all_specs() {
+  local f
+  for f in test/web/*.spec.ts; do
+    [[ -e "$f" ]] || continue
+    excluded "${f#test/web/}" || echo "${f#test/web/}"
+  done
+}
+
+# specs_for PATH prints the spec files (relative to test/web) a change to PATH
+# should run, one per line, or "all". Conservative on purpose: the web fixture
+# links most of internal/ (go list -deps ./test/web/fixture), so anything a
+# spec can observe runs every spec. Only a spec file itself is narrow.
+specs_for() {
+  case "$1" in
+    test/web/deployed/*) ;;
+    test/web/*.spec.ts) excluded "${1#test/web/}" || basename "$1" ;;
+    test/web/*) echo "$ALL_SPECS" ;; # lib.ts, states.ts, fixture, config, lockfile
+    internal/drive/* | cmd/moose-drive* | cmd/moose-relay-proxy/*) ;; # Drive: not in the fixture
+    internal/* | cmd/* | web/*) echo "$ALL_SPECS" ;;
+  esac
+}
+
+# map_specs reads paths on stdin and prints the sorted, unique spec list; "all"
+# expands to every spec not on EXCLUDED_SPECS.
+map_specs() {
+  local p out=""
+  while IFS= read -r p; do
+    [[ -n "$p" ]] || continue
+    out+="$(specs_for "$p")"$'\n'
+  done
+  if grep -qx "$ALL_SPECS" <<<"$out"; then out="$(all_specs)"; fi
+  grep -v '^$' <<<"$out" | sort -u || true
+}
+
+# needs_install DIR succeeds when DIR/node_modules is missing or was installed
+# from a different package-lock.json than the one there now.
+needs_install() {
+  local marker="$1/node_modules/.pre-push-lock"
+  [[ -f "$1/package-lock.json" ]] || die "no package-lock.json in $1"
+  [[ -f "$marker" ]] || return 0
+  [[ "$(cat "$marker")" != "$(git hash-object "$1/package-lock.json")" ]]
+}
+
+die() { echo "pre-push: $*" >&2; exit 2; }
+
+# changed_paths prints every path the branch touches, one per line: the diff
+# from the merge base with PRE_PUSH_BASE to HEAD, uncommitted changes and
+# untracked files. Renames list both sides, deletions are included, and paths
+# are unquoted (-z) so spaces and non-ASCII names survive. Each git call is
+# checked on its own; a missing base or merge base is an error, never an empty
+# list.
+changed_paths() {
+  local base="${PRE_PUSH_BASE:-origin/main}" mb committed worktree untracked
+  git rev-parse --verify --quiet "$base^{commit}" >/dev/null ||
+    die "base '$base' does not resolve to a commit; run git fetch origin or set PRE_PUSH_BASE"
+  mb="$(git merge-base "$base" HEAD)" || die "no merge base between '$base' and HEAD"
+  committed="$(git diff -z --no-renames --name-only "$mb" HEAD | tr '\0' '\n')" ||
+    die "git diff $mb HEAD failed"
+  worktree="$(git diff -z --no-renames --name-only HEAD | tr '\0' '\n')" ||
+    die "git diff HEAD failed"
+  untracked="$(git ls-files -z --others --exclude-standard | tr '\0' '\n')" ||
+    die "git ls-files failed"
+  printf '%s\n%s\n%s\n' "$committed" "$worktree" "$untracked" | grep -v '^$' | sort -u || true
+}
+
+# install DIR TARGET runs make TARGET when needed and records the lockfile hash.
+install() {
+  if needs_install "$1"; then
+    step "$2" make "$2"
+    git hash-object "$1/package-lock.json" >"$1/node_modules/.pre-push-lock"
+  fi
+}
+
+if [[ "${1:-}" == "--needs-install" ]]; then
+  [[ $# -eq 2 ]] || die "usage: pre-push --needs-install DIR"
+  if needs_install "$2"; then echo yes; else echo no; fi
+  exit 0
+fi
+
+if [[ "${1:-}" == "--excluded" ]]; then
+  printf '%s\n' "${EXCLUDED_SPECS[@]}"
+  exit 0
+fi
+
+if [[ "${1:-}" == "--specs" ]]; then
+  shift
+  printf '%s\n' "$@" | map_specs
+  exit 0
+fi
+
+if [[ "${1:-}" == "--changed" ]]; then
+  changed_paths
+  exit 0
+fi
+
+[[ $# -eq 0 ]] || die "unknown argument: $1 (see the header of scripts/pre-push)"
+
+# Not inside $(...) directly: a die in changed_paths must stop the script.
+changed_file="$(mktemp)"
+trap 'rm -f "$changed_file"' EXIT
+changed_paths >"$changed_file"
+changed="$(cat "$changed_file")"
+echo "== pre-push: $(grep -c . "$changed_file" || true) changed paths against ${PRE_PUSH_BASE:-origin/main}"
+
+summary=()
+total_start=$SECONDS
+
+# step NAME CMD... runs one check, timing it; on failure prints the command and exits.
+step() {
+  local name="$1"; shift
+  local start=$SECONDS
+  echo "== pre-push: $name ($*)"
+  if ! "$@"; then
+    local took=$((SECONDS - start))
+    summary+=("FAIL  ${took}s  $name")
+    printf '%s\n' "${summary[@]}"
+    echo "pre-push: failed: $*" >&2
+    exit 1
+  fi
+  local took=$((SECONDS - start))
+  summary+=("ok    ${took}s  $name")
+  echo "== pre-push: $name ok in ${took}s"
+}
+
+# changed_under PREFIX: some changed path starts with PREFIX (no regex).
+changed_under() { awk -v p="$1" 'index($0, p) == 1 { f = 1 } END { exit !f }' <<<"$changed"; }
+
+step docs-check make docs-check
+step vet make vet
+step cover make cover
+step license-check make license-check
+
+if changed_under deploy/terraform/; then
+  step tf-fmt ./scripts/terraform -chdir=deploy/terraform fmt -check -recursive
+  step tf-validate make tf-validate
+fi
+
+if changed_under web/; then
+  install web web-install
+  step web-typecheck make web-typecheck
+  step web-test make web-test
+  step web-drift make web-drift
+fi
+
+specs="$(map_specs <<<"$changed")"
+if [[ -n "$specs" ]]; then
+  install test/web e2e-install
+  step webfixture make webfixture
+  spec_args=()
+  while IFS= read -r s; do spec_args+=("$s"); done <<<"$specs"
+  label="${#spec_args[@]} specs"
+  commit="$(git rev-parse --short=12 HEAD)" || die "cannot read HEAD"
+  step "e2e chromium: $label" \
+    env MOOSE_FIXTURE_COMMIT="$commit" ./scripts/playwright npx playwright test \
+    --project chromium-google --project chromium-microsoft ${spec_args[@]+"${spec_args[@]}"}
+fi
+
+echo "== pre-push summary ($((SECONDS - total_start))s total)"
+printf '%s\n' "${summary[@]}"
