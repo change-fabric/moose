@@ -34,6 +34,23 @@ if [[ -n "${MOOSE_PLAYWRIGHT_NPM_CACHE:-}" ]]; then
   cache=(-v "$MOOSE_PLAYWRIGHT_NPM_CACHE:/tmp/.npm")
 fi
 
+# Pull the image under a timeout, retrying: a stalled registry layer download
+# otherwise blocks `docker run` until the CI job limit. MOOSE_PLAYWRIGHT_PULL_TIMEOUT
+# is the seconds allowed per attempt (default 180, three attempts).
+if ! docker image inspect "$PW_IMAGE" >/dev/null 2>&1; then
+  tmo=()
+  if command -v timeout >/dev/null 2>&1; then
+    tmo=(timeout "${MOOSE_PLAYWRIGHT_PULL_TIMEOUT:-180}")
+  elif command -v gtimeout >/dev/null 2>&1; then
+    tmo=(gtimeout "${MOOSE_PLAYWRIGHT_PULL_TIMEOUT:-180}")
+  fi
+  for attempt in 1 2 3; do
+    if ${tmo[@]+"${tmo[@]}"} docker pull "$PW_IMAGE" >&2; then break; fi
+    echo "playwright: image pull attempt $attempt failed or timed out" >&2
+    if [[ "$attempt" == 3 ]]; then exit 1; fi
+  done
+fi
+
 exec docker run --rm --init --ipc=host \
   -u "$(id -u):$(id -g)" \
   -v "$repo:/src" \

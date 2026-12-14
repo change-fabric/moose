@@ -223,11 +223,25 @@ jobs:
           path: .cache/playwright-npm
           key: playwright-npm-${{ hashFiles('test/web/package-lock.json') }}
           restore-keys: playwright-npm-
+      # A stalled mcr.microsoft.com layer download once held a job to the 30
+      # minute limit; scripts/playwright retries the pull under a timeout.
+      - name: Pull the Playwright image
+        timeout-minutes: 10
+        run: ./scripts/playwright true
       - name: Flows, keyboard, forms, layout and p95
-        timeout-minutes: 20
+        timeout-minutes: 15
         run: make e2e-web
+      - name: Diagnostics after a failed or timed-out run
+        if: ${{ failure() }}
+        run: |
+          docker ps -a || true
+          for id in $(docker ps -aq); do
+            echo "=== container $id (last 200 lines)"
+            docker logs --tail 200 "$id" 2>&1 || true
+          done
+          df -h . || true
       - name: Upload the report, p95 results and failure traces
-        if: ${{ !cancelled() }}
+        if: ${{ always() }}
         uses: actions/upload-artifact@v4
         with:
           name: e2e-results-${{ matrix.browser }}-${{ strategy.job-index }}-${{ github.sha }}
