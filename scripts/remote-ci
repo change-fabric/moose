@@ -9,6 +9,7 @@
 #                            exit 0 only if every build succeeded
 #   cost                     month-to-date spend for the Project tag
 #   files                    print the paths run would upload (no AWS)
+#   pack ZIP                 write the upload zip to ZIP (no AWS)
 #
 # TARGET is one of pre-push, cover, e2e-web, e2e-web-shard (the allow-list in
 # deploy/ci/remote-ci-build). --shards N starts N builds of e2e-web-shard,
@@ -16,9 +17,10 @@
 #
 # The upload is the tracked files plus untracked files git does not ignore,
 # minus the deny list in allowed(): never .git, .env files, node_modules,
-# Terraform state, tfvars, backend.tf or secrets/. A zip of the merge-base
-# tree with REMOTE_CI_BASE (default origin/main) rides along so the build can
-# diff against it.
+# Terraform state, tfvars, backend.tf or secrets/, no symlink pointing out of
+# the tree, and nothing over REMOTE_CI_MAX_FILE_BYTES (default 50 MiB). A zip
+# of the merge-base tree with REMOTE_CI_BASE (default origin/main), through the
+# same deny list, rides along so the build can diff against it.
 #
 # Environment: REMOTE_CI_ENV_DIR (default deploy/terraform/ci) supplies the
 # terraform outputs; AWS_PROFILE and AWS_REGION pass through to scripts/aws.
@@ -31,6 +33,12 @@ ENV_DIR="${REMOTE_CI_ENV_DIR:-deploy/terraform/ci}"
 BASE_REF="${REMOTE_CI_BASE:-origin/main}"
 POLL="${REMOTE_CI_POLL_SECONDS:-10}"
 OUT_DIR="dist/remote-ci"
+# Largest single file the upload may carry; a bigger one stops the run.
+MAX_FILE_BYTES="${REMOTE_CI_MAX_FILE_BYTES:-52428800}"
+
+# One temp dir per run, removed on any exit.
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
 
 die() { echo "remote-ci: $*" >&2; exit 2; }
 aws_() { "$repo/scripts/aws" "$@"; }
@@ -50,26 +58,66 @@ allowed() {
   return 0
 }
 
-# files: tracked (still present) plus untracked non-ignored paths, one per line.
+# safe_link PATH: 0 unless PATH is a symlink whose target is absolute or
+# climbs with "..", which could point outside the repo.
+safe_link() {
+  [[ -L "$root/$1" ]] || return 0
+  case "$(readlink "$root/$1")" in
+    /* | .. | ../* | */../* | */..) return 1 ;;
+  esac
+  return 0
+}
+
+# files: tracked (still present) plus untracked non-ignored paths, one per
+# line, through the deny list. Fails (3) on a file over MAX_FILE_BYTES.
 files() {
-  local f
-  git -C "$root" ls-files -z --cached --others --exclude-standard | while IFS= read -r -d '' f; do
+  local f list="$TMP/files"
+  : >"$list"
+  while IFS= read -r -d '' f; do
     [[ -e "$root/$f" || -L "$root/$f" ]] || continue
+    allowed "$f" || continue
+    if ! safe_link "$f"; then
+      echo "remote-ci: skipping $f: symlink out of the tree" >&2
+      continue
+    fi
+    if [[ -f "$root/$f" && ! -L "$root/$f" ]] && (($(wc -c <"$root/$f") > MAX_FILE_BYTES)); then
+      echo "remote-ci: $f is over $MAX_FILE_BYTES bytes; refusing to upload" >&2
+      return 3
+    fi
+    printf '%s\n' "$f" >>"$list"
+  done < <(git -C "$root" ls-files -z --cached --others --exclude-standard)
+  sort -u "$list"
+}
+
+# base_files REV: regular files at REV that pass the same deny list. Symlinks
+# are left out of the base.
+base_files() {
+  local meta f mode type
+  while IFS=$'\t' read -r -d '' meta f; do
+    read -r mode type _ <<<"$meta"
+    [[ "$type" == blob && "$mode" != 120000 ]] || continue
     if allowed "$f"; then printf '%s\n' "$f"; fi
-  done | sort -u
+  done < <(git -C "$root" ls-tree -r -z "$1")
+}
+
+# base_zip REV ZIP: the deny-listed tree at REV as a zip.
+base_zip() {
+  local paths=() f
+  while IFS= read -r f; do paths+=("$f"); done < <(base_files "$1")
+  [[ ${#paths[@]} -gt 0 ]] || return 1
+  git -C "$root" archive --format=zip -o "$2" "$1" -- "${paths[@]}"
 }
 
 # pack ZIP: the upload zip, with .remote-ci/base.zip when BASE_REF resolves.
 pack() {
-  local zip="$1" stage mb
+  local zip="$1" stage="$TMP/stage" mb list="$TMP/upload"
   rm -f "$zip"
-  (cd "$root" && files | zip -q -X -y "$zip" -@)
+  files >"$list" || die "upload refused"
+  (cd "$root" && zip -q -X -y "$zip" -@ <"$list")
   if mb="$(git -C "$root" merge-base HEAD "$BASE_REF" 2>/dev/null)"; then
-    stage="$(mktemp -d)"
     mkdir -p "$stage/.remote-ci"
-    git -C "$root" archive --format=zip -o "$stage/.remote-ci/base.zip" "$mb"
+    base_zip "$mb" "$stage/.remote-ci/base.zip" || die "could not archive $BASE_REF"
     (cd "$stage" && zip -q -X "$zip" .remote-ci/base.zip)
-    rm -rf "$stage"
   else
     echo "remote-ci: $BASE_REF not found; the build diffs against the upload itself" >&2
   fi
@@ -164,6 +212,7 @@ run() {
   t0=$SECONDS
   assume_invoker
   aws_ s3 cp --only-show-errors "$OUT_DIR/source.zip" "s3://$out_bucket/$key"
+  rm -f "$zip"
   trap stop_builds INT TERM
   for ((i = 1; i <= n; i++)); do
     local shard=""
@@ -174,7 +223,8 @@ run() {
 
   # Poll: print new log lines per build until every build is done.
   local tokdir state idx id stream events
-  tokdir="$(mktemp -d)"
+  tokdir="$TMP/tok"
+  mkdir -p "$tokdir"
   while :; do
     state="$(aws_ codebuild batch-get-builds --ids "${BUILDS[@]}" --output json)"
     idx=0
@@ -195,7 +245,6 @@ run() {
     sleep "$POLL"
   done
   trap - INT TERM
-  rm -rf "$tokdir"
 
   # Artifacts, then the summary.
   local loc dest
@@ -244,5 +293,6 @@ case "$cmd" in
   run) run "$@" ;;
   cost) cost ;;
   files) files ;;
-  *) die "usage: remote-ci run TARGET [--shards N] | cost | files" ;;
+  pack) [[ -n "${1:-}" ]] || die "usage: remote-ci pack ZIP"; pack "$1" ;;
+  *) die "usage: remote-ci run TARGET [--shards N] | cost | files | pack ZIP" ;;
 esac

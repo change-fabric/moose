@@ -31,13 +31,25 @@ check() {
 # then the uploaded tree as HEAD.
 prepare() {
   [[ ! -e .git ]] || die "the upload must not carry .git"
+  # REMOTE_CI_COMMIT is only a label; anything but a sha (plus -dirty) is dropped.
+  local label="upload"
+  [[ ! "${REMOTE_CI_COMMIT:-}" =~ ^[0-9a-f]{7,40}(-dirty)?$ ]] || label="$REMOTE_CI_COMMIT"
+  local link
+  while IFS= read -r -d '' link; do
+    case "$(readlink "$link")" in
+      /* | .. | ../* | */../* | */..) die "symlink out of the tree in the upload: $link" ;;
+    esac
+  done < <(find . -type l -print0)
   git init -q -b remote-ci .
   git config user.email remote-ci@example.invalid
   git config user.name remote-ci
+  # zipfile extraction drops the executable bit; compare content only.
+  git config core.fileMode false
   printf '/.remote-ci/\n/dist/\n' >> .git/info/exclude
   if [[ -f .remote-ci/base.zip ]]; then
     local base
     base="$(mktemp -d)"
+    # zipfile drops absolute paths and ".." members on extraction.
     python3 -m zipfile -e .remote-ci/base.zip "$base"
     git --work-tree="$base" add -A
     git commit -q --allow-empty -m base
@@ -45,14 +57,24 @@ prepare() {
     rm -rf "$base"
   fi
   git add -A
-  git commit -q --allow-empty -m "remote-ci ${REMOTE_CI_COMMIT:-upload}"
+  git commit -q --allow-empty -m "remote-ci $label"
   [[ -f .remote-ci/base.zip ]] || git update-ref refs/remotes/origin/main HEAD
   echo "remote-ci-build: HEAD $(git rev-parse --short HEAD), origin/main $(git rev-parse --short origin/main), $(git diff --name-only origin/main...HEAD | wc -l | tr -d ' ') changed paths"
+}
+
+# need_make_target NAME: fail clearly when the uploaded Makefile lacks NAME
+# (make pre-push, for one, arrives with its own change).
+need_make_target() {
+  grep -qE "^$1:" Makefile || die "the uploaded Makefile has no '$1' target; rebase on a main that has it"
 }
 
 run() {
   local target="$1" shard="${2:-}"
   check "$target" "$shard"
+  case "$target" in
+    e2e-web-shard) need_make_target e2e-web ;;
+    *) need_make_target "$target" ;;
+  esac
   case "$target" in
     pre-push) make pre-push ;;
     cover) make cover ;;
@@ -70,7 +92,7 @@ collect() {
       cp -R "$p" "$out/$p"
     fi
   done
-  printf 'target=%s\nshard=%s\ncommit=%s\nsucceeded=%s\n' "${REMOTE_CI_TARGET:-}" "${REMOTE_CI_SHARD:-}" \
+  printf 'target=%q\nshard=%q\ncommit=%q\nsucceeded=%q\n' "${REMOTE_CI_TARGET:-}" "${REMOTE_CI_SHARD:-}" \
     "${REMOTE_CI_COMMIT:-}" "${CODEBUILD_BUILD_SUCCEEDING:-}" > "$out/remote-ci.txt"
 }
 

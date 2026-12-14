@@ -45,7 +45,7 @@ command and never evaluates the variables:
 
 | Target | Command |
 | --- | --- |
-| `pre-push` | `make pre-push` |
+| `pre-push` | `make pre-push` (the target arrives with PR #181; until then the build stops and says the Makefile lacks it) |
 | `cover` | `make cover` |
 | `e2e-web` | `make e2e-web` |
 | `e2e-web-shard` | `make e2e-web E2E_EXTRA=--shard=i/N` |
@@ -64,7 +64,10 @@ build role, not the allow-list, is the security boundary.
 
 Tracked files plus untracked files git does not ignore, never `.git`, `.env`
 files (`*.example` excepted), `node_modules`, Terraform state, `*.tfvars`,
-`backend.tf`, `tf.plan` or anything under a `secrets/` directory.
+`backend.tf`, `tf.plan` or anything under a `secrets/` directory, no
+symlink whose target is absolute or climbs with `..`, and no file over 50 MiB
+(`REMOTE_CI_MAX_FILE_BYTES`; a bigger one stops the run). The merge-base zip
+goes through the same deny list and carries no symlinks.
 `scripts/remote-ci_test.sh` (run by `make test`) checks that list and the
 target allow-list. A zip of the merge-base tree with `origin/main` rides
 along; the build turns it and the upload into a two-commit git repo so

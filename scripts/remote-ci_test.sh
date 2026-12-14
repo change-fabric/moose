@@ -45,6 +45,57 @@ for deny in .env .env.local sub/.env gone.go ignored/file.go debug.log web/node_
 done
 if grep -qE '(^|/)\.git(/|$)' <<<"$got"; then bad "never uploads .git"; else ok "never uploads .git"; fi
 
+# The base archive: a tracked secret in the merge-base commit stays out of both
+# the upload and .remote-ci/base.zip.
+b="$tmp/based"
+mkdir -p "$b/deploy/terraform/ci/env"
+git -C "$b" init -q
+git -C "$b" config user.email t@example.invalid
+git -C "$b" config user.name t
+echo a > "$b/main.go"
+echo s > "$b/.env"
+echo s > "$b/deploy/terraform/ci/env/prod.tfvars"
+echo s > "$b/terraform.tfstate"
+ln -s /etc/passwd "$b/outside"
+ln -s main.go "$b/inside"
+git -C "$b" add -A
+git -C "$b" commit -qm base
+git -C "$b" branch -q base
+echo b > "$b/main.go"
+git -C "$b" commit -qam head
+zipped="$tmp/up.zip"
+REMOTE_CI_ROOT="$b" REMOTE_CI_BASE=base "$here/remote-ci" pack "$zipped" 2>/dev/null
+up="$(python3 -m zipfile -l "$zipped" | awk 'NR>1 {print $1}')"
+mkdir -p "$tmp/x"
+(cd "$tmp/x" && python3 -m zipfile -e "$zipped" .)
+basel="$(python3 -m zipfile -l "$tmp/x/.remote-ci/base.zip" | awk 'NR>1 {print $1}')"
+check_archive() { # name list
+  local archive="$1" list="$2" deny
+  if grep -qxF main.go <<<"$list"; then ok "$archive carries main.go"; else bad "$archive carries main.go"; fi
+  for deny in .env deploy/terraform/ci/env/prod.tfvars terraform.tfstate outside; do
+    if grep -qxF "$deny" <<<"$list"; then bad "$archive never carries $deny"; else ok "$archive never carries $deny"; fi
+  done
+}
+check_archive upload "$up"
+check_archive base "$basel"
+if grep -qxF inside <<<"$up"; then ok "upload keeps an in-tree symlink"; else bad "upload keeps an in-tree symlink"; fi
+
+# A file over the size cap stops the upload.
+head -c 2048 /dev/zero > "$b/big.bin"
+if REMOTE_CI_ROOT="$b" REMOTE_CI_MAX_FILE_BYTES=1024 "$here/remote-ci" files >/dev/null 2>&1; then
+  bad "a file over the cap stops the upload"
+else ok "a file over the cap stops the upload"; fi
+rm "$b/big.bin"
+
+# The build refuses a target the uploaded Makefile lacks.
+m="$tmp/mk"
+mkdir -p "$m/deploy/ci"
+cp "$here/../deploy/ci/remote-ci-build" "$m/deploy/ci/"
+printf 'cover:\n\t@true\n' > "$m/Makefile"
+out="$(bash "$m/deploy/ci/remote-ci-build" run pre-push 2>&1 || true)"
+if grep -q "no 'pre-push' target" <<<"$out"; then ok "missing make target named"; else bad "missing make target named: $out"; fi
+if bash "$m/deploy/ci/remote-ci-build" run cover >/dev/null 2>&1; then ok "present make target runs"; else bad "present make target runs"; fi
+
 check() { # name want_rc target [shard]
   set +e
   bash "$here/../deploy/ci/remote-ci-build" check "$3" "${4:-}" >/dev/null 2>&1
