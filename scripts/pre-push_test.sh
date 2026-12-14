@@ -14,18 +14,33 @@ expect() {
   fi
 }
 
-expect "approvals.spec.ts bulk-review.spec.ts history-trust.spec.ts history.spec.ts layout.spec.ts routes.spec.ts send.spec.ts" internal/approver/history.go
-expect "approvals.spec.ts bulk-review.spec.ts history-trust.spec.ts history.spec.ts layout.spec.ts routes.spec.ts send.spec.ts" web/src/approvals/RowList.tsx
-expect "approvals.spec.ts bulk-review.spec.ts history-trust.spec.ts history.spec.ts layout.spec.ts routes.spec.ts send.spec.ts" web/src/approvals/BulkReview.tsx
-expect "approvals.spec.ts bulk-review.spec.ts history-trust.spec.ts history.spec.ts layout.spec.ts routes.spec.ts send.spec.ts" web/src/approvals/useHistory.ts
-expect "approvals.spec.ts bulk-review.spec.ts history-trust.spec.ts history.spec.ts layout.spec.ts routes.spec.ts send.spec.ts" web/src/approvals/searchIndex.ts
-expect "accounts.spec.ts connect-oauth.spec.ts enable-send.spec.ts forms.errors.spec.ts" web/src/accounts/Accounts.tsx
+all=""
+for f in test/web/*.spec.ts; do [[ "$f" == */screens.spec.ts ]] || all+="${f#test/web/} "; done
+all="${all% }"
+for p in internal/approver/enroll.go internal/approver/webauthn/x.go web/src/approvals/BulkReview.tsx \
+  web/src/accounts/Accounts.tsx web/src/shell/Shell.tsx internal/accounts/connect/x.go internal/oauthas/x.go \
+  internal/auth/pat.go internal/workspace/session/x.go internal/email/sendflow/x.go internal/webui/app/x.js \
+  cmd/moose-email/main.go test/web/lib.ts test/web/states.ts test/web/fixture/app.go test/web/playwright.config.ts; do
+  expect "$all" "$p"
+done
 expect "keyboard.spec.ts" test/web/keyboard.spec.ts
-expect "all" web/src/approvals/RowList.tsx web/src/shell/Shell.tsx
-expect "all" test/web/fixture/app.go
-expect "" internal/webui/app/assets/index.js
-expect "" README.md internal/drive/drive.go test/web/deployed/x.deployed.spec.ts
-expect "connect-oauth.spec.ts signin.spec.ts" internal/oauthas/server.go internal/auth/pat.go
+expect "" test/web/screens.spec.ts
+expect "" README.md internal/drive/drive.go cmd/moose-drive/main.go test/web/deployed/x.deployed.spec.ts docs/x.md
+
+# Completeness: every spec is reachable from some path or excluded with a reason.
+reach=" $(./scripts/pre-push --specs internal/approver/x.go | tr '\n' ' ') "
+while IFS= read -r e; do
+  [[ "$e" == *": "?* ]] || { echo "excluded spec without a reason: $e" >&2; fail=1; }
+  reach+="${e%%:*} "
+done < <(./scripts/pre-push --excluded)
+for f in test/web/*.spec.ts; do
+  n="${f#test/web/}"
+  [[ "$reach" == *" $n "* ]] || { echo "spec neither mapped nor excluded: $n" >&2; fail=1; }
+done
+for n in signin.spec.ts real-passkey.spec.ts; do
+  [[ "$(./scripts/pre-push --specs internal/approver/enroll.go)" == *"$n"* ]] ||
+    { echo "internal/approver does not run $n" >&2; fail=1; }
+done
 
 # Dependency install guard: missing, matching and stale lockfile markers.
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT

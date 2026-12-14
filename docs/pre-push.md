@@ -23,17 +23,17 @@ Changed paths are the diff against `origin/main` (override with
 ## Path to spec mapping
 
 `scripts/pre-push --specs PATH...` prints the specs a set of paths maps to.
+The mapping is conservative so it cannot drift as specs are added: the web
+fixture links most of `internal/`, so a change under `internal/`, `cmd/`,
+`web/` or the `test/web` support files (`lib.ts`, `states.ts`, `fixture/`,
+the Playwright config) runs every spec in Chromium. A change to one
+`test/web/<name>.spec.ts` runs that spec. Drive code (`internal/drive/`,
+`cmd/moose-drive*`, the relay proxy), docs and deploy files run none.
 
-| Changed path | Specs |
-| --- | --- |
-| `internal/approver/`, `web/src/approvals/` | approvals, bulk-review, history, history-trust, send, routes, layout |
-| `internal/accounts/`, `web/src/accounts/` | accounts, enable-send, connect-oauth, forms.errors |
-| `internal/email/` | send, attachments, bulk-review, history |
-| `internal/oauthas/`, `internal/auth/` | signin, connect-oauth |
-| `internal/webui/`, `internal/secheaders/` | routes, layout |
-| `test/web/<name>.spec.ts` | that spec |
-| `web/src/shell/`, `web/src/main.tsx`, `test/web/fixture/`, Playwright config | every spec |
+`screens.spec.ts` is excluded on purpose: the default Playwright config
+ignores it (it needs `MOOSE_E2E_SET=screens`, as `make screens` sets), and CI
+runs it. `scripts/pre-push --excluded` lists exclusions with their reasons.
 
-The committed bundle under `internal/webui/app/` maps to nothing: it follows
-`web/src`. `scripts/pre-push_test.sh` checks the mapping and runs first in
-`make test`. Add a row there when you add a spec or a web area.
+`scripts/pre-push_test.sh` runs first in `make test`. It checks the mapping
+and fails when a spec under `test/web` is neither reachable from a path nor
+excluded with a reason.
