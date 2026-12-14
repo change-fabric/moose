@@ -21,7 +21,7 @@ variable "env" {
 }
 
 variable "domain_name" {
-  description = "Public hostname for /email/mcp and /approve (for example moose.changefabric.org). A second tenant sets its own."
+  description = "Public hostname for /email/mcp and /approve, in a Route53 zone you control (for example moose.example.com for production and moose.staging.example.com for a staging or QA stack; any hostname works). Required: there is no default, so no deployment is tied to someone else's domain."
   type        = string
 }
 
@@ -167,7 +167,17 @@ variable "calendar_invite_live" {
 }
 
 variable "qa_mail_enabled" {
-  description = "Turns on the SMTP and IMAP provider on the email function (MOOSE_EMAIL_SMTPIMAP_ENABLED) and allows it to connect only to qa-mail.<domain_name>. Also creates the QA mail host (qa_mail.tf)."
+  description = "Turns on the SMTP and IMAP provider on the email function (MOOSE_EMAIL_SMTPIMAP_ENABLED) and allows it to connect only to the QA mail host name (qa_mail_hostname). Also creates the QA mail host (qa_mail.tf)."
   type        = bool
   default     = false
+}
+
+variable "qa_mail_hostname" {
+  description = "Optional hostname for the QA mail host, in the same Route53 zone as domain_name. Empty means qa-mail.<domain_name>. Set it when you want a name that does not follow that pattern (for example mailtest.example.com)."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.qa_mail_hostname == "" || can(regex("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,}$", var.qa_mail_hostname))
+    error_message = "qa_mail_hostname must be empty or a lowercase DNS name such as mailtest.example.com."
+  }
 }

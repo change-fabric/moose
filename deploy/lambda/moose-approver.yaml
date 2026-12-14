@@ -8,7 +8,7 @@ store:
   dynamo_table: ""           # MOOSE_DYNAMO_TABLE (the moose-approver table, not moose-email)
 approver:
   # Set by Terraform in the Lambda environment, not here:
-  #   MOOSE_APPROVER_RP_ID              the domain passkeys are scoped to (moose.changefabric.org)
+  #   MOOSE_APPROVER_RP_ID              the domain passkeys are scoped to (for example moose.example.com)
   #   MOOSE_APPROVER_ORIGIN             https://<rp id>
   #   MOOSE_APPROVER_OWNER              the tenant owner whose passkeys approve requests
   #   MOOSE_APPROVER_SIGNING_KEY_ID     asymmetric ECC_NIST_P256 SIGN_VERIFY KMS key (kms:Sign for this role only)

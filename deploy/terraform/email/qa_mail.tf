@@ -2,11 +2,11 @@
 # Everything is count-gated on var.qa_mail_enabled, so prod (false) plans no
 # change. No MX record, no Elastic IP, no NAT gateway, no SES, and Lambda
 # networking is untouched: the Lambdas reach the host over its public IPv4 name
-# (qa-mail.<domain_name>), which the instance upserts itself on boot.
+# (local.qa_mail_host: qa-mail.<domain_name> unless qa_mail_hostname is set), which the instance upserts itself on boot.
 
 locals {
   qa_mail_name = "${local.email_name}-qa-mail"
-  qa_mail_host = "qa-mail.${var.domain_name}"
+  qa_mail_host = var.qa_mail_hostname != "" ? var.qa_mail_hostname : "qa-mail.${var.domain_name}"
 }
 
 data "aws_ssm_parameter" "qa_mail_ami" {
@@ -194,7 +194,7 @@ resource "aws_instance" "qa_mail" {
   }
 
   user_data_base64 = base64gzip(templatefile("${path.module}/qa_mail_user_data.sh.tftpl", {
-    domain_name  = var.domain_name
+    qa_mail_host = local.qa_mail_host
     zone_id      = var.route53_zone_id
     region       = var.region
     idle_minutes = 30
@@ -209,5 +209,14 @@ resource "aws_instance" "qa_mail" {
   # step, not from replacing the instance.
   lifecycle {
     ignore_changes = [ami, user_data_base64]
+    # The host's DNS and Maddy units embed the host name from first boot, and
+    # ignore_changes above keeps later user data edits from touching the
+    # instance. A new host name therefore replaces the instance.
+    replace_triggered_by = [terraform_data.qa_mail_host]
   }
+}
+
+resource "terraform_data" "qa_mail_host" {
+  count = var.qa_mail_enabled ? 1 : 0
+  input = local.qa_mail_host
 }

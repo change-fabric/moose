@@ -77,6 +77,21 @@ and OAuth issuer, fixed once passkeys exist), `route53_zone_id`, `owner`,
 `budget_emails`, `budget_limit_usd`, optional `alarm_emails`, `env`, `region`
 and `aws_profile`.
 
+### Hostnames
+
+`domain_name` has no default and nothing else in the repo names a domain, so
+every deployer picks their own. Any hostname in a Route53 zone you control
+works. The convention the examples follow is `moose.<your domain>` for
+production and `moose.staging.<your domain>` for a staging or QA stack, each
+under its own `env` and state key (for example `moose/email-qa`), so two stacks
+can share an account and a zone. A business on `acme.com` might use
+`moose.acme.com` and `moose.staging.acme.com`, or `agents.acme.com` and
+`agents.staging.acme.com`; nothing needs the word moose.
+
+The QA mail host's name defaults to `qa-mail.<domain_name>`. Set
+`qa_mail_hostname` to use another name in the same zone. `domain_name` is the
+passkey rp id, so changing it later orphans enrolled passkeys.
+
 ## 4. Build, plan, apply
 
 ```

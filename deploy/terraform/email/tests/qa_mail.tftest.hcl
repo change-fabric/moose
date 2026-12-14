@@ -148,6 +148,34 @@ run "enabled_role_is_narrow" {
   }
 }
 
+run "custom_hostname_overrides_the_default" {
+  command = plan
+  variables {
+    qa_mail_enabled  = true
+    qa_mail_hostname = "mailtest.acme.example"
+  }
+  plan_options {
+    target = [aws_iam_role_policy.qa_mail]
+  }
+
+  assert {
+    condition     = contains(jsondecode(aws_iam_role_policy.qa_mail[0].policy).Statement[0].Condition["ForAllValues:StringEquals"]["route53:ChangeResourceRecordSetsNormalizedRecordNames"], "mailtest.acme.example") && contains(jsondecode(aws_iam_role_policy.qa_mail[0].policy).Statement[0].Condition["ForAllValues:StringEquals"]["route53:ChangeResourceRecordSetsNormalizedRecordNames"], "_acme-challenge.mailtest.acme.example") && !strcontains(aws_iam_role_policy.qa_mail[0].policy, "qa-mail.")
+    error_message = "qa_mail_hostname replaces qa-mail.<domain_name> in the Route53 record scope"
+  }
+}
+
+run "rejects_a_malformed_hostname" {
+  command = plan
+  variables {
+    qa_mail_enabled  = true
+    qa_mail_hostname = "Not A Host"
+  }
+  plan_options {
+    target = [aws_iam_role_policy.qa_mail]
+  }
+  expect_failures = [var.qa_mail_hostname]
+}
+
 run "secret_container_and_alarms" {
   command = plan
   variables { qa_mail_enabled = true }
