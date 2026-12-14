@@ -121,14 +121,15 @@ touch_() {
 # (STARTTLS) and 993 against the certificate chain and the host name.
 net_check() {
   local host="$1" ip="$2"
-  docker run --rm -e HOST="$host" -e IP="$ip" -e NS="${QA_MAIL_NS:-}" -e WAIT="$WAIT_SECONDS" "$NET_IMAGE" sh -c '
+  docker run --rm -e HOST="$host" -e IP="$ip" -e NS="${QA_MAIL_NS:-}" -e WAIT="$WAIT_SECONDS" \
+    -e ZONE_NS_SH="$(cat deploy/qa-mail/host/zone_ns.sh)" "$NET_IMAGE" sh -c '
     set -eu
     apk add -q --no-cache bind-tools openssl ca-certificates >/dev/null
-    domain="${HOST#*.}"
+    eval "$ZONE_NS_SH"
     end=$(( $(date +%s) + WAIT ))
     ns="$NS"
-    until [ -n "$ns" ] || ns="$(dig +short NS "$domain" | head -1)"; [ -n "$ns" ]; do
-      [ "$(date +%s)" -lt "$end" ] || { echo "no name server for $domain" >&2; exit 1; }; sleep 3
+    until [ -n "$ns" ] || ns="$(qa_zone_ns "$HOST")"; [ -n "$ns" ]; do
+      [ "$(date +%s)" -lt "$end" ] || { echo "no name server for the zone of $HOST" >&2; exit 1; }; sleep 3
     done
     until [ "$(dig +short A "$HOST" "@$ns" | head -1)" = "$IP" ]; do
       [ "$(date +%s)" -lt "$end" ] || { echo "$HOST does not resolve to $IP at $ns" >&2; exit 1; }; sleep 3
@@ -179,7 +180,7 @@ status() {
   echo "instance: $id $st"
   echo "host:     $host"
   local a
-  a="$(docker run --rm "$NET_IMAGE" sh -c "apk add -q --no-cache bind-tools >/dev/null; dig +short A $host @\$(dig +short NS ${host#*.} | head -1) | head -1")"
+  a="$(docker run --rm -e HOST="$host" -e ZONE_NS_SH="$(cat deploy/qa-mail/host/zone_ns.sh)" "$NET_IMAGE" sh -c 'apk add -q --no-cache bind-tools >/dev/null; eval "$ZONE_NS_SH"; dig +short A "$HOST" "@$(qa_zone_ns "$HOST")" | head -1')"
   echo "a record: ${a:-none}"
   if [[ "$st" == running ]]; then
     ssm_run "$id" 'echo "digest:   $(cat /opt/qa-mail/VERSION 2>/dev/null || echo none)"; echo "idle age: $(( ($(date +%s) - $(stat -c %Y /var/lib/qa-mail/last-activity)) / 60 )) min"'

@@ -365,7 +365,7 @@ export QA_ENV_DIR ?= deploy/terraform/email
 
 qa-mail-host-test:
 	docker run --rm -v "$(CURDIR):/src:ro" -w /src $(QA_MAIL_TEST_IMAGE) sh -c \
-	  'apk add -q --no-cache bash >/dev/null && sh deploy/qa-mail/host/idle_test.sh && sh deploy/qa-mail/host/reconcile_test.sh && bash scripts/qa-mail_heartbeat_test.sh'
+	  'apk add -q --no-cache bash >/dev/null && sh deploy/qa-mail/host/idle_test.sh && sh deploy/qa-mail/host/reconcile_test.sh && sh deploy/qa-mail/host/zone_ns_test.sh && bash scripts/qa-mail_heartbeat_test.sh'
 
 qa-mail-start:
 	./scripts/qa-mail start
