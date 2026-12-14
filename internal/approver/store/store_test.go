@@ -1555,3 +1555,67 @@ func TestOutcomeFinalStateIsOrderIndependent(t *testing.T) {
 		})
 	}
 }
+
+// beforeTransact runs hook once, just before the first Transact reaches the
+// backend, so a test can place a second caller between a method's read and
+// its conditional write without relying on goroutine scheduling.
+type beforeTransact struct {
+	estore.Backend
+	once sync.Once
+	hook func()
+}
+
+func (b *beforeTransact) Transact(ctx context.Context, ops []estore.Op) error {
+	b.once.Do(b.hook)
+	return b.Backend.Transact(ctx, ops)
+}
+
+// A redemption that lost the race between reading the token and consuming it
+// reports not found, whichever caller got there first.
+func TestRedeemEnrollTokenLosingTheRaceIsNotFound(t *testing.T) {
+	backends(t, func(t *testing.T, e env) {
+		ctx := context.Background()
+		now := e.clk.now()
+		tok := store.NewToken()
+		if err := e.st.CreateEnrollToken(ctx, store.EnrollToken{Hash: store.Hash(tok), Owner: "pat", Expires: now.Add(store.EnrollTTL)}); err != nil {
+			t.Fatal(err)
+		}
+		hook := &beforeTransact{Backend: e.b}
+		hook.hook = func() {
+			winner := store.Credential{Owner: "pat", ID: "winner", Data: json.RawMessage(`{}`), Created: now}
+			if err := e.st.RedeemEnrollToken(ctx, store.Hash(tok), now, winner); err != nil {
+				t.Errorf("the winning redemption: %v", err)
+			}
+		}
+		loser := store.NewWithClock(hook, sealer(t), e.clk.now)
+		err := loser.RedeemEnrollToken(ctx, store.Hash(tok), now, store.Credential{Owner: "pat", ID: "loser", Data: json.RawMessage(`{}`), Created: now})
+		if !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("the losing redemption: %v, want ErrNotFound", err)
+		}
+		if creds, _ := e.st.ListCredentials(ctx, "pat"); len(creds) != 1 || creds[0].ID != "winner" {
+			t.Fatalf("credentials = %+v, want only the winner", creds)
+		}
+	})
+}
+
+// A take that lost the race between reading the challenge and deleting it
+// reports not found, as a replay does.
+func TestTakeChallengeLosingTheRaceIsNotFound(t *testing.T) {
+	backends(t, func(t *testing.T, e env) {
+		ctx := context.Background()
+		c := store.Challenge{Hash: store.Hash("chal"), Purpose: "approve", Owner: "pat", RequestID: "apr_1", PayloadSHA256: "p", Session: json.RawMessage(`{}`), Expires: e.clk.now().Add(store.ChallengeTTL)}
+		if err := e.st.PutChallenge(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+		hook := &beforeTransact{Backend: e.b}
+		hook.hook = func() {
+			if got, err := e.st.TakeChallenge(ctx, c.Hash, e.clk.now()); err != nil || got.RequestID != "apr_1" {
+				t.Errorf("the winning take: %+v, %v", got, err)
+			}
+		}
+		loser := store.NewWithClock(hook, sealer(t), e.clk.now)
+		if _, err := loser.TakeChallenge(ctx, c.Hash, e.clk.now()); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("the losing take: %v, want ErrNotFound", err)
+		}
+	})
+}
