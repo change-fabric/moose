@@ -9,6 +9,7 @@ package graph
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -216,6 +217,11 @@ func (c *Client) Search(ctx context.Context, q provider.Query) (provider.SearchR
 	if err := c.g.GetJSON(ctx, messagesPath(q.Mailbox), params, nil, &res); err != nil {
 		return provider.SearchResult{}, err
 	}
+	if compiled.Search != "" {
+		if err := c.immutableIDs(ctx, res.Value); err != nil {
+			return provider.SearchResult{}, err
+		}
+	}
 	out := provider.SearchResult{}
 	for _, m := range res.Value {
 		out.Messages = append(out.Messages, m.convert(sys))
@@ -228,6 +234,47 @@ func (c *Client) Search(ctx context.Context, q provider.Query) (provider.SearchR
 		out.NextCursor = paging.Encode()
 	}
 	return out, nil
+}
+
+// immutableIDs rewrites the ids of a $search page to ImmutableIds. Graph
+// answers $search with REST ids even when the request carries the ImmutableId
+// Prefer header (issue #141), so the same message would otherwise get one id
+// from a text search and another from a filter search, GetMessage or
+// CreateDraft. An id Graph cannot translate is kept as returned. UNVERIFIED
+// spike row "search-immutable-id" in docs/microsoft-graph-spike.md.
+func (c *Client) immutableIDs(ctx context.Context, msgs []message) error {
+	if len(msgs) == 0 {
+		return nil
+	}
+	in := make([]string, len(msgs))
+	for i, m := range msgs {
+		in[i] = m.ID
+	}
+	body, err := json.Marshal(map[string]any{"inputIds": in, "sourceIdType": "restId", "targetIdType": "restImmutableEntryId"})
+	if err != nil {
+		return fmt.Errorf("graph: %w", err)
+	}
+	var res struct {
+		Value []struct {
+			SourceID string `json:"sourceId"`
+			TargetID string `json:"targetId"`
+		} `json:"value"`
+	}
+	if err := c.sendJSON(ctx, http.MethodPost, "/me/translateExchangeIds", body, &res); err != nil {
+		return err
+	}
+	ids := make(map[string]string, len(res.Value))
+	for _, r := range res.Value {
+		if r.SourceID != "" && r.TargetID != "" {
+			ids[r.SourceID] = r.TargetID
+		}
+	}
+	for i := range msgs {
+		if id, ok := ids[msgs[i].ID]; ok {
+			msgs[i].ID = id
+		}
+	}
+	return nil
 }
 
 // GetMessage returns one message with its body, attachment list and References.

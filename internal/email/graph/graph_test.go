@@ -49,12 +49,61 @@ func TestSearchTextUsesSearchAndNeverOrderBy(t *testing.T) {
 	if len(res.Messages) != 1 || res.Messages[0].ID != hit.ID {
 		t.Errorf("text search = %+v, want only %s", res.Messages, hit.ID)
 	}
-	last := s.Requests()[len(s.Requests())-1]
+	reqs := s.Requests()
+	// The last request translates the page's ids (issue #141); the one before is the search.
+	if len(reqs) < 2 || !strings.HasPrefix(reqs[len(reqs)-1], "POST /v1.0/me/translateExchangeIds") {
+		t.Fatalf("requests = %v, want the search followed by translateExchangeIds", reqs)
+	}
+	last := reqs[len(reqs)-2]
 	if !strings.Contains(last, "%24search=") || strings.Contains(last, "orderby") || strings.Contains(last, "filter") {
 		t.Errorf("text search request = %s, want $search only", last)
 	}
 	if !strings.Contains(last, "/me/mailFolders/inbox/messages") {
 		t.Errorf("request = %s, want the inbox well-known path", last)
+	}
+}
+
+// Issue #141: a text search must return the same ImmutableId that a filter
+// search, GetMessage and CreateDraft return, on every page, and every request
+// on the way must carry the ImmutableId Prefer header.
+func TestTextSearchReturnsImmutableIDsOnEveryPage(t *testing.T) {
+	c, s := newGraph(t)
+	var want []string
+	for i := 0; i < 3; i++ {
+		want = append(want, seed(t, s, provider.MailboxInbox, "Quarterly plan", "numbers", time.Now().Add(-time.Duration(i)*time.Minute), false).ID)
+	}
+	q := provider.Query{Mailbox: provider.MailboxInbox, Text: "quarterly", Limit: 2}
+	page1, err := c.Search(context.Background(), q)
+	if err != nil || page1.NextCursor == "" {
+		t.Fatalf("page 1: %v cursor %q", err, page1.NextCursor)
+	}
+	q.Cursor = page1.NextCursor
+	page2, err := c.Search(context.Background(), q)
+	if err != nil {
+		t.Fatalf("page 2: %v", err)
+	}
+	var got []string
+	for _, m := range append(page1.Messages, page2.Messages...) {
+		got = append(got, m.ID)
+	}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("text search ids = %v, want the immutable ids %v", got, want)
+	}
+	filtered, err := c.Search(context.Background(), provider.Query{Mailbox: provider.MailboxInbox, Subject: "Quarterly plan", Limit: 1})
+	if err != nil || len(filtered.Messages) != 1 || filtered.Messages[0].ID != got[0] {
+		t.Errorf("filter search = %+v (%v), want the text search id %s", filtered.Messages, err, got[0])
+	}
+	searches := 0
+	for i, req := range s.Requests() {
+		if !strings.Contains(s.prefers[i], graphapi.PreferImmutableID) {
+			t.Errorf("request %s Prefer = %q, want %s", req, s.prefers[i], graphapi.PreferImmutableID)
+		}
+		if strings.Contains(req, "%24search=") {
+			searches++
+		}
+	}
+	if searches != 2 {
+		t.Errorf("saw %d $search requests, want 2 (both pages)", searches)
 	}
 }
 
