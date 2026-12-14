@@ -20,7 +20,7 @@ OTHER_CMDS := $(filter-out $(addprefix cmd/,$(SERVER_CMDS) $(SPIKE_CMDS)),$(wild
 GOLANGCI_IMAGE ?= golangci/golangci-lint:v2.15.0
 ALLOWED_LICENSES := MIT,BSD-2-Clause,BSD-3-Clause,Apache-2.0,ISC,MPL-2.0
 
-.PHONY: docs-check qa-inbox-test pre-push remote-ci build test vet lint license-check test-store clean link-secrets up down logs ps lambda-drive lambda-email lambda-calendar lambda-approver lambda-sweeper approver-enroll a11y-approver relay-proxy tf-validate tf-plan e2e web-install web-typecheck web-test web-test-matrix go-test-providers web-build web-prev web-drift web-size web-licenses webfixture e2e-install e2e-web e2e-deployed screens a11y-web sandbox sandbox-down qa-mail-up qa-mail-down qa-mail-test qa-mail-host-test qa-mail-start qa-mail-stop qa-mail-status cover cover-update base-floors web-cover web-cover-update
+.PHONY: docs-check proton-bridge-test qa-inbox-test pre-push remote-ci build test vet lint license-check test-store clean link-secrets up down logs ps lambda-drive lambda-email lambda-calendar lambda-approver lambda-sweeper approver-enroll a11y-approver relay-proxy tf-validate tf-plan e2e web-install web-typecheck web-test web-test-matrix go-test-providers web-build web-prev web-drift web-size web-licenses webfixture e2e-install e2e-web e2e-deployed screens a11y-web sandbox sandbox-down qa-mail-up qa-mail-down qa-mail-test qa-mail-host-test qa-mail-start qa-mail-stop qa-mail-status cover cover-update base-floors web-cover web-cover-update
 
 build:
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o dist/ $(addprefix ./,$(OTHER_CMDS))
@@ -389,3 +389,24 @@ qa-mail-status:
 # make remote-ci TARGET=pre-push|cover|e2e-web, or TARGET=e2e-web-shard SHARDS=2.
 remote-ci:
 	./scripts/remote-ci run $(TARGET) $(if $(SHARDS),--shards $(SHARDS))
+
+# ---- Proton Mail Bridge acceptance (docs/acceptance/proton-bridge.md) ----
+#
+# Runs the tagged harness against a Bridge on the host's loopback. Not in CI:
+# it needs the account's values, which only scripts/proton-env-run supplies
+# from $MOOSE_PROTON_ENV_FILE:
+#   scripts/proton-env-run make proton-bridge-test
+# The Go container cannot see the host's 127.0.0.1, so the harness dials
+# PROTON_DIAL_HOST (default host.docker.internal) and TLS still names the
+# configured host. Only MOOSE_ names reach the container, so the values are
+# renamed here.
+PROTON_DIAL_HOST ?= host.docker.internal
+
+proton-bridge-test:
+	@test -n "$$PROTON_BRIDGE_IMAP_HOST" || { echo "run through scripts/proton-env-run" >&2; exit 2; }
+	@set -e; \
+	for n in IMAP_HOST IMAP_PORT IMAP_USERNAME IMAP_PASSWORD IMAP_SECURITY SMTP_HOST SMTP_PORT SMTP_USERNAME SMTP_PASSWORD SMTP_SECURITY CERT_SHA256 REAL_SEND_TO; do \
+	  eval "v=\$${PROTON_BRIDGE_$$n:-}"; export "MOOSE_PROTON_BRIDGE_$$n=$$v"; \
+	done; \
+	export MOOSE_PROTON_BRIDGE_DIAL_HOST=$(PROTON_DIAL_HOST); \
+	$(GO) test -count=1 -v -tags protonbridge -run TestProtonBridge ./internal/email/smtpimap/

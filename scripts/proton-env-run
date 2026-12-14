@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Run a command with the Proton Bridge values in its environment.
+#
+#   MOOSE_PROTON_ENV_FILE=<file> scripts/proton-env-run make proton-bridge-test
+#
+# The file is named only by the environment variable, never on a command line,
+# and its values are never printed. Without the variable the command is refused
+# rather than run with an empty environment.
+set -euo pipefail
+if [[ -z "${MOOSE_PROTON_ENV_FILE:-}" ]]; then
+  echo "proton-env-run: MOOSE_PROTON_ENV_FILE is not set" >&2
+  exit 2
+fi
+if [[ ! -r "$MOOSE_PROTON_ENV_FILE" ]]; then
+  echo "proton-env-run: MOOSE_PROTON_ENV_FILE is not a readable file" >&2
+  exit 2
+fi
+if [[ $# -eq 0 ]]; then
+  echo "usage: scripts/proton-env-run <command> [args...]" >&2
+  exit 2
+fi
+set -a
+# shellcheck disable=SC1090
+. "$MOOSE_PROTON_ENV_FILE"
+set +a
+exec "$@"
