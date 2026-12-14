@@ -1,0 +1,298 @@
+#!/usr/bin/env bash
+# Run moose's heavy suites on the on-demand CodeBuild project from
+# deploy/terraform/ci (docs/remote-ci.md). Every AWS call goes through
+# scripts/aws (containerized CLI); builds start as the <name>-invoker role.
+#
+#   run TARGET [--shards N]  zip the working tree, upload it, start the build,
+#                            stream its log, download artifacts into
+#                            dist/remote-ci/<build>, print time and cost, and
+#                            exit 0 only if every build succeeded
+#   cost                     month-to-date spend for the Project tag
+#   files                    print the paths run would upload (no AWS)
+#   pack ZIP                 write the upload zip to ZIP (no AWS)
+#
+# TARGET is one of pre-push, cover, e2e-web, e2e-web-shard (the allow-list in
+# deploy/ci/remote-ci-build). --shards N starts N builds of e2e-web-shard,
+# N at most the project's concurrent build limit.
+#
+# The upload is the tracked files plus untracked files git does not ignore,
+# minus the deny list in allowed(): never .git, .env files, node_modules,
+# Terraform state, tfvars, backend.tf or secrets/, no symlink pointing out of
+# the tree, and nothing over REMOTE_CI_MAX_FILE_BYTES (default 50 MiB). A zip
+# of the merge-base tree with REMOTE_CI_BASE (default origin/main), through the
+# same deny list, rides along so the build can diff against it.
+#
+# Environment: REMOTE_CI_ENV_DIR (default deploy/terraform/ci) supplies the
+# terraform outputs; AWS_PROFILE and AWS_REGION pass through to scripts/aws.
+set -euo pipefail
+
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# REMOTE_CI_ROOT points `files` at another checkout (the tests use it).
+root="${REMOTE_CI_ROOT:-$repo}"
+ENV_DIR="${REMOTE_CI_ENV_DIR:-deploy/terraform/ci}"
+BASE_REF="${REMOTE_CI_BASE:-origin/main}"
+POLL="${REMOTE_CI_POLL_SECONDS:-10}"
+OUT_DIR="dist/remote-ci"
+# Largest single file the upload may carry; a bigger one stops the run.
+MAX_FILE_BYTES="${REMOTE_CI_MAX_FILE_BYTES:-52428800}"
+
+# One temp dir per run, removed on any exit.
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+die() { echo "remote-ci: $*" >&2; exit 2; }
+aws_() { "$repo/scripts/aws" "$@"; }
+
+# allowed PATH: 0 when PATH may be uploaded.
+allowed() {
+  local p="/$1"
+  case "$p" in
+    */.git | */.git/*) return 1 ;;
+    */node_modules | */node_modules/*) return 1 ;;
+    */.terraform/* | */.terraform-validate/*) return 1 ;;
+    */secrets/*) return 1 ;;
+    */backend.tf | *.tfstate | *.tfstate.* | */tf.plan) return 1 ;;
+    *.example) return 0 ;;
+    */.env | */.env.* | *.tfvars) return 1 ;;
+  esac
+  return 0
+}
+
+# safe_link PATH: 0 unless PATH is a symlink whose target is absolute or
+# climbs with "..", which could point outside the repo.
+safe_link() {
+  [[ -L "$root/$1" ]] || return 0
+  case "$(readlink "$root/$1")" in
+    /* | .. | ../* | */../* | */..) return 1 ;;
+  esac
+  return 0
+}
+
+# files: tracked (still present) plus untracked non-ignored paths, one per
+# line, through the deny list. Fails (3) on a file over MAX_FILE_BYTES.
+files() {
+  local f list="$TMP/files"
+  : >"$list"
+  while IFS= read -r -d '' f; do
+    [[ -e "$root/$f" || -L "$root/$f" ]] || continue
+    allowed "$f" || continue
+    if ! safe_link "$f"; then
+      echo "remote-ci: skipping $f: symlink out of the tree" >&2
+      continue
+    fi
+    if [[ -f "$root/$f" && ! -L "$root/$f" ]] && (($(wc -c <"$root/$f") > MAX_FILE_BYTES)); then
+      echo "remote-ci: $f is over $MAX_FILE_BYTES bytes; refusing to upload" >&2
+      return 3
+    fi
+    printf '%s\n' "$f" >>"$list"
+  done < <(git -C "$root" ls-files -z --cached --others --exclude-standard)
+  sort -u "$list"
+}
+
+# base_files REV: regular files at REV that pass the same deny list. Symlinks
+# are left out of the base.
+base_files() {
+  local meta f mode type
+  while IFS=$'\t' read -r -d '' meta f; do
+    read -r mode type _ <<<"$meta"
+    [[ "$type" == blob && "$mode" != 120000 ]] || continue
+    if allowed "$f"; then printf '%s\n' "$f"; fi
+  done < <(git -C "$root" ls-tree -r -z "$1")
+}
+
+# base_zip REV ZIP: the deny-listed tree at REV as a zip.
+base_zip() {
+  local paths=() f
+  while IFS= read -r f; do paths+=("$f"); done < <(base_files "$1")
+  [[ ${#paths[@]} -gt 0 ]] || return 1
+  git -C "$root" archive --format=zip -o "$2" "$1" -- "${paths[@]}"
+}
+
+# pack ZIP: the upload zip, with .remote-ci/base.zip when BASE_REF resolves.
+pack() {
+  local zip="$1" stage="$TMP/stage" mb list="$TMP/upload"
+  rm -f "$zip"
+  files >"$list" || die "upload refused"
+  (cd "$root" && zip -q -X -y "$zip" -@ <"$list")
+  if mb="$(git -C "$root" merge-base HEAD "$BASE_REF" 2>/dev/null)"; then
+    mkdir -p "$stage/.remote-ci"
+    base_zip "$mb" "$stage/.remote-ci/base.zip" || die "could not archive $BASE_REF"
+    (cd "$stage" && zip -q -X "$zip" .remote-ci/base.zip)
+  else
+    echo "remote-ci: $BASE_REF not found; the build diffs against the upload itself" >&2
+  fi
+}
+
+out_region="" out_project_name="" out_bucket="" out_invoker_role_arn="" out_log_group=""
+out_project_tag="" out_concurrent_build_limit="" out_price_per_minute_usd="" out_compute=""
+load_outputs() {
+  local json k v
+  json="$("$repo/scripts/terraform" -chdir="$ENV_DIR" output -json 2>/dev/null)" || die "terraform output failed in $ENV_DIR; apply deploy/terraform/ci first"
+  while IFS='=' read -r k v; do
+    case "$k" in
+      region) out_region="$v" ;;
+      project_name) out_project_name="$v" ;;
+      bucket) out_bucket="$v" ;;
+      invoker_role_arn) out_invoker_role_arn="$v" ;;
+      log_group) out_log_group="$v" ;;
+      project_tag) out_project_tag="$v" ;;
+      concurrent_build_limit) out_concurrent_build_limit="$v" ;;
+      price_per_minute_usd) out_price_per_minute_usd="$v" ;;
+      compute) out_compute="$v" ;;
+    esac
+  done < <(ruby -rjson -e 'JSON.parse(STDIN.read).each { |k, v| puts "#{k}=#{v["value"]}" }' <<<"$json")
+  for k in region project_name bucket invoker_role_arn log_group project_tag concurrent_build_limit price_per_minute_usd compute; do
+    v="out_$k"
+    [[ -n "${!v}" ]] || die "terraform output $k is empty"
+  done
+  export AWS_REGION="$out_region"
+}
+
+assume_invoker() {
+  local creds
+  creds="$(aws_ sts assume-role --role-arn "$out_invoker_role_arn" --role-session-name "remote-ci-$$" \
+    --query 'Credentials.[AccessKeyId,SecretAccessKey,SessionToken]' --output text | tr -d '\r')" ||
+    die "could not assume $out_invoker_role_arn; is your principal in invoker_principal_arns?"
+  read -r AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN <<<"$creds"
+  export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+  unset AWS_PROFILE
+}
+
+BUILDS=()
+stop_builds() {
+  local id
+  for id in ${BUILDS[@]+"${BUILDS[@]}"}; do
+    aws_ codebuild stop-build --id "$id" >/dev/null 2>&1 || true
+  done
+  die "interrupted; stopped ${#BUILDS[@]} build(s)"
+}
+
+# start TARGET SHARD KEY COMMIT: print the build id.
+start() {
+  local env=("name=REMOTE_CI_TARGET,value=$1,type=PLAINTEXT" "name=REMOTE_CI_COMMIT,value=$4,type=PLAINTEXT")
+  [[ -z "$2" ]] || env+=("name=REMOTE_CI_SHARD,value=$2,type=PLAINTEXT")
+  aws_ codebuild start-build --project-name "$out_project_name" \
+    --source-location-override "$out_bucket/$3" \
+    --environment-variables-override "${env[@]}" \
+    --query build.id --output text | tr -d '\r'
+}
+
+run() {
+  local target="${1:-}" shards=""
+  shift || true
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --shards) shards="${2:-}"; shift 2 ;;
+      *) die "unknown argument $1" ;;
+    esac
+  done
+  [[ -z "$shards" || "$shards" =~ ^[1-9][0-9]?$ ]] || die "--shards needs a number"
+  if [[ -n "$shards" ]]; then
+    [[ "$target" == e2e-web-shard ]] || die "--shards goes with e2e-web-shard"
+    bash "$repo/deploy/ci/remote-ci-build" check "$target" "$shards/$shards" || exit 2
+  else
+    [[ "$target" != e2e-web-shard ]] || die "e2e-web-shard needs --shards N"
+    bash "$repo/deploy/ci/remote-ci-build" check "$target" "" || exit 2
+  fi
+
+  cd "$repo"
+  load_outputs
+  local n="${shards:-1}"
+  ((n <= out_concurrent_build_limit)) || die "--shards $n is over the concurrent build limit $out_concurrent_build_limit (extra builds would hit the queue timeout)"
+
+  local commit key zip t0 i
+  commit="$(git rev-parse --short=12 HEAD)"
+  [[ -z "$(git status --porcelain)" ]] || commit="$commit-dirty"
+  key="src/$(date -u +%Y%m%dT%H%M%SZ)-$commit-$$.zip"
+  mkdir -p "$OUT_DIR"
+  zip="$repo/$OUT_DIR/source.zip"
+  pack "$zip"
+  echo "remote-ci: $(du -h "$zip" | cut -f1 | tr -d ' ') source zip, $target on $out_compute at \$$out_price_per_minute_usd/min"
+
+  t0=$SECONDS
+  assume_invoker
+  aws_ s3 cp --only-show-errors "$OUT_DIR/source.zip" "s3://$out_bucket/$key"
+  rm -f "$zip"
+  trap stop_builds INT TERM
+  for ((i = 1; i <= n; i++)); do
+    local shard=""
+    [[ -z "$shards" ]] || shard="$i/$n"
+    BUILDS+=("$(start "$target" "$shard" "$key" "$commit")")
+    echo "remote-ci: started ${BUILDS[${#BUILDS[@]}-1]}"
+  done
+
+  # Poll: print new log lines per build until every build is done.
+  local tokdir state idx id stream events
+  tokdir="$TMP/tok"
+  mkdir -p "$tokdir"
+  while :; do
+    state="$(aws_ codebuild batch-get-builds --ids "${BUILDS[@]}" --output json)"
+    idx=0
+    for id in "${BUILDS[@]}"; do
+      idx=$((idx + 1))
+      stream="$(ruby -rjson -e 'b = JSON.parse(STDIN.read)["builds"].find { |x| x["id"] == ARGV[0] }; puts((b && b.dig("logs", "streamName")).to_s)' "$id" <<<"$state")"
+      [[ -n "$stream" ]] || continue
+      local tok=()
+      [[ ! -s "$tokdir/$idx" ]] || tok=(--next-token "$(cat "$tokdir/$idx")")
+      events="$(aws_ logs get-log-events --log-group-name "$out_log_group" --log-stream-name "$stream" \
+        --start-from-head ${tok[@]+"${tok[@]}"} --output json 2>/dev/null)" || continue
+      ruby -rjson -e '
+        j = JSON.parse(STDIN.read); prefix = ARGV[1] == "1" ? "" : "[#{ARGV[0]}] "
+        j["events"].each { |e| e["message"].each_line { |l| print prefix, l } }
+        File.write(ARGV[2], j["nextForwardToken"].to_s)' "$idx" "$n" "$tokdir/$idx" <<<"$events"
+    done
+    if ruby -rjson -e 'exit(JSON.parse(STDIN.read)["builds"].all? { |b| b["buildComplete"] } ? 0 : 1)' <<<"$state"; then break; fi
+    sleep "$POLL"
+  done
+  trap - INT TERM
+
+  # Artifacts, then the summary.
+  local loc dest
+  while IFS=' ' read -r id loc; do
+    [[ -n "$loc" ]] || continue
+    dest="$OUT_DIR/${id##*:}"
+    mkdir -p "$dest"
+    if aws_ s3 cp --only-show-errors "s3://${loc#arn:aws:s3:::}" "$dest/out.zip" 2>/dev/null; then
+      (cd "$dest" && unzip -q -o out.zip && rm -f out.zip)
+      echo "remote-ci: artifacts in $dest"
+    fi
+  done < <(ruby -rjson -e 'JSON.parse(STDIN.read)["builds"].each { |b| puts "#{b["id"]} #{b.dig("artifacts", "location")}" }' <<<"$state")
+
+  # Cost: each build's start to end, rounded up to whole minutes, times the
+  # per-minute rate from the terraform output (price_per_minute_usd).
+  ruby -rjson -rtime -e '
+    rate = ARGV[0].to_f; wall = ARGV[1].to_i; ok = true; total = 0.0
+    JSON.parse(STDIN.read)["builds"].each do |b|
+      secs = Time.parse(b["endTime"]) - Time.parse(b["startTime"])
+      cost = (secs / 60.0).ceil * rate; total += cost
+      ok &&= b["buildStatus"] == "SUCCEEDED"
+      printf("remote-ci: %s %s %dm%02ds ~$%.4f\n", b["id"], b["buildStatus"], secs.to_i / 60, secs.to_i % 60, cost)
+    end
+    printf("remote-ci: wall clock %dm%02ds, estimated cost $%.4f (%s)\n", wall / 60, wall % 60, total, ARGV[2])
+    exit(ok ? 0 : 1)' "$out_price_per_minute_usd" "$((SECONDS - t0))" \
+    "$out_compute at \$$out_price_per_minute_usd/min, minutes rounded up per build" <<<"$state"
+}
+
+cost() {
+  cd "$repo"
+  load_outputs
+  assume_invoker
+  local start end filter amt unit
+  start="$(date -u +%Y-%m-01)"
+  end="$(ruby -rdate -e 'puts Date.today.next_day')"
+  filter="{\"Tags\":{\"Key\":\"Project\",\"Values\":[\"$out_project_tag\"]}}"
+  read -r amt unit < <(aws_ ce get-cost-and-usage --region us-east-1 --time-period "Start=$start,End=$end" \
+    --granularity MONTHLY --metrics UnblendedCost --filter "$filter" \
+    --query 'ResultsByTime[0].Total.UnblendedCost.[Amount,Unit]' --output text | tr -d '\r')
+  printf 'remote-ci: month to date (Project=%s) %.2f %s\n' "$out_project_tag" "$amt" "$unit"
+}
+
+cmd="${1:-}"
+shift || true
+case "$cmd" in
+  run) run "$@" ;;
+  cost) cost ;;
+  files) files ;;
+  pack) [[ -n "${1:-}" ]] || die "usage: remote-ci pack ZIP"; pack "$1" ;;
+  *) die "usage: remote-ci run TARGET [--shards N] | cost | files | pack ZIP" ;;
+esac

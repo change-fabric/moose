@@ -18,3 +18,4 @@ deploy/terraform/email/backend.tf
 deploy/terraform/*/tf.plan
 .terraform-validate/
 web/coverage/
+deploy/terraform/ci/backend.tf

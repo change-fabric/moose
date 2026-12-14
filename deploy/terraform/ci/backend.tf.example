@@ -1,0 +1,11 @@
+# Copy to backend.tf (gitignored). The state bucket is created outside moose and
+# this root never creates it. The key is this root's own: one state per root.
+terraform {
+  backend "s3" {
+    bucket       = "REPLACE-with-your-tfstate-bucket"
+    key          = "moose/ci/terraform.tfstate"
+    region       = "us-east-1" # the bucket's region
+    profile      = "REPLACE-with-your-profile"
+    use_lockfile = true
+  }
+}
