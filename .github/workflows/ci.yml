@@ -48,19 +48,30 @@ jobs:
             printf 'ui=true\nms=true\nqamail=true\nterraform=true\n' | tee -a "$GITHUB_OUTPUT"
             exit 0
           fi
-          files="$(git diff --name-only "$BASE"...HEAD)"
+          # Fail open: if the diff cannot be computed (no merge base, shallow
+          # clone), run everything rather than skip anything.
+          if ! files="$(git diff --name-only "$BASE"...HEAD)"; then
+            echo "git diff failed; running everything"
+            printf 'ui=true\nms=true\nqamail=true\nterraform=true\n' | tee -a "$GITHUB_OUTPUT"
+            exit 0
+          fi
           echo "$files"
+          # Here-strings, not pipes: grep -q may exit early without SIGPIPE-ing a writer.
           any() { if grep -Eq "$1" <<<"$files"; then echo true; else echo false; fi; }
           # The e2e fixture builds real Go binaries, so any shared Go package counts.
           common='^(\.github/|Makefile$|go\.mod$|go\.sum$|scripts/)'
-          # ui: derived from the Go dependency graph (scripts/ci-ui-dirs.sh), plus fixed paths.
           printf '%s\n' "$files" > "$RUNNER_TEMP/files"
-          bash scripts/ci-ui-dirs.sh > "$RUNNER_TEMP/dirs"
-          ui="$(bash scripts/ci-ui-filter.sh "$RUNNER_TEMP/files" "$RUNNER_TEMP/dirs")"
+          # ui: derived from the Go dependency graph (scripts/ci-ui-dirs.sh), plus fixed paths.
+          if bash scripts/ci-ui-dirs.sh > "$RUNNER_TEMP/dirs"; then
+            ui="$(bash scripts/ci-ui-filter.sh "$RUNNER_TEMP/files" "$RUNNER_TEMP/dirs")"
+          else
+            echo "go list failed; ui=true"
+            ui=true
+          fi
           qamail="$(any "$common|^(deploy/qa-mail/|test/qamail/|cmd/|internal/email/)")"
           terraform="$(any '^(\.github/|Makefile$|deploy/terraform/|scripts/(terraform|tfplan|tfvars))')"
           ms="$(any "$common|^(internal/email/graph/|internal/email/provider/|internal/calendar/graph/|internal/calendar/provider/|internal/accounts/|test/web/(fixture/|lib\.ts|playwright\.config\.ts|package)|web/package)|[Mm]icrosoft")"
-          if [ "$ms" = false ] && git diff -U0 "$BASE"...HEAD -- web test/web | grep -Eiq '^[+-].*microsoft'; then ms=true; fi
+          if [ "$ms" = false ]; then ms="$(bash scripts/ci-ms-diff.sh "$BASE" || echo true)"; fi
           printf 'ui=%s\nms=%s\nqamail=%s\nterraform=%s\n' "$ui" "$ms" "$qamail" "$terraform" | tee -a "$GITHUB_OUTPUT"
 
   go:
