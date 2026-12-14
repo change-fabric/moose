@@ -55,6 +55,7 @@ func (s *stub) apply(m *stubMsg, in inMessage) {
 	m.subject = in.Subject
 	if in.Body != nil {
 		m.body = in.Body.Content
+		m.htmlBody = !strings.EqualFold(in.Body.ContentType, "text")
 	}
 	if in.From != nil {
 		m.from = provider.Address{Name: in.From.EmailAddress.Name, Email: in.From.EmailAddress.Address}
@@ -82,10 +83,31 @@ func (s *stub) draftRoutes(w http.ResponseWriter, r *http.Request, path string) 
 		w.WriteHeader(http.StatusCreated)
 		writeJSON(w, s.render(m, true))
 		return true
+	case r.Method == http.MethodPost && len(segs) == 3 && segs[0] == "messages" && segs[2] == "createReply":
+		// Exchange's reply draft: same conversation, addressed to the original
+		// sender, an RE: subject and the original quoted in an HTML body.
+		orig := s.find(segs[1])
+		if orig == nil || orig.isDraft {
+			gerr(w, http.StatusNotFound, "error_item_not_found.json", nil)
+			return true
+		}
+		s.seq++
+		m := &stubMsg{id: "AAMkReply" + strconv.Itoa(s.seq) + "=", conv: orig.conv,
+			folder: folderIDs[provider.MailboxDraft], isDraft: true, date: s.tick(), msgID: "<reply" + strconv.Itoa(s.seq) + "@example.com>",
+			to: []provider.Address{orig.from}, subject: "RE: " + orig.subject, body: "<html>quoted: " + orig.body + "</html>", htmlBody: true}
+		m.modified = m.date
+		s.msgs = append(s.msgs, m)
+		w.WriteHeader(http.StatusCreated)
+		writeJSON(w, s.render(m, true))
+		return true
 	case r.Method == http.MethodPatch && len(segs) == 2 && segs[0] == "messages":
 		m := s.find(segs[1])
 		if m == nil {
 			gerr(w, http.StatusNotFound, "error_item_not_found.json", nil)
+			return true
+		}
+		if s.failPatch {
+			gerr(w, http.StatusInternalServerError, "error_item_not_found.json", nil)
 			return true
 		}
 		var in inMessage

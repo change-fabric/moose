@@ -57,7 +57,7 @@ func mkRecipients(in []mail.Address) []recipient {
 }
 
 // draftJSON is the JSON body of POST /me/messages and PATCH /me/messages/{id}
-// for an approved message. Every field is always written, so a PATCH replaces
+// (including the PATCH that follows createReply) for an approved message. Every field is always written, so a PATCH replaces
 // the draft's content rather than merging with it.
 func draftJSON(raw []byte) ([]byte, error) {
 	p, err := mailmsg.Parse(raw)
@@ -156,14 +156,29 @@ func (c *Client) sendJSON(ctx context.Context, method, path string, body []byte,
 	return nil
 }
 
-// CreateDraft stores raw as a draft (POST /me/messages with JSON). The id is the
-// ImmutableId, so it survives moves and edits. DraftInput.ThreadID is not used:
-// Graph assigns the conversation itself, and a draft's In-Reply-To and
-// References cannot be set on create.
+// CreateDraft stores raw as a draft. The id is the ImmutableId, so it survives
+// moves and edits. Graph cannot set In-Reply-To or References on a created
+// draft, so a reply (raw names an In-Reply-To this mailbox holds) is made with
+// POST /me/messages/{id}/createReply, which puts it in the original's
+// conversation, and then patched to carry exactly moose's fields. Anything
+// else, including a reply to a message this mailbox does not hold, is a plain
+// POST /me/messages. DraftInput.ThreadID is not used: Graph assigns the
+// conversation itself.
 func (c *Client) CreateDraft(ctx context.Context, in provider.DraftInput) (provider.Draft, error) {
 	body, err := draftJSON(in.Raw)
 	if err != nil {
 		return provider.Draft{}, err
+	}
+	p, err := mailmsg.Parse(in.Raw)
+	if err != nil {
+		return provider.Draft{}, err
+	}
+	origID, err := c.findByInternetMessageID(ctx, p.InReplyTo)
+	if err != nil {
+		return provider.Draft{}, err
+	}
+	if origID != "" {
+		return c.createReply(ctx, origID, body)
 	}
 	var m draftMsg
 	if err := c.sendJSON(ctx, http.MethodPost, "/me/messages", body, &m); err != nil {
@@ -173,6 +188,62 @@ func (c *Client) CreateDraft(ctx context.Context, in provider.DraftInput) (provi
 		return provider.Draft{}, errors.New("graph: create draft returned no id")
 	}
 	return provider.Draft{ID: m.ID, MessageID: m.InternetMessageID, ThreadID: m.ConversationID}, nil
+}
+
+// findByInternetMessageID returns the ImmutableId of a message in this mailbox
+// whose internetMessageId is msgID, or "" when there is none (or msgID is
+// empty).
+func (c *Client) findByInternetMessageID(ctx context.Context, msgID string) (string, error) {
+	msgID = strings.TrimSpace(msgID)
+	if msgID == "" {
+		return "", nil
+	}
+	q := url.Values{
+		"$filter": {"internetMessageId eq " + odataString(clean(msgID))},
+		"$top":    {"1"},
+		"$select": {"id"},
+	}
+	var res struct {
+		Value []struct {
+			ID string `json:"id"`
+		} `json:"value"`
+	}
+	if err := c.g.GetJSON(ctx, "/me/messages", q, nil, &res); err != nil {
+		return "", err
+	}
+	if len(res.Value) == 0 {
+		return "", nil
+	}
+	return res.Value[0].ID, nil
+}
+
+// createReply makes a reply draft to origID and replaces what Graph pre-fills
+// (the original sender as To, an RE: subject, the quoted original as an HTML
+// body) with body, the full draftJSON. If that PATCH fails the reply draft is
+// deleted, so no draft moose did not write is left behind.
+func (c *Client) createReply(ctx context.Context, origID string, body []byte) (provider.Draft, error) {
+	var r draftMsg
+	if err := c.sendJSON(ctx, http.MethodPost, messagePath(origID)+"/createReply", []byte("{}"), &r); err != nil {
+		return provider.Draft{}, err
+	}
+	if r.ID == "" {
+		return provider.Draft{}, errors.New("graph: createReply returned no id")
+	}
+	var m draftMsg
+	if err := c.sendJSON(ctx, http.MethodPatch, messagePath(r.ID), body, &m); err != nil {
+		if derr := c.sendJSON(ctx, http.MethodPost, messagePath(r.ID)+"/permanentDelete", nil, nil); derr != nil {
+			return provider.Draft{}, fmt.Errorf("%w (and deleting the reply draft %s failed: %v)", err, r.ID, derr)
+		}
+		return provider.Draft{}, err
+	}
+	out := provider.Draft{ID: r.ID, MessageID: m.InternetMessageID, ThreadID: m.ConversationID}
+	if out.MessageID == "" {
+		out.MessageID = r.InternetMessageID
+	}
+	if out.ThreadID == "" {
+		out.ThreadID = r.ConversationID
+	}
+	return out, nil
 }
 
 // UpdateDraft replaces a draft's content with PATCH. The id does not change.

@@ -40,6 +40,8 @@ type stub struct {
 	// mutateSent, when set, rewrites a message as it is delivered, so a test can
 	// make the Sent copy differ from what was approved.
 	mutateSent func(*stubMsg)
+	// failPatch makes every PATCH of a message answer 500.
+	failPatch bool
 }
 
 type stubMsg struct {
@@ -272,6 +274,11 @@ func (s *stub) list(w http.ResponseWriter, r *http.Request, folder string) {
 		rest := filter[i+len("conversationId eq '"):]
 		conv = rest[:strings.Index(rest, "'")]
 	}
+	imid := ""
+	if i := strings.Index(filter, "internetMessageId eq '"); i >= 0 {
+		rest := filter[i+len("internetMessageId eq '"):]
+		imid = rest[:strings.Index(rest, "'")]
+	}
 	unread := strings.Contains(filter, "isRead eq false")
 	needle := ""
 	if search != "" {
@@ -280,7 +287,8 @@ func (s *stub) list(w http.ResponseWriter, r *http.Request, folder string) {
 	var hits []*stubMsg
 	for _, m := range s.msgs {
 		switch {
-		case folder != "" && m.folder != folder, conv != "" && m.conv != conv, unread && !m.unread:
+		case folder != "" && m.folder != folder, conv != "" && m.conv != conv, unread && !m.unread,
+			imid != "" && s.render(m, false)["internetMessageId"] != imid:
 			continue
 		case needle != "" && !strings.Contains(strings.ToLower(m.subject+" "+m.body), needle):
 			continue

@@ -13,6 +13,7 @@ import (
 	"github.com/change-fabric/moose/internal/email/graph"
 	"github.com/change-fabric/moose/internal/email/mailmsg"
 	"github.com/change-fabric/moose/internal/email/provider"
+	"github.com/change-fabric/moose/internal/email/provider/providertest"
 	"github.com/change-fabric/moose/internal/graphapi"
 )
 
@@ -323,5 +324,113 @@ func TestGraphRefusesHTMLDrafts(t *testing.T) {
 	}
 	if n := len(s.Requests()); n != 0 {
 		t.Errorf("%d requests reached Graph for an HTML draft", n)
+	}
+}
+
+// reply builds the approved bytes of a reply to orig, as email_create_draft
+// does: In-Reply-To and References name the original's Message-ID.
+func reply(t *testing.T, origMsgID string) []byte {
+	t.Helper()
+	raw, err := mailmsg.Build(mailmsg.Message{
+		From: "Me <me@example.com>", To: []string{"you@example.com"}, Cc: []string{"cc@example.com"},
+		Subject: "Re: Quarterly plan", Body: "Sounds good.\n", InReplyTo: origMsgID, References: origMsgID,
+	}, time.Date(2026, 3, 4, 10, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// Graph cannot set In-Reply-To on a created draft, so a reply is made with
+// createReply on the original (which joins its conversation) and then patched
+// to carry exactly the fields moose was given.
+func TestCreateDraftReplyUsesCreateReplyAndJoinsTheConversation(t *testing.T) {
+	c, s := newGraph(t)
+	ctx := context.Background()
+	orig := s.SeedMessage(t, providertest.SeedMessage{Mailbox: provider.MailboxInbox, ThreadKey: "plan",
+		From: provider.Address{Email: "bob@example.com"}, To: []provider.Address{{Email: "me@example.com"}},
+		Subject: "Quarterly plan", Body: "the original", Date: time.Now()})
+	d, err := c.CreateDraft(ctx, provider.DraftInput{Raw: reply(t, "<"+orig.ID+"@example.com>"), ThreadID: orig.ThreadID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.ThreadID != orig.ThreadID {
+		t.Errorf("reply thread = %q, want the original's %q", d.ThreadID, orig.ThreadID)
+	}
+	var created, patched bool
+	for _, r := range s.Requests() {
+		if r == "POST /v1.0/me/messages" {
+			t.Errorf("a reply must not be created with a plain POST /me/messages: %v", s.Requests())
+		}
+		created = created || r == "POST /v1.0/me/messages/"+orig.ID+"/createReply"
+		patched = patched || (created && r == "PATCH /v1.0/me/messages/"+d.ID)
+	}
+	if !created || !patched {
+		t.Fatalf("requests = %v, want createReply on %s then a PATCH of the new draft", s.Requests(), orig.ID)
+	}
+	// The PATCH replaces what createReply pre-filled (sender as To, RE: subject,
+	// quoted HTML body) with moose's fields.
+	raw, err := c.GetDraftRaw(ctx, d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := mailmsg.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(p.Recipients(), ","); got != "cc@example.com,you@example.com" {
+		t.Errorf("recipients = %s, want moose's to and cc only", got)
+	}
+	if p.Subject != "Re: Quarterly plan" || p.Body != "Sounds good.\n" {
+		t.Errorf("subject %q body %q, want moose's", p.Subject, p.Body)
+	}
+	th, err := c.GetThread(ctx, orig.ThreadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var inThread bool
+	for _, m := range th.Messages {
+		inThread = inThread || m.ID == d.ID
+	}
+	if !inThread {
+		t.Errorf("the reply draft is missing from the original's thread %+v", th.Messages)
+	}
+}
+
+// A reply to a message this mailbox does not hold (sent from another account)
+// has nothing to createReply on, so it is created as before.
+func TestCreateDraftReplyToAnUnknownMessageFallsBackToAPlainDraft(t *testing.T) {
+	c, s := newGraph(t)
+	d, err := c.CreateDraft(context.Background(), provider.DraftInput{Raw: reply(t, "<elsewhere@example.com>")})
+	if err != nil || d.ID == "" {
+		t.Fatalf("draft = %+v, %v", d, err)
+	}
+	for _, r := range s.Requests() {
+		if strings.Contains(r, "createReply") {
+			t.Errorf("createReply without an original: %v", s.Requests())
+		}
+	}
+	if last := s.Requests()[len(s.Requests())-1]; last != "POST /v1.0/me/messages" {
+		t.Errorf("last request = %s, want POST /me/messages", last)
+	}
+}
+
+// If the PATCH fails, the reply draft createReply made (holding the quoted
+// original, not moose's text) is deleted rather than left behind.
+func TestCreateDraftReplyDeletesTheReplyDraftWhenThePatchFails(t *testing.T) {
+	c, s := newGraph(t)
+	orig := seed(t, s, provider.MailboxInbox, "Quarterly plan", "the original", time.Now(), false)
+	s.mu.Lock()
+	s.failPatch = true
+	s.mu.Unlock()
+	if _, err := c.CreateDraft(context.Background(), provider.DraftInput{Raw: reply(t, "<"+orig.ID+"@example.com>")}); err == nil {
+		t.Fatal("a failed PATCH must fail the create")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, m := range s.msgs {
+		if m.isDraft {
+			t.Errorf("draft %s was left behind after the failed PATCH", m.id)
+		}
 	}
 }
