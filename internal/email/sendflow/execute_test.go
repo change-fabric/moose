@@ -256,3 +256,41 @@ func TestWaitingForEnableReasonIsTheContractString(t *testing.T) {
 		t.Fatalf("ReasonWaitingForEnable = %q", sendflow.ReasonWaitingForEnable)
 	}
 }
+
+// ---- error attribution across several enables of one account ----
+
+// twoEnables leaves an older enable approved whose receipt then lapsed and a
+// newer enable for the same account, still waiting for its passkey.
+func (r *rig) twoEnables() (older, newer string) {
+	r.t.Helper()
+	a := r.offAccount()
+	en1, err := r.svc.RequestEnable(ctx, a, a.Address)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	r.ap.Approve(en1.RequestID)
+	r.clk.Advance(time.Hour) // the older receipt lapses; a new request window opens
+	en2, err := r.svc.RequestEnable(ctx, a, a.Address)
+	if err != nil || en2.RequestID == en1.RequestID {
+		r.t.Fatalf("second enable: %+v, %v", en2, err)
+	}
+	return en1.RequestID, en2.RequestID
+}
+
+func TestALapsedOlderEnableIsNotTheNewerEnablesError(t *testing.T) {
+	r := newRig(t, true)
+	older, newer := r.twoEnables()
+	out, err := r.svc.Execute(ctx, newer)
+	if err != nil || out.Status != sendflow.StatusPending || out.RequestID != newer {
+		t.Fatalf("the newer, unapproved enable: %+v, %v; want pending with no error", out, err)
+	}
+	_, err = r.svc.Execute(ctx, older)
+	var se *sendflow.Error
+	if !errors.As(err, &se) || se.Code != sendflow.CodeReceipt {
+		t.Fatalf("the older enable's own execution must report its lapsed receipt: %v", err)
+	}
+	r.ap.Approve(newer)
+	if out := r.execute(newer); out.Status != "enabled" || !r.account().SendEnabled {
+		t.Fatalf("the newer enable, once approved, applies despite the lapsed older one: %+v", out)
+	}
+}

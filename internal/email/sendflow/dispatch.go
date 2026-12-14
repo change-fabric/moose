@@ -202,11 +202,12 @@ func (s *Service) statusLedger(ctx context.Context, ap store.Approval) (StatusOu
 	// send that waited on it can go ahead. A failure leaves the account as it
 	// was; the send then stays pending below.
 	if !a.SendEnabled && a.Status == store.StatusOK {
-		if fresh, applied, err := s.ApplyEnable(ctx, a); err != nil {
+		fresh, _, err := s.ApplyEnable(ctx, a)
+		if err != nil {
+			// The enable's failure is its own request's to report, never this send's.
 			s.logf("apply enable", "request", ap.ID, "err", err.Error())
-		} else if applied {
-			a = fresh
 		}
+		a = fresh
 	}
 	st, err := s.Approver.Status(ctx, ap.ID)
 	if err != nil {
@@ -302,12 +303,35 @@ func (s *Service) resume(ctx context.Context, ap store.Approval, a store.Account
 		return s.lost(ctx, ap, a, err)
 	}
 	row = leased
+	// A claim is never carried past the approval's window: a send held that
+	// long (by the kill switch, a reconnect, an approver outage) is ended,
+	// not delivered late when the block lifts.
+	if !s.now().Before(row.Created.Add(ResumeWindow)) {
+		return s.failClaimed(ctx, ap, a, "The send was held past its approval window and was not sent. Request it again if it is still wanted.")
+	}
 	if e := s.blocked(ctx, a); e != nil {
-		o := s.out(ap, StatusBlocked, e.Msg)
-		o.State, o.FromAddress = store.SendClaimed, a.Address
-		return o, nil
+		return s.heldClaim(ctx, ap, a, e)
 	}
 	return s.afterClaim(ctx, ap, a, row)
+}
+
+// ResumeWindow bounds how long a claimed send may wait for a block to lift
+// before it is ended unsent. It matches the approver's receipt lifetime, so a
+// held send never goes out later than an unclaimed approval could.
+const ResumeWindow = 15 * time.Minute
+
+// heldClaim answers a claimed send that a block stopped. Sending switched off
+// for the account is the owner saying stop, so the send ends at once and
+// nothing goes out when sending is enabled again. Anything else (the kill
+// switch, a reconnect, a read failure) keeps the claim for a later call,
+// within ResumeWindow.
+func (s *Service) heldClaim(ctx context.Context, ap store.Approval, a store.Account, e *Error) (StatusOut, error) {
+	if e.Code == CodeSendDisabled {
+		return s.failClaimed(ctx, ap, a, "Sending was switched off for "+a.Address+" after the approval, so this send was not sent.")
+	}
+	o := s.out(ap, StatusBlocked, e.Msg)
+	o.State, o.FromAddress = store.SendClaimed, a.Address
+	return o, nil
 }
 
 // afterClaim runs steps 6 to 9: consume, then would_send or messages.send.
@@ -344,10 +368,17 @@ func (s *Service) afterClaim(ctx context.Context, ap store.Approval, a store.Acc
 		s.finish(ctx, ap, a, next)
 		return s.fromRow(ap, a, next), nil
 	}
-	if e := s.blocked(ctx, a); e != nil { // the switch can flip while we consumed
-		o := s.out(ap, StatusBlocked, e.Msg)
+	// The switch, the account's send flag and its status can all change while
+	// we consumed, so read the account again right before the provider call.
+	fresh, err := s.account(ctx, ap)
+	if err != nil {
+		o := s.out(ap, StatusClaimed, "The send is claimed but the account could not be read. Call again to continue; it will not be sent twice.")
 		o.State, o.FromAddress = store.SendClaimed, a.Address
 		return o, nil
+	}
+	a = fresh
+	if e := s.blocked(ctx, a); e != nil {
+		return s.heldClaim(ctx, ap, a, e)
 	}
 	p, err := s.Providers.Provider(ctx, a)
 	if err != nil {

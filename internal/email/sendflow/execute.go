@@ -43,40 +43,50 @@ func (s *Service) Execute(ctx context.Context, requestID string) (StatusOut, err
 	return StatusOut{}, nil
 }
 
+// executeEnable carries out the one enable request ap. Every error it returns
+// is about ap: another enable of the account (an older one whose receipt
+// lapsed, say) is judged by its own event and sweep entry, and so is each send
+// it then runs.
 func (s *Service) executeEnable(ctx context.Context, ap store.Approval) (StatusOut, error) {
 	out := s.out(ap, StatusPending, "")
 	a, err := s.Store.GetAccount(ctx, ap.Owner, ap.AccountID)
+	if errors.Is(err, store.ErrNotFound) {
+		return StatusOut{}, nil // the account is gone; nothing to enable
+	}
 	if err != nil {
 		return out, errf(CodeInternal, "could not read the account for this request")
 	}
 	if !a.SendEnabled {
-		fresh, applied, err := s.ApplyEnable(ctx, a)
+		fresh, _, err := s.applyEnableRequest(ctx, a, ap)
 		if err != nil {
 			return out, err
 		}
-		if !applied && !fresh.SendEnabled {
-			return out, nil // not approved yet
+		if !fresh.SendEnabled {
+			if cur, gerr := s.Store.GetApproval(ctx, ap.ID); gerr == nil && (cur.Status == store.ApprovalDenied || cur.Status == store.ApprovalExpired) {
+				out.Status = cur.Status
+			}
+			return out, nil // not approved yet, or closed
 		}
 		a = fresh
 	}
 	out.Status = "enabled"
-	// Sends approved while the account was off were waiting for this.
-	var errs []error
+	// Sends approved while the account was off were waiting for this. Their
+	// failures are theirs: each has its own sweep entry, so they are logged
+	// here and never reported as this enable's result.
 	for _, kind := range []string{store.KindEmailSend, store.KindEmailSendBatch} {
 		aps, err := s.Store.FindApprovals(ctx, kind, a.ID)
 		if err != nil {
-			errs = append(errs, errf(CodeInternal, "could not look up the account's sends"))
+			s.logf("enable: look up waiting sends", "request", ap.ID, "err", err.Error())
 			continue
 		}
 		for _, w := range aps {
 			if w.Owner != a.Owner || w.Status != store.ApprovalPending {
 				continue
 			}
-			var se *Error
-			if _, err := s.Execute(ctx, w.ID); err != nil && !(errors.As(err, &se) && se.Code == CodeReceipt) {
-				errs = append(errs, err) // a bad receipt is that send's own sweep entry to close
+			if _, err := s.Execute(ctx, w.ID); err != nil {
+				s.logf("enable: waiting send", "request", w.ID, "err", err.Error())
 			}
 		}
 	}
-	return out, errors.Join(errs...)
+	return out, nil
 }

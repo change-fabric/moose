@@ -242,6 +242,15 @@ moose-email and nothing else). One order-independent executor,
   executor retries the send once. A worker that dies after it leaves a row that
   becomes `unknown`: it is never resent, and the existing Sent-folder check
   resolves it (`ResolveUnknown`, above).
+- A claimed send stopped by a block never goes out late. Sending switched off
+  for the account ends it unsent at once. The kill switch or a reconnect holds
+  it for at most 15 minutes from the claim (the receipt lifetime), after which
+  it ends unsent too. Account, kill switch and send flag are read again right
+  before the provider call.
+- Each enable request is judged on its own: an older enable whose receipt
+  lapsed reports `receipt_invalid` for itself and does not stop a newer one.
+  Disable cancels an enable even mid-apply: the request is marked consumed by
+  a conditional write before sending is turned on.
 - Execution states on the approval page: `sending`, `sent`, `failed`,
   `retrying`, `waiting_for_enable`, `uncertain`, `would_send`.
 
