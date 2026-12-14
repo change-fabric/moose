@@ -47,7 +47,21 @@ const (
 	ExecWouldSend        = "would_send"
 	ExecExpired          = "expired"
 	ExecRetrying         = "retrying"
+	// ExecPartial is a finished batch whose messages did not all end the same
+	// way (some sent, some dry-run or not sent). The state body then carries the
+	// counts: sent, dry_run and not_sent.
+	ExecPartial = "partial"
 )
+
+// ExecTerminal reports whether nothing can change an execution value any more,
+// so the page stops asking. The page script keeps the same list.
+func ExecTerminal(e string) bool {
+	switch e {
+	case ExecSent, ExecFailed, ExecUncertain, ExecWouldSend, ExecExpired, ExecPartial:
+		return true
+	}
+	return false
+}
 
 // execution is the execution value of req, or "" when the request is not an
 // approved send (a pending, denied or expired request, or another kind).
@@ -95,50 +109,83 @@ func execution(req store.Request, now time.Time) string {
 	return ExecWaitingForAgent
 }
 
+// batchCounts is what a partial batch tells the page.
+type batchCounts struct{ sent, dryRun, notSent int }
+
 // batchExecution folds the executions of a batch's kept children into the
-// parent's: any uncertain is uncertain; otherwise any child still going
-// (sending, retrying) is sending; otherwise any failed is failed; all sent is
-// sent; children none of which has started wait for the agent.
-func batchExecution(children []string) string {
+// parent's. Order matters:
+//
+//  1. a child that can still change (sending, retrying, waiting) keeps the
+//     batch going: waiting_for_agent if every child waits, else sending. This
+//     comes first so polling never stops while a child can still move;
+//  2. otherwise all children are final: any uncertain is uncertain (a message
+//     may have gone out, whatever else happened);
+//  3. otherwise one kind of ending is that ending (failed beats expired among
+//     the not-sent ones), and a mix of sent, dry-run and not-sent is partial.
+func batchExecution(children []string) (string, batchCounts) {
+	var n batchCounts
 	has := map[string]bool{}
 	for _, c := range children {
 		has[c] = true
+		switch c {
+		case ExecSent:
+			n.sent++
+		case ExecWouldSend:
+			n.dryRun++
+		case ExecFailed, ExecExpired:
+			n.notSent++
+		}
 	}
 	switch {
-	case has[ExecUncertain]:
-		return ExecUncertain
 	case has[ExecSending] || has[ExecRetrying]:
-		return ExecSending
-	case has[ExecWaitingForAgent] && len(has) > 1:
-		return ExecSending
-	case has[ExecFailed]:
-		return ExecFailed
-	case has[ExecExpired] && len(has) > 1 && !has[ExecWaitingForAgent]:
-		return ExecFailed // some went out or were dry-run, the rest lapsed
-	case has[ExecExpired]:
-		return ExecExpired
+		return ExecSending, n
+	case has[ExecWaitingForAgent] && len(has) == 1:
+		return ExecWaitingForAgent, n
 	case has[ExecWaitingForAgent]:
-		return ExecWaitingForAgent
-	case has[ExecWouldSend] && !has[ExecSent]:
-		return ExecWouldSend
+		return ExecSending, n
+	case has[ExecUncertain]:
+		return ExecUncertain, n
 	}
-	return ExecSent
+	kinds := 0
+	for _, k := range []int{n.sent, n.dryRun, n.notSent} {
+		if k > 0 {
+			kinds++
+		}
+	}
+	switch {
+	case kinds > 1:
+		return ExecPartial, n
+	case n.sent > 0:
+		return ExecSent, n
+	case n.dryRun > 0:
+		return ExecWouldSend, n
+	case has[ExecFailed]:
+		return ExecFailed, n
+	}
+	return ExecExpired, n
 }
 
 // executionOf is execution, except that a batch is judged by its children: the
-// send path reports outcomes against each child request, never the parent.
-func (s *Server) executionOf(ctx context.Context, req store.Request) string {
+// send path reports outcomes against each child request, never the parent. A
+// read that fails is returned as an error, never guessed into a terminal value:
+// the state read then answers without an execution and the page retries. When
+// no child can be read for what they are (past retention) the batch's own
+// state stands.
+func (s *Server) executionOf(ctx context.Context, req store.Request) (string, batchCounts, error) {
 	ex := execution(req, s.now())
 	if ex == "" || req.Kind != api.KindEmailSendBatch {
-		return ex
+		return ex, batchCounts{}, nil
 	}
 	h, err := s.Store.Hydrate(ctx, req)
+	if errors.Is(err, store.ErrNotFound) {
+		return ex, batchCounts{}, nil
+	}
 	if err != nil {
-		return ex
+		return "", batchCounts{}, err
 	}
 	parsed, err := api.ParsePayload(api.KindEmailSendBatch, h.Payload)
 	if err != nil || parsed.Batch == nil {
-		return ex
+		return ex, batchCounts{}, nil // a stored batch that cannot be parsed never changes
 	}
 	var kids []string
 	for _, it := range parsed.Batch.Items {
@@ -147,16 +194,17 @@ func (s *Server) executionOf(ctx context.Context, req store.Request) string {
 			continue // past retention: nothing more to learn from it
 		}
 		if err != nil {
-			return ex
+			return "", batchCounts{}, err
 		}
 		if k := execution(c, s.now()); k != "" {
 			kids = append(kids, k)
 		}
 	}
 	if len(kids) == 0 {
-		return ex
+		return ex, batchCounts{}, nil
 	}
-	return batchExecution(kids)
+	got, n := batchExecution(kids)
+	return got, n, nil
 }
 
 func stateJSON(w http.ResponseWriter, code int, v map[string]string) {
@@ -186,8 +234,17 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	body := map[string]string{"state": req.Status}
-	if ex := s.executionOf(r.Context(), req); ex != "" {
+	ex, n, err := s.executionOf(r.Context(), req)
+	if err != nil {
+		s.logf("state", err)
+		stateJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "unavailable"})
+		return
+	}
+	if ex != "" {
 		body["execution"] = ex
+	}
+	if ex == ExecPartial {
+		body["sent"], body["dry_run"], body["not_sent"] = strconv.Itoa(n.sent), strconv.Itoa(n.dryRun), strconv.Itoa(n.notSent)
 	}
 	if req.Status == store.StatusPending {
 		w.Header().Set("Retry-After", strconv.Itoa(StateRetryAfter))

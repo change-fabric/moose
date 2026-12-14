@@ -127,8 +127,11 @@ const script = `
       uncertain: "The send may have gone out. Check your Sent folder before anything else. It will not be retried.",
       would_send: "Sending is in dry-run mode (email.send.live is off), so nothing was sent.",
       expired: "The approval expired before it was sent. Ask Claude to request the send again.",
+      partial: "Some messages went out and some did not.",
       retrying: "Not sent yet. It can still go out: say 'done' in your chat to try again."
     };
+    // Keep this list equal to ExecTerminal in state.go (a test holds them to it).
+    var terminal = { sent: 1, failed: 1, uncertain: 1, would_send: 1, expired: 1, partial: 1 };
     var misses = 0;
     var poll = function () {
       fetch(base + "/state", { credentials: "same-origin", cache: "no-store" }).then(function (r) {
@@ -143,7 +146,11 @@ const script = `
         if (!e || !words[e]) throw new Error("no execution");
         misses = 0;
         ex.textContent = words[e];
-        if (e === "sent" || e === "failed" || e === "uncertain" || e === "would_send" || e === "expired") return;
+        if (e === "partial") {
+          var n = function (k) { return parseInt(x.j[k], 10) || 0; };
+          ex.textContent = n("sent") + " sent, " + n("dry_run") + " dry-run (live sending is off), " + n("not_sent") + " not sent. Nothing else is pending.";
+        }
+        if (terminal[e]) return;
         setTimeout(poll, (x.wait > 0 ? x.wait : 5) * 1000);
       }).catch(function () {
         misses++;

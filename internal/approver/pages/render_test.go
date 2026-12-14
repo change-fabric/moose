@@ -209,12 +209,30 @@ func TestConsumedSendKeepsExecutionTracker(t *testing.T) {
 // The tracker keeps polling through a transient /state error (a 500 carries no
 // execution) and stops only on a terminal execution.
 func TestScriptPollsThroughTransientStateErrors(t *testing.T) {
-	for _, want := range []string{"r.ok", "backoff", "expired: ", `e === "expired"`, "uncertain: ", "would_send: ", `e === "would_send"`} {
+	for _, want := range []string{"r.ok", "backoff", "expired: ", "uncertain: ", "would_send: "} {
 		if !strings.Contains(script, want) {
 			t.Errorf("the page script lacks %q", want)
 		}
 	}
 	if strings.Contains(script, `|| !e) return`) {
 		t.Error("the tracker still stops when /state answers without an execution")
+	}
+}
+
+// The script stops polling on exactly the executions the server calls
+// terminal, and has words for every value.
+func TestScriptTerminalListMatchesServer(t *testing.T) {
+	i := strings.Index(script, "var terminal = {")
+	if i < 0 {
+		t.Fatal("the script has no terminal list")
+	}
+	list := script[i : i+strings.Index(script[i:], "};")]
+	for _, e := range []string{ExecWaitingForAgent, ExecWaitingForEnable, ExecSending, ExecSent, ExecFailed, ExecUncertain, ExecWouldSend, ExecExpired, ExecRetrying, ExecPartial} {
+		if got := strings.Contains(list, " "+e+": 1"); got != ExecTerminal(e) {
+			t.Errorf("%s: the script treats it as terminal=%v, the server as %v", e, got, ExecTerminal(e))
+		}
+		if !strings.Contains(script, e+": \"") {
+			t.Errorf("the script has no words for %s", e)
+		}
 	}
 }
