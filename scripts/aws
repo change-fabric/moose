@@ -9,6 +9,11 @@ env_args=()
 for v in AWS_PROFILE AWS_REGION AWS_DEFAULT_REGION; do
   if [[ -n "${!v:-}" ]]; then env_args+=(-e "$v=${!v}"); fi
 done
+# Session credentials (scripts/remote-ci assumes its invoker role) pass by name
+# only, so the values never appear in the docker command line.
+for v in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN; do
+  if [[ -n "${!v:-}" ]]; then export "${v?}"; env_args+=(-e "$v"); fi
+done
 
 tty_args=()
 if [[ -t 0 ]]; then tty_args=(-i); fi

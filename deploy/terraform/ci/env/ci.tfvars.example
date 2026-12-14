@@ -1,0 +1,10 @@
+# Copy to env/ci.tfvars (gitignored).
+aws_profile   = "REPLACE-with-your-profile"
+region        = "us-east-1"
+budget_emails = ["REPLACE@example.com"]
+# Who may assume the invoker role: IAM role or user ARNs, wildcards allowed
+# (an SSO permission set role is arn:aws:iam::<account>:role/aws-reserved/sso.amazonaws.com/AWSReservedSSO_<set>_*).
+invoker_principal_arns = ["arn:aws:iam::123456789012:role/REPLACE"]
+budget_limit_usd       = 20
+# compute_type     = "BUILD_GENERAL1_LARGE"
+# environment_type = "ARM_CONTAINER"

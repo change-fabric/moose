@@ -1,0 +1,35 @@
+# Remote CI build (deploy/terraform/ci, started by scripts/remote-ci). The
+# invoker can set only REMOTE_CI_TARGET, REMOTE_CI_SHARD and REMOTE_CI_COMMIT;
+# deploy/ci/remote-ci-build maps the target to a fixed make command from an
+# allow-list and never evaluates the variables as shell. The build role holds
+# no secrets. Images come from the same pinned tags the scripts/ wrappers use,
+# through their public ECR mirrors where one exists (Docker Hub rate-limits
+# shared CodeBuild addresses).
+version: 0.2
+
+env:
+  shell: bash
+  variables:
+    MOOSE_GO_IMAGE: "public.ecr.aws/docker/library/golang:1.27.3"
+    MOOSE_TF_IMAGE: "public.ecr.aws/hashicorp/terraform:1.15.8@sha256:7ae513256f7ce67879e218ae8593d6fbe216ec9e123abe6c94e4e10704857963"
+    DDB_IMAGE: "public.ecr.aws/aws-dynamodb-local/aws-dynamodb-local:2.5.2"
+    CI: "1"
+
+phases:
+  install:
+    commands:
+      - bash deploy/ci/remote-ci-build check "$REMOTE_CI_TARGET" "${REMOTE_CI_SHARD:-}"
+  pre_build:
+    commands:
+      - bash deploy/ci/remote-ci-build prepare
+  build:
+    commands:
+      - bash deploy/ci/remote-ci-build run "$REMOTE_CI_TARGET" "${REMOTE_CI_SHARD:-}"
+  post_build:
+    commands:
+      - bash deploy/ci/remote-ci-build collect
+
+artifacts:
+  base-directory: dist/remote-ci-out
+  files:
+    - "**/*"
