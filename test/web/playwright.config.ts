@@ -64,6 +64,9 @@ export default defineConfig({
   fullyParallel: false,
   retries: process.env.CI && !DEPLOYED ? 1 : 0,
   timeout: 30_000,
+  // In CI a shard that has not finished in 12 minutes (normal: 3 to 9) is hung;
+  // stop it so the report and traces upload. Failures stop a run at 20.
+  ...(process.env.CI && !DEPLOYED ? { globalTimeout: 12 * 60_000, maxFailures: 20 } : {}),
   expect: { timeout: 8_000 },
   reporter: [["list"], ["json", { outputFile: "results/report.json" }]],
   use: { trace: "retain-on-failure", screenshot: "only-on-failure" },
