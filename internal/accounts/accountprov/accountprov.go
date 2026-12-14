@@ -42,6 +42,7 @@ import (
 	calprovider "github.com/change-fabric/moose/internal/calendar/provider"
 	"github.com/change-fabric/moose/internal/email/gmail"
 	"github.com/change-fabric/moose/internal/email/graph"
+	"github.com/change-fabric/moose/internal/email/proton"
 	"github.com/change-fabric/moose/internal/email/provider"
 	"github.com/change-fabric/moose/internal/email/smtpimap"
 	"github.com/change-fabric/moose/internal/graphapi"
@@ -118,6 +119,12 @@ func (s *Source) Provider(ctx context.Context, a store.Account) (provider.Provid
 		return graph.New(g), nil
 	case store.ProviderSMTPIMAP:
 		return s.smtpimapProvider(ctx, a)
+	case store.ProviderProton:
+		cfg, err := s.smtpimapConfig(ctx, a)
+		if err != nil {
+			return nil, err
+		}
+		return proton.New(cfg)
 	}
 	return nil, fmt.Errorf("accountprov: unsupported provider %q", a.Provider)
 }
@@ -126,21 +133,30 @@ func (s *Source) Provider(ctx context.Context, a store.Account) (provider.Provid
 // one, so a reconnect is used at once) and builds the SMTP and IMAP provider.
 // Nothing is dialed here; each call connects for itself.
 func (s *Source) smtpimapProvider(ctx context.Context, a store.Account) (provider.Provider, error) {
+	cfg, err := s.smtpimapConfig(ctx, a)
+	if err != nil {
+		return nil, err
+	}
+	return smtpimap.New(cfg)
+}
+
+// smtpimapConfig opens the sealed credential of an smtpimap or proton account.
+func (s *Source) smtpimapConfig(ctx context.Context, a store.Account) (smtpimap.Config, error) {
 	a = s.freshest(ctx, a)
 	if len(a.RefreshToken) == 0 {
-		return nil, fmt.Errorf("%w: account has no stored credential", provider.ErrAuth)
+		return smtpimap.Config{}, fmt.Errorf("%w: account has no stored credential", provider.ErrAuth)
 	}
 	blob, err := s.Seal.Open(ctx, a.RefreshToken, envelope.Context{Owner: a.Owner, AccountID: a.ID})
 	if err != nil {
-		return nil, fmt.Errorf("accountprov: open stored credential: %w", err)
+		return smtpimap.Config{}, fmt.Errorf("accountprov: open stored credential: %w", err)
 	}
 	cred, err := smtpimap.ParseCredential(blob)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", provider.ErrAuth, err)
+		return smtpimap.Config{}, fmt.Errorf("%w: %v", provider.ErrAuth, err)
 	}
 	cfg := cred.Config(a.Address, a.ID)
 	cfg.RootCAs, cfg.Dialer = s.SMTPIMAPRootCAs, s.SMTPIMAPDialer
-	return smtpimap.New(cfg)
+	return cfg, nil
 }
 
 // CalendarProvider returns the calendar provider for account a, sharing the

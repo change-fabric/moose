@@ -227,11 +227,24 @@ type Item struct {
 }
 
 // RequestIn is what RequestSend needs. DraftIDs are provider draft ids of
-// Account's own mailbox.
+// Account's own mailbox. Message is the draft-less alternative, accepted only
+// for providers with Capabilities.NoDraft (Proton): moose builds the bytes
+// from it once, and those bytes are snapshotted, approved and sent.
 type RequestIn struct {
 	Account     store.Account
 	FromAddress string
 	DraftIDs    []string
+	Message     *Compose
+}
+
+// Compose is a plain-text message to request without a draft. From is always
+// the account's address.
+type Compose struct {
+	To      []string `json:"to,omitempty"`
+	Cc      []string `json:"cc,omitempty"`
+	Bcc     []string `json:"bcc,omitempty"`
+	Subject string   `json:"subject"`
+	Body    string   `json:"body"`
 }
 
 // RequestOut is the answer to RequestSend. A batch has its own request and
@@ -307,7 +320,10 @@ func (s *Service) blocked(ctx context.Context, a store.Account) *Error {
 // drafts from the same account.
 func (s *Service) RequestSend(ctx context.Context, in RequestIn) (RequestOut, error) {
 	a := in.Account
-	if len(in.DraftIDs) == 0 {
+	switch {
+	case in.Message != nil && len(in.DraftIDs) > 0:
+		return RequestOut{}, errf(CodeInvalid, "pass draft ids or a message, not both")
+	case in.Message == nil && len(in.DraftIDs) == 0:
 		return RequestOut{}, errf(CodeInvalid, "name the draft to send")
 	}
 	if len(in.DraftIDs) > api.MaxBatchItems {
@@ -324,6 +340,19 @@ func (s *Service) RequestSend(ctx context.Context, in RequestIn) (RequestOut, er
 	p, err := s.Providers.Provider(ctx, a)
 	if err != nil {
 		return RequestOut{}, errf(CodeProvider, "could not open the mailbox for %s", a.Address)
+	}
+	noDraft := p.Capabilities().NoDraft
+	switch {
+	case in.Message != nil && !noDraft:
+		return RequestOut{}, errf(provider.CodeUnsupportedForProvider, "%s sends from drafts: create one with email_create_draft and pass its draft_id instead of message", a.Address)
+	case in.Message == nil && noDraft:
+		return RequestOut{}, errf(provider.CodeUnsupportedForProvider, "%s cannot keep drafts: pass message (to, cc, bcc, subject, body) to email_request_send instead of draft ids", a.Address)
+	case in.Message != nil:
+		it, err := s.requestMessage(ctx, a, p, *in.Message)
+		if err != nil {
+			return RequestOut{}, err
+		}
+		return RequestOut{Status: it.Status, RequestID: it.RequestID, ApprovalURL: it.ApprovalURL, Items: []Item{it}}, nil
 	}
 	seen := map[string]bool{}
 	var items []Item
@@ -363,6 +392,30 @@ func (s *Service) requestOne(ctx context.Context, a store.Account, p provider.Pr
 	if len(raw) > mailmsg.MaxRaw {
 		return Item{}, errf(CodeDraftTooLarge, "draft %s is larger than %d KB; shorten it", draftID, mailmsg.MaxRaw>>10)
 	}
+	return s.requestRaw(ctx, a, p, draftID, raw)
+}
+
+// requestMessage builds the message once with mailmsg.Build (From is the
+// account's address) and requests those bytes with no draft behind them.
+func (s *Service) requestMessage(ctx context.Context, a store.Account, p provider.Provider, m Compose) (Item, error) {
+	raw, err := mailmsg.Build(mailmsg.Message{From: a.Address, To: m.To, Cc: m.Cc, Bcc: m.Bcc, Subject: m.Subject, Body: m.Body}, s.now())
+	if err != nil {
+		var pr *mailmsg.Problem
+		if errors.As(err, &pr) {
+			return Item{}, errf(CodeNotSendable, "%s", pr.Msg)
+		}
+		return Item{}, errf(CodeNotSendable, "the message could not be built")
+	}
+	if len(raw) > mailmsg.MaxRaw {
+		return Item{}, errf(CodeDraftTooLarge, "the message is larger than %d KB; shorten it", mailmsg.MaxRaw>>10)
+	}
+	return s.requestRaw(ctx, a, p, "", raw)
+}
+
+// requestRaw runs the approval steps over raw. draftID is empty for a
+// draft-less request: the idempotence key is then over the account and the
+// bytes, and no draft notes are read.
+func (s *Service) requestRaw(ctx context.Context, a store.Account, p provider.Provider, draftID string, raw []byte) (Item, error) {
 	parsed, err := mailmsg.Parse(raw)
 	if err != nil {
 		var pr *mailmsg.Problem
@@ -376,9 +429,12 @@ func (s *Service) requestOne(ctx context.Context, a store.Account, p provider.Pr
 	}
 	sum := sha256.Sum256(raw)
 	rawSHA := hex.EncodeToString(sum[:])
-	meta, err := s.Store.GetDraftMeta(ctx, a.ID, draftID)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return Item{}, errf(CodeInternal, "could not read the draft notes")
+	var meta store.DraftMeta
+	if draftID != "" {
+		meta, err = s.Store.GetDraftMeta(ctx, a.ID, draftID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return Item{}, errf(CodeInternal, "could not read the draft notes")
+		}
 	}
 
 	recips := parsed.Recipients()

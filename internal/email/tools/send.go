@@ -55,6 +55,9 @@ type RequestSendIn struct {
 	FromAddress string   `json:"from_address"`
 	DraftID     string   `json:"draft_id,omitempty"`
 	Drafts      []string `json:"drafts,omitempty"`
+	// Message is the draft-less request, for accounts whose provider keeps no
+	// drafts (Proton Mail). moose builds the message from it.
+	Message *sendflow.Compose `json:"message,omitempty"`
 }
 
 // RequestSendOut is the email_request_send output.
@@ -85,6 +88,7 @@ func (d Deps) registerRequestSend(s *sdk.Server) {
 		Description: "Ask the owner to approve sending a draft. moose snapshots the draft's exact bytes (plain text only, at most 256 KB), shows them on the owner's phone " +
 			"and waits for a passkey approval; you get status pending and an approval_url to hand to the owner. The send is refused unless sending is enabled for the " +
 			"account: if it is off you get status needs_enable and an enable_approval_url (no send request exists yet); once the owner approves that, call this tool again. Pass one draft_id, or `drafts` to send several from the same account with one approval. " +
+			"Accounts whose provider keeps no drafts (Proton Mail; email_create_draft answers unsupported_for_provider) take `message` instead: {to, cc, bcc, subject, body}, plain text, From is the account. moose builds the bytes once and the owner approves exactly those; other providers refuse `message`. " +
 			"After the owner approves, call email_send_status to carry it out. " + WriteGuidance,
 		InputSchema: &jsonschema.Schema{
 			Type:     "object",
@@ -94,6 +98,14 @@ func (d Deps) registerRequestSend(s *sdk.Server) {
 				"from_address": str("The account's exact address, restated."),
 				"draft_id":     str("Composite draft id (acc_...:draft) from email_create_draft."),
 				"drafts":       strList("Several composite draft ids, all from this one account, approved together."),
+				"message": {Type: "object", Description: "Draft-less send, only for providers that keep no drafts (Proton Mail). Not with draft_id or drafts.",
+					Properties: map[string]*jsonschema.Schema{
+						"to":      strList("Recipient addresses."),
+						"cc":      strList("Cc addresses."),
+						"bcc":     strList("Bcc addresses."),
+						"subject": str("Subject line."),
+						"body":    str("Plain-text body."),
+					}},
 			},
 		},
 	}, mcpkit.Write(), d.requestSend)
@@ -110,6 +122,9 @@ func (d Deps) requestSend(ctx context.Context, req *sdk.CallToolRequest, in Requ
 	}
 	ids := in.Drafts
 	switch {
+	case in.Message != nil && (in.DraftID != "" || len(in.Drafts) > 0):
+		return mcpkit.ErrorResult(ctx, "invalid_input", "pass message or draft ids, not both"), RequestSendOut{}, nil
+	case in.Message != nil:
 	case in.DraftID != "" && len(in.Drafts) > 0:
 		return mcpkit.ErrorResult(ctx, "invalid_input", "pass draft_id or drafts, not both"), RequestSendOut{}, nil
 	case in.DraftID != "":
@@ -160,12 +175,17 @@ func (d Deps) requestSend(ctx context.Context, req *sdk.CallToolRequest, in Requ
 					mcpkit.WatchNote("email_request_send")}, nil
 		}
 	}
-	out, err := d.Send.RequestSend(ctx, sendflow.RequestIn{Account: a, FromAddress: in.FromAddress, DraftIDs: raw})
+	if in.Message != nil {
+		raw = nil
+	}
+	out, err := d.Send.RequestSend(ctx, sendflow.RequestIn{Account: a, FromAddress: in.FromAddress, DraftIDs: raw, Message: in.Message})
 	if err != nil {
 		return sendError(ctx, err), RequestSendOut{}, nil
 	}
 	for i := range out.Items {
-		out.Items[i].DraftID = compositeID(a.ID, out.Items[i].DraftID)
+		if out.Items[i].DraftID != "" {
+			out.Items[i].DraftID = compositeID(a.ID, out.Items[i].DraftID)
+		}
 	}
 	note := "Give the approval_url to the owner to open on their phone; they approve with their passkey. Then call email_send_status with this request_id." +
 		mcpkit.WatchNote("email_send_status")

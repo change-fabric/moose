@@ -61,8 +61,10 @@ func killSwitch(ctx context.Context, st store.Store, args []string, out io.Write
 		}
 		words = append(words, a)
 	}
-	if prov != "" && prov != store.ProviderGoogle && prov != store.ProviderMicrosoft {
-		return fmt.Errorf("unknown provider %q; use %s or %s", prov, store.ProviderGoogle, store.ProviderMicrosoft)
+	switch prov {
+	case "", store.ProviderGoogle, store.ProviderMicrosoft, store.ProviderProton:
+	default:
+		return fmt.Errorf("unknown provider %q; use %s, %s or %s", prov, store.ProviderGoogle, store.ProviderMicrosoft, store.ProviderProton)
 	}
 	label := "kill switch"
 	set := func(on bool, reason string) error {

@@ -18,6 +18,10 @@ email:
     # The SMTP and IMAP provider. Off in prod; QA turns it on through
     # MOOSE_EMAIL_SMTPIMAP_ENABLED and MOOSE_EMAIL_SMTPIMAP_ALLOWED_HOSTS (Terraform).
     enabled: false
+  proton:
+    # Proton Mail through Bridge (no drafts; sends submit the approved bytes by SMTP).
+    # Stays false until the Proton Bridge acceptance run passes; turning it on is its own PR.
+    enabled: false
   calendar:
     # On for Google (owner decision 2026-11-30, ahead of the acceptance run in
     # docs/acceptance/calendar.md). Microsoft stays off via microsoft.enabled, and invites to

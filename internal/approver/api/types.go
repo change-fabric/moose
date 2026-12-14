@@ -106,9 +106,10 @@ type SendEnablePayload struct {
 
 // EmailSendPayload is the email-send payload.
 type EmailSendPayload struct {
-	Owner        string        `json:"owner"`
-	AccountID    string        `json:"account_id"`
-	FromAddress  string        `json:"from_address"`
+	Owner       string `json:"owner"`
+	AccountID   string `json:"account_id"`
+	FromAddress string `json:"from_address"`
+	// DraftID is empty for a draft-less request (Capabilities.NoDraft).
 	DraftID      string        `json:"draft_id"`
 	RFC822SHA256 string        `json:"rfc822_sha256"`
 	Recipients   []string      `json:"recipients"`
@@ -217,7 +218,10 @@ func ParsePayload(kind string, raw []byte) (Parsed, error) {
 		if err != nil {
 			return Parsed{}, err
 		}
-		if err := need("owner", v.Owner, "account_id", v.AccountID, "from_address", v.FromAddress, "draft_id", v.DraftID); err != nil {
+		// draft_id may be empty: a provider that keeps no drafts (Proton)
+		// requests a message moose built. The receipt binds rfc822_sha256
+		// either way; draft_id only locates the source draft.
+		if err := need("owner", v.Owner, "account_id", v.AccountID, "from_address", v.FromAddress); err != nil {
 			return Parsed{}, err
 		}
 		if !sha256Hex.MatchString(v.RFC822SHA256) {

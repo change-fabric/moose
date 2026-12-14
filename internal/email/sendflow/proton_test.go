@@ -1,0 +1,384 @@
+package sendflow_test
+
+import (
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"io"
+	"math/big"
+	"net"
+	"net/mail"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/emersion/go-sasl"
+	"github.com/emersion/go-smtp"
+
+	"github.com/change-fabric/moose/internal/accounts/envelope"
+	"github.com/change-fabric/moose/internal/accounts/store"
+	"github.com/change-fabric/moose/internal/approver/api"
+	"github.com/change-fabric/moose/internal/email/mailmsg"
+	"github.com/change-fabric/moose/internal/email/proton"
+	"github.com/change-fabric/moose/internal/email/provider"
+	"github.com/change-fabric/moose/internal/email/sendflow"
+	"github.com/change-fabric/moose/internal/email/smtpimap"
+)
+
+// bridge is a loopback stand-in for Proton Mail Bridge: an SMTP submission
+// server (STARTTLS, AUTH PLAIN) that records every message it accepts, and an
+// IMAP port that only counts connections. A proton send must never open IMAP:
+// no draft is created, read or deleted, and no Sent copy is appended.
+type bridge struct {
+	smtpPort, imapPort int
+	fingerprint        string
+	imapDials          atomic.Int32
+
+	mu   sync.Mutex
+	mode string // "", "reject" (550 on RCPT) or "lost" (connection drops after DATA)
+	got  []delivery
+}
+
+type delivery struct {
+	data  []byte
+	rcpts []string
+}
+
+const bridgeUser, bridgePass = "me@proton.test", "bridge-pass"
+
+func newBridge(t *testing.T) *bridge {
+	t.Helper()
+	b := &bridge{}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "127.0.0.1"},
+		IPAddresses: []net.IP{net.ParseIP("127.0.0.1")}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.fingerprint = smtpimap.Fingerprint(der)
+	srv := smtp.NewServer(&bridgeBackend{b: b})
+	srv.Domain = "127.0.0.1"
+	srv.TLSConfig = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}, MinVersion: tls.VersionTLS12}
+	srv.ReadTimeout, srv.WriteTimeout = 10*time.Second, 10*time.Second
+	sln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.smtpPort = sln.Addr().(*net.TCPAddr).Port
+	go func() { _ = srv.Serve(sln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	iln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.imapPort = iln.Addr().(*net.TCPAddr).Port
+	go func() {
+		for {
+			c, err := iln.Accept()
+			if err != nil {
+				return
+			}
+			b.imapDials.Add(1)
+			_ = c.Close()
+		}
+	}()
+	t.Cleanup(func() { _ = iln.Close() })
+	return b
+}
+
+func (b *bridge) setMode(m string) { b.mu.Lock(); b.mode = m; b.mu.Unlock() }
+func (b *bridge) getMode() string  { b.mu.Lock(); defer b.mu.Unlock(); return b.mode }
+func (b *bridge) deliveries() []delivery {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]delivery(nil), b.got...)
+}
+
+func (b *bridge) provider(t *testing.T) *proton.Provider {
+	t.Helper()
+	p, err := proton.New(smtpimap.Config{SMTPHost: "127.0.0.1", SMTPPort: b.smtpPort, IMAPHost: "127.0.0.1", IMAPPort: b.imapPort,
+		IMAPSecurity: smtpimap.SecuritySTARTTLS, Username: bridgeUser, Password: bridgePass, Address: bridgeUser, CertSHA256: b.fingerprint})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+type bridgeBackend struct{ b *bridge }
+
+func (be *bridgeBackend) NewSession(c *smtp.Conn) (smtp.Session, error) {
+	return &bridgeSession{b: be.b, conn: c.Conn()}, nil
+}
+
+type bridgeSession struct {
+	b     *bridge
+	conn  net.Conn
+	rcpts []string
+}
+
+func (s *bridgeSession) AuthMechanisms() []string { return []string{sasl.Plain} }
+func (s *bridgeSession) Auth(string) (sasl.Server, error) {
+	return sasl.NewPlainServer(func(_, user, pass string) error {
+		if user != bridgeUser || pass != bridgePass {
+			return smtp.ErrAuthFailed
+		}
+		return nil
+	}), nil
+}
+func (s *bridgeSession) Reset()                               { s.rcpts = nil }
+func (s *bridgeSession) Logout() error                        { return nil }
+func (s *bridgeSession) Mail(string, *smtp.MailOptions) error { return nil }
+func (s *bridgeSession) Rcpt(to string, _ *smtp.RcptOptions) error {
+	if s.b.getMode() == "reject" {
+		return &smtp.SMTPError{Code: 550, EnhancedCode: smtp.EnhancedCode{5, 7, 1}, Message: "recipient refused"}
+	}
+	s.rcpts = append(s.rcpts, to)
+	return nil
+}
+func (s *bridgeSession) Data(r io.Reader) error {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return err
+	}
+	s.b.mu.Lock()
+	s.b.got = append(s.b.got, delivery{data: data, rcpts: append([]string(nil), s.rcpts...)})
+	s.b.mu.Unlock()
+	if s.b.getMode() == "lost" {
+		_ = s.conn.Close() // accepted, but the client never hears 250
+	}
+	return nil
+}
+
+// protonRig is a rig whose account is a proton account behind the fake Bridge.
+func protonRig(t *testing.T) (*rig, *bridge) {
+	t.Helper()
+	r := newRig(t, true)
+	b := newBridge(t)
+	a := store.Account{Owner: "pat", ID: "acc_proton", Provider: store.ProviderProton, ProviderUID: bridgeUser, Address: bridgeUser,
+		Nickname: "Proton", Status: store.StatusOK, SendEnabled: true, HourlyCap: 10, ColorIndex: 2, Created: r.clk.Now(), Updated: r.clk.Now()}
+	if err := r.st.CreateAccount(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	r.svc.Providers.(providers)[a.ID] = b.provider(t)
+	r.acct = a
+	return r, b
+}
+
+func (r *rig) requestMessage(m sendflow.Compose) sendflow.Item {
+	r.t.Helper()
+	out, err := r.svc.RequestSend(ctx, sendflow.RequestIn{Account: r.acct, FromAddress: r.acct.Address, Message: &m})
+	if err != nil {
+		r.t.Fatalf("RequestSend: %v", err)
+	}
+	if len(out.Items) != 1 || out.Items[0].DraftID != "" {
+		r.t.Fatalf("items = %+v", out.Items)
+	}
+	return out.Items[0]
+}
+
+func (r *rig) snapshot(id string) []byte {
+	r.t.Helper()
+	raw, err := r.svc.Seal.Open(ctx, r.approval(id).Snapshot, envelope.Context{Owner: r.acct.Owner, AccountID: r.acct.ID})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return raw
+}
+
+var crlf = []byte("\r\n")
+
+var hello = sendflow.Compose{To: []string{"ann@example.com"}, Cc: []string{"cy@example.com"}, Subject: "Plans", Body: "approved body\nline two"}
+
+func TestRequestSendNoDraftBuildsAndSealsSnapshot(t *testing.T) {
+	r, _ := protonRig(t)
+	it := r.requestMessage(hello)
+	ap := r.approval(it.RequestID)
+	raw := r.snapshot(it.RequestID)
+	want, err := mailmsg.Build(mailmsg.Message{From: r.acct.Address, To: hello.To, Cc: hello.Cc, Subject: hello.Subject, Body: hello.Body}, r.clk.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(raw, want) {
+		t.Fatalf("snapshot is not the mailmsg.Build bytes:\n%s", raw)
+	}
+	if ap.DraftID != "" || ap.RFC822SHA256 != sha(raw) || ap.Kind != store.KindEmailSend {
+		t.Fatalf("approval = %+v", ap)
+	}
+	if bytes.Contains(ap.Snapshot, []byte("approved body")) {
+		t.Error("the snapshot must be stored sealed")
+	}
+	p, err := api.ParsePayload(api.KindEmailSend, ap.Payload)
+	if err != nil || p.Email.DraftID != "" || p.Email.RFC822SHA256 != sha(raw) || p.Email.FromAddress != r.acct.Address {
+		t.Fatalf("payload = %+v, %v", p.Email, err)
+	}
+	// The same message requested again while pending reuses the request.
+	if again := r.requestMessage(hello); again.RequestID != it.RequestID {
+		t.Errorf("second request = %s, want the pending %s", again.RequestID, it.RequestID)
+	}
+}
+
+func TestRequestSendNoDraftRejectedForGmail(t *testing.T) {
+	r := newRig(t, true)
+	m := hello
+	_, err := r.svc.RequestSend(ctx, sendflow.RequestIn{Account: r.acct, FromAddress: r.acct.Address, Message: &m})
+	if e := r.refusal(err); e.Code != provider.CodeUnsupportedForProvider || !strings.Contains(e.Msg, "draft_id") {
+		t.Fatalf("refusal = %+v", e)
+	}
+	id := r.draft("ann@example.com", "x", "y")
+	_, err = r.svc.RequestSend(ctx, sendflow.RequestIn{Account: r.acct, FromAddress: r.acct.Address, DraftIDs: []string{id}, Message: &m})
+	if e := r.refusal(err); e.Code != sendflow.CodeInvalid {
+		t.Fatalf("both draft ids and message: %+v", e)
+	}
+}
+
+func TestRequestSendDraftIDsRejectedForProton(t *testing.T) {
+	r, _ := protonRig(t)
+	_, err := r.svc.RequestSend(ctx, sendflow.RequestIn{Account: r.acct, FromAddress: r.acct.Address, DraftIDs: []string{"anything"}})
+	if e := r.refusal(err); e.Code != provider.CodeUnsupportedForProvider || !strings.Contains(e.Msg, "message") {
+		t.Fatalf("refusal = %+v", e)
+	}
+}
+
+func TestProtonSendSubmitsApprovedBytesOnly(t *testing.T) {
+	r, b := protonRig(t)
+	it := r.requestMessage(hello)
+	approved := r.snapshot(it.RequestID)
+	r.ap.Approve(it.RequestID)
+	before := b.imapDials.Load() // the request may read Sent to judge recipients; the send may not open IMAP at all
+	out, err := r.svc.Execute(ctx, it.RequestID)
+	if err != nil || out.Status != store.SendSent {
+		t.Fatalf("Execute = %+v, %v", out, err)
+	}
+	got := b.deliveries()
+	// SMTP DATA ends with CRLF.CRLF, so a message without a final line break
+	// arrives with one; nothing else may differ.
+	if len(got) != 1 || !bytes.Equal(bytes.TrimSuffix(got[0].data, crlf), bytes.TrimSuffix(approved, crlf)) {
+		t.Fatalf("deliveries = %d; want exactly the approved bytes once", len(got))
+	}
+	if n := b.imapDials.Load() - before; n != 0 {
+		t.Errorf("the send opened IMAP %d times: no draft and no Sent copy may be touched", n)
+	}
+	if out.SourceDraftRetained {
+		t.Errorf("a draft-less send reported a retained draft: %+v", out)
+	}
+	// A second Execute of the same request does not resend.
+	if again, err := r.svc.Execute(ctx, it.RequestID); err != nil || again.Status != store.SendSent {
+		t.Fatalf("second Execute = %+v, %v", again, err)
+	}
+	if n := len(b.deliveries()); n != 1 {
+		t.Fatalf("deliveries after a second Execute = %d, want 1", n)
+	}
+}
+
+// TestProtonApprovalParseEqualsSent compares the approval preview's parse of
+// the snapshot with the parse of the bytes the SMTP server received, with Bcc
+// in the envelope only.
+func TestProtonApprovalParseEqualsSent(t *testing.T) {
+	r, b := protonRig(t)
+	m := hello
+	m.Bcc = []string{"dee@example.org"}
+	it := r.requestMessage(m)
+	approved, err := mailmsg.Parse(r.snapshot(it.RequestID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.ap.Approve(it.RequestID)
+	if out, err := r.svc.Execute(ctx, it.RequestID); err != nil || out.Status != store.SendSent {
+		t.Fatalf("Execute = %+v, %v", out, err)
+	}
+	got := b.deliveries()
+	if len(got) != 1 {
+		t.Fatalf("deliveries = %d", len(got))
+	}
+	sent, err := mailmsg.Parse(got[0].data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sent.From != approved.From || sent.Subject != approved.Subject || strings.TrimRight(sent.Body, "\n") != strings.TrimRight(approved.Body, "\n") ||
+		addrs(sent.To) != addrs(approved.To) || addrs(sent.Cc) != addrs(approved.Cc) {
+		t.Fatalf("sent parse %+v differs from approved parse %+v", sent, approved)
+	}
+	if len(sent.Bcc) != 0 || bytes.Contains(got[0].data, []byte("dee@example.org")) {
+		t.Error("Bcc went on the wire")
+	}
+	rcpts := make([]string, 0, len(got[0].rcpts))
+	for _, a := range got[0].rcpts {
+		rcpts = append(rcpts, strings.ToLower(a))
+	}
+	sort.Strings(rcpts)
+	if strings.Join(rcpts, ",") != strings.Join(approved.Recipients(), ",") {
+		t.Errorf("envelope recipients %v, approved %v", got[0].rcpts, approved.Recipients())
+	}
+}
+
+func TestProtonSendRejectionFails(t *testing.T) {
+	r, b := protonRig(t)
+	b.setMode("reject")
+	it := r.requestMessage(hello)
+	r.ap.Approve(it.RequestID)
+	out, err := r.svc.Execute(ctx, it.RequestID)
+	if err != nil || out.Status != store.SendFailed {
+		t.Fatalf("Execute = %+v, %v; want failed", out, err)
+	}
+	if len(b.deliveries()) != 0 {
+		t.Error("a refused send was delivered")
+	}
+}
+
+func TestProtonSendNeverResendsOnUnknown(t *testing.T) {
+	r, b := protonRig(t)
+	b.setMode("lost")
+	it := r.requestMessage(hello)
+	r.ap.Approve(it.RequestID)
+	before := b.imapDials.Load()
+	out, err := r.svc.Execute(ctx, it.RequestID)
+	if err != nil || out.Status != store.SendUnknown {
+		t.Fatalf("Execute = %+v, %v; want unknown", out, err)
+	}
+	b.setMode("")
+	again, err := r.svc.Execute(ctx, it.RequestID)
+	if err != nil || again.Status != store.SendUnknown {
+		t.Fatalf("second Execute = %+v, %v; want unknown, never a resend", again, err)
+	}
+	if n := len(b.deliveries()); n != 1 {
+		t.Fatalf("deliveries = %d, want the one lost send only", n)
+	}
+	if n := b.imapDials.Load() - before; n != 0 {
+		t.Errorf("the sends opened IMAP %d times", n)
+	}
+}
+
+func addrs(l []mail.Address) string {
+	var s []string
+	for _, a := range l {
+		s = append(s, strings.ToLower(a.Address))
+	}
+	return strings.Join(s, ",")
+}
+
+// TestProtonKillSwitchBlocksRequest: the proton-scoped kill switch refuses a
+// proton send request.
+func TestProtonKillSwitchBlocksRequest(t *testing.T) {
+	r, _ := protonRig(t)
+	if err := r.st.SetProviderKillSwitch(ctx, store.ProviderProton, true, "drill", r.clk.Now()); err != nil {
+		t.Fatal(err)
+	}
+	m := hello
+	_, err := r.svc.RequestSend(ctx, sendflow.RequestIn{Account: r.acct, FromAddress: r.acct.Address, Message: &m})
+	if e := r.refusal(err); e.Code != sendflow.CodeKillSwitch {
+		t.Fatalf("refusal = %+v", e)
+	}
+}
