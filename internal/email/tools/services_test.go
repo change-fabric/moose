@@ -57,6 +57,23 @@ func TestMailNotAvailable(t *testing.T) {
 	}
 }
 
+// TestMailNotAvailableNamesFailingRef holds that a request naming a mail
+// account first and a calendar-only account second reports the calendar-only
+// account, not the first account the full reference list resolves to.
+func TestMailNotAvailableNamesFailingRef(t *testing.T) {
+	e := newEnv(t)
+	e.account("acc_mail", "pat@x.com", store.StatusOK)
+	e.calendarOnly("acc_cal", "cal@x.com")
+	res := e.call(tools.ToolListAccounts, map[string]any{"account": []string{"acc_mail", "acc_cal"}}, nil)
+	msg := errText(res)
+	if !res.IsError || !strings.HasPrefix(msg, "mail_not_available:") {
+		t.Fatalf("got %q", msg)
+	}
+	if !strings.Contains(msg, "acc_cal") || strings.Contains(msg, "acc_mail") {
+		t.Errorf("error names the wrong account: %s", msg)
+	}
+}
+
 func TestAmbiguousRefListsCandidates(t *testing.T) {
 	e := newEnv(t)
 	e.account("acc_mail", "pat@x.com", store.StatusOK)

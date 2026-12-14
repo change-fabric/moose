@@ -130,7 +130,7 @@ func resolveMail(accts []store.Account, refs []string) ([]store.Account, error) 
 	picked, err := fanout.Resolve(mailOnly(accts), refs)
 	var nf *fanout.NotFoundError
 	if errors.As(err, &nf) {
-		if all, err2 := fanout.Resolve(accts, refs); err2 == nil && len(all) > 0 {
+		if all, err2 := fanout.Resolve(accts, []string{nf.Ref}); err2 == nil && len(all) > 0 {
 			return nil, &notMailError{Account: all[0]}
 		}
 	}
