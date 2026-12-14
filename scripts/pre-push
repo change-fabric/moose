@@ -6,6 +6,7 @@
 #   ./scripts/pre-push --specs PATH... # print the Playwright specs PATHs map to
 #   ./scripts/pre-push --changed       # print the changed paths it would act on
 #   ./scripts/pre-push --excluded      # print the excluded specs and reasons
+#   ./scripts/pre-push --e2e-args PATH...  # print the playwright test args, one per line
 #
 # Changed paths are the branch diff against PRE_PUSH_BASE (default origin/main)
 # plus uncommitted and untracked files. Go runs only through scripts/go (make),
@@ -64,6 +65,17 @@ map_specs() {
   grep -v '^$' <<<"$out" | sort -u || true
 }
 
+# e2e_args SPEC... prints the arguments after `playwright test`, one per line.
+# --project is variadic in Playwright: `--project a spec.ts` reads spec.ts as a
+# project name. So each project is one `--project=NAME` token, and the specs
+# (test filters, possibly with spaces; one argv each) come first.
+E2E_PROJECTS=(chromium-google chromium-microsoft)
+e2e_args() {
+  local s p
+  for s in "$@"; do printf '%s\n' "$s"; done
+  for p in "${E2E_PROJECTS[@]}"; do printf '%s\n' "--project=$p"; done
+}
+
 # needs_install DIR succeeds when DIR/node_modules is missing or was installed
 # from a different package-lock.json than the one there now.
 needs_install() {
@@ -111,6 +123,12 @@ fi
 
 if [[ "${1:-}" == "--excluded" ]]; then
   printf '%s\n' "${EXCLUDED_SPECS[@]}"
+  exit 0
+fi
+
+if [[ "${1:-}" == "--e2e-args" ]]; then
+  shift
+  e2e_args "$@"
   exit 0
 fi
 
@@ -182,9 +200,11 @@ if [[ -n "$specs" ]]; then
   while IFS= read -r s; do spec_args+=("$s"); done <<<"$specs"
   label="${#spec_args[@]} specs"
   commit="$(git rev-parse --short=12 HEAD)" || die "cannot read HEAD"
+  e2e_cmd=()
+  while IFS= read -r a; do e2e_cmd+=("$a"); done < <(e2e_args ${spec_args[@]+"${spec_args[@]}"})
   step "e2e chromium: $label" \
     env MOOSE_FIXTURE_COMMIT="$commit" ./scripts/playwright npx playwright test \
-    --project chromium-google --project chromium-microsoft ${spec_args[@]+"${spec_args[@]}"}
+    "${e2e_cmd[@]}"
 fi
 
 echo "== pre-push summary ($((SECONDS - total_start))s total)"
