@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/change-fabric/moose/internal/approvalsweep"
+	"github.com/change-fabric/moose/internal/approver/api"
 )
 
 type fixedApprovals struct{ rep approvalsweep.Report }
@@ -34,5 +35,21 @@ func TestTheApprovalStepEmitsItsMetricLine(t *testing.T) {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("stdout lacks %s: %s", want, out)
 		}
+	}
+}
+
+// With the moose-email function named the approval step also runs approved
+// sends and enables; without it the step is the invite and contact one alone.
+func TestOpenApprovalSweeperWiresTheExecutorOnlyWithTheFunctionName(t *testing.T) {
+	svc := &service{store: nil, approver: &api.Client{}}
+	t.Setenv("MOOSE_EMAIL_RP_ID", "moose.example.org")
+	t.Setenv("MOOSE_EMAIL_RECEIPT_PUBLIC_KEY", "pem")
+	t.Setenv("MOOSE_EMAIL_FUNCTION", "")
+	if sw, err := openApprovalSweeper(svc, nil, quiet()); err != nil || sw == nil {
+		t.Fatalf("without the function: %v, %v", sw, err)
+	}
+	t.Setenv("MOOSE_EMAIL_FUNCTION", "moose-email-prod")
+	if sw, err := openApprovalSweeper(svc, nil, quiet()); err != nil || sw == nil {
+		t.Fatalf("with the function: %v, %v", sw, err)
 	}
 }

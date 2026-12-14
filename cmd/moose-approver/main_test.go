@@ -287,3 +287,31 @@ func TestEveryRouteSendsHSTS(t *testing.T) {
 		}
 	}
 }
+
+// With MOOSE_APPROVER_EMAIL_FUNCTION set, the approver builds the notifier that
+// tells moose-email about an approval; without it nothing is wired.
+func TestEmailFunctionWiresTheApprovalNotifier(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	cfg := devConfig(t)
+	w, err := build(context.Background(), cfg, log, noAWS)
+	if err != nil || w.notify != nil {
+		t.Fatalf("without the function: notify %v, err %v", w.notify, err)
+	}
+	_ = w.store.Close()
+
+	cfg = devConfig(t)
+	cfg.Approver.EmailFunction = "moose-email-prod"
+	w, err = build(context.Background(), cfg, log, func(context.Context) (aws.Config, error) { return aws.Config{Region: "us-east-1"}, nil })
+	if err != nil || w.notify == nil {
+		t.Fatalf("with the function: notify %v, err %v", w.notify, err)
+	}
+	t.Cleanup(func() { _ = w.store.Close() })
+	if w.handler() == nil {
+		t.Fatal("no handler")
+	}
+	cfg = devConfig(t)
+	cfg.Approver.EmailFunction = "moose-email-prod"
+	if _, err := build(context.Background(), cfg, log, noAWS); err == nil || !strings.Contains(err.Error(), "aws config") {
+		t.Fatalf("the function name must load AWS config: %v", err)
+	}
+}
