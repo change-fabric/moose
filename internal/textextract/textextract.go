@@ -283,11 +283,16 @@ func (e *Extractor) Extract(ctx context.Context, src *Spooled, h Hint, maxText i
 		res, err := e.parse(pctx, kind, src, maxText)
 		done <- outcome{res, err}
 	}()
+	return await(pctx, done)
+}
+
+// await returns the parse outcome, or ErrDeadline when ctx ends first.
+func await(ctx context.Context, done <-chan outcome) (Result, error) {
 	select {
 	case o := <-done:
 		return o.res, o.err
-	case <-pctx.Done():
-		// The parser cancels pctx as it exits, after it has sent its
+	case <-ctx.Done():
+		// The parser cancels its context as it exits, after it has sent its
 		// outcome, so a done context can sit beside a finished parse.
 		// Select picks at random between ready cases: prefer the result.
 		select {

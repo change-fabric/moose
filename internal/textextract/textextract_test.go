@@ -465,3 +465,22 @@ func TestFinishedParseIsNeverReportedAsDeadline(t *testing.T) {
 		t.Fatalf("%d finished parses came back without their text", n)
 	}
 }
+
+// await takes the outcome when the outcome and a done context are both ready.
+// With both ready the outer select picks a case at random, so the loop makes
+// the finished-result branch certain to run (miss chance 2^-200) on any
+// scheduler, which a stress test of Extract could not promise.
+func TestAwaitPrefersFinishedOutcome(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for i := 0; i < 200; i++ {
+		done := make(chan outcome, 1)
+		done <- outcome{res: Result{Text: "ok"}}
+		if r, err := await(ctx, done); err != nil || r.Text != "ok" {
+			t.Fatalf("got %+v, %v", r, err)
+		}
+	}
+	if _, err := await(ctx, make(chan outcome)); !errors.Is(err, ErrDeadline) {
+		t.Fatalf("err = %v, want ErrDeadline", err)
+	}
+}
