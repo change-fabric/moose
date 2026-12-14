@@ -423,3 +423,7 @@ type OutcomeResponse struct {
 	Applied   bool   `json:"applied"`
 	Ignored   bool   `json:"ignored"`
 }
+
+// IsSendKind reports whether kind is a mail send, alone or as a batch: the
+// requests whose execution the approval page follows after approval.
+func IsSendKind(kind string) bool { return kind == KindEmailSend || kind == KindEmailSendBatch }

@@ -50,3 +50,36 @@ test("@smtpimap an approved mail from the SMTP account lands in the recipient's 
   expect(((await status.json()) as { status: string }).status).toBe("sent");
   await expect.poll(inbox).toEqual([{ from: "alice@qa.test", subject }]);
 });
+
+// After the owner approves a send on its own page, the page says to tell the
+// chat and then follows the send on its own: sent, or failed, with no reload.
+test("approved page shows execution state", async ({ page, stack, request }) => {
+  test.setTimeout(60_000);
+  await stack.signIn();
+  const mail = async (subject: string) => {
+    const res = await request.post("/__fixture/mail", {
+      data: { account: "acct-sending", to: ["lee@elsewhere.example"], subject, body: "Body." },
+    });
+    expect(res.ok()).toBe(true);
+    return ((await res.json()) as { items: { request_id: string }[] }).items[0].request_id;
+  };
+  const wait = { timeout: 20_000 };
+
+  const ok = await mail("Execution sent");
+  await stack.decide(ok, "approve");
+  await page.goto(`/approve/r/${ok}`);
+  await expect(page.getByRole("heading", { name: "Approved" })).toBeVisible();
+  await expect(page.getByText("Approved. Say 'done' in your chat.")).toBeVisible();
+  await expect(page.locator("#execution")).toContainText("Say 'done'");
+  await stack.outcome(ok, "executing");
+  await expect(page.locator("#execution")).toHaveText("Sending...", wait);
+  await stack.outcome(ok, "sent", { seq: 2 });
+  await expect(page.locator("#execution")).toHaveText("Sent.", wait);
+
+  const bad = await mail("Execution failed");
+  await stack.decide(bad, "approve");
+  await page.goto(`/approve/r/${bad}`);
+  await expect(page.locator("#execution")).toContainText("Say 'done'");
+  await stack.outcome(bad, "failed", { seq: 1 });
+  await expect(page.locator("#execution")).toContainText("The send failed", wait);
+});

@@ -390,7 +390,7 @@ func TestSendRefusedWhileSendEnabledIsFalse(t *testing.T) {
 	}
 }
 
-func TestSendEnabledTurnedOffAfterApprovalBlocksDispatch(t *testing.T) {
+func TestSendEnabledTurnedOffAfterApprovalKeepsTheSendPending(t *testing.T) {
 	r := newRig(t, true)
 	id := r.approved(r.draft("a@example.com", "s", "b"))
 	fresh, _ := r.st.GetAccount(ctx, "pat", r.acct.ID)
@@ -399,11 +399,11 @@ func TestSendEnabledTurnedOffAfterApprovalBlocksDispatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := r.status(id)
-	if out.Status != sendflow.StatusBlocked || len(r.prov.SentMessages()) != 0 {
-		t.Fatalf("status = %+v, sent %d", out, len(r.prov.SentMessages()))
+	if out.Status != sendflow.StatusPending || len(r.prov.SentMessages()) != 0 {
+		t.Fatalf("status = %+v, sent %d; send off is pending, not failed", out, len(r.prov.SentMessages()))
 	}
 	if _, err := r.st.GetSend(ctx, id); !errors.Is(err, store.ErrNotFound) {
-		t.Errorf("a blocked dispatch must not claim: %v", err)
+		t.Errorf("a pending dispatch must not claim: %v", err)
 	}
 	// Turning it back on lets the same approval go through.
 	fresh.SendEnabled = true

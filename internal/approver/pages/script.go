@@ -111,6 +111,32 @@ const script = `
     if (action === "approve" && main && main.dataset.from) body.confirm_from = [main.dataset.from];
     ceremony(base + "/begin", base + "/finish", body, get, assertion, action === "approve" ? approvedNext : reload);
   }
+  // After an approved send the page follows what happens to it: it asks
+  // /state again after Retry-After (5 s when absent) until the send is sent or
+  // failed, and only ever writes fixed text.
+  var ex = $("execution");
+  if (ex && ex.dataset.poll) {
+    var words = {
+      waiting_for_agent: "Waiting for your chat. Say 'done' there.",
+      waiting_for_enable: "Waiting for sending to be enabled.",
+      sending: "Sending...",
+      sent: "Sent.",
+      failed: "The send failed. Ask Claude what happened.",
+      retrying: "Retrying the send."
+    };
+    var poll = function () {
+      fetch(base + "/state", { credentials: "same-origin", cache: "no-store" }).then(function (r) {
+        var wait = parseInt(r.headers.get("Retry-After"), 10);
+        return r.json().then(function (j) { return { j: j, wait: wait }; });
+      }).then(function (x) {
+        var e = x.j.execution;
+        if (e && words[e]) ex.textContent = words[e];
+        if (e === "sent" || e === "failed" || !e) return;
+        setTimeout(poll, (x.wait > 0 ? x.wait : 5) * 1000);
+      }).catch(function () { setTimeout(poll, 5000); });
+    };
+    poll();
+  }
   var ap = $("approve"), dn = $("deny");
   if (ap) ap.addEventListener("click", function () { decide("approve"); });
   if (dn) dn.addEventListener("click", function () { decide("deny"); });

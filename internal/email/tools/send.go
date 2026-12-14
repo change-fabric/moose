@@ -64,7 +64,13 @@ type RequestSendOut struct {
 	Status      string `json:"status"`
 	RequestID   string `json:"request_id"`
 	ApprovalURL string `json:"approval_url,omitempty"`
-	// WatchURL reports only the approval state; poll it every 5 seconds.
+	// EnableApprovalURL is set with status needs_enable: the account has send
+	// off, so no send request exists yet. The owner approves the enable here,
+	// then the agent calls email_request_send again.
+	EnableApprovalURL string `json:"enable_approval_url,omitempty"`
+	EnableRequestID   string `json:"enable_request_id,omitempty"`
+	// WatchURL reports only the approval state; poll it every 5 seconds. With
+	// needs_enable it watches the enable approval.
 	WatchURL string          `json:"watch_url,omitempty"`
 	Batch    bool            `json:"batch"`
 	Account  AccountRef      `json:"account"`
@@ -78,7 +84,7 @@ func (d Deps) registerRequestSend(s *sdk.Server) {
 		Name: ToolRequestSend,
 		Description: "Ask the owner to approve sending a draft. moose snapshots the draft's exact bytes (plain text only, at most 256 KB), shows them on the owner's phone " +
 			"and waits for a passkey approval; you get status pending and an approval_url to hand to the owner. The send is refused unless sending is enabled for the " +
-			"account (email_account_enable_send). Pass one draft_id, or `drafts` to send several from the same account with one approval. " +
+			"account: if it is off you get status needs_enable and an enable_approval_url (no send request exists yet); once the owner approves that, call this tool again. Pass one draft_id, or `drafts` to send several from the same account with one approval. " +
 			"After the owner approves, call email_send_status to carry it out. " + WriteGuidance,
 		InputSchema: &jsonschema.Schema{
 			Type:     "object",
@@ -132,6 +138,28 @@ func (d Deps) requestSend(ctx context.Context, req *sdk.CallToolRequest, in Requ
 	}
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
+	if a.Status == store.StatusOK && !a.SendEnabled {
+		// An enable approved since the last call is applied first. Otherwise
+		// the request is not created: the approver refuses a send while send
+		// is off (R11), so the agent gets the enable link and asks again.
+		fresh, applied, err := d.Send.ApplyEnable(ctx, a)
+		if err != nil {
+			return sendError(ctx, err), RequestSendOut{}, nil
+		}
+		if applied {
+			a = fresh
+		} else {
+			res, err := d.Send.RequestEnable(ctx, a, in.FromAddress)
+			if err != nil {
+				return sendError(ctx, err), RequestSendOut{}, nil
+			}
+			return nil, RequestSendOut{Status: "needs_enable", EnableApprovalURL: res.ApprovalURL, EnableRequestID: res.RequestID,
+				WatchURL: mcpkit.WatchURL(res.ApprovalURL), Account: refOf(a),
+				Note: "Sending is off for " + a.Address + ", so no send request was made. Give enable_approval_url to the owner to approve with their passkey. " +
+					"After they approve it, call email_request_send again with the same draft; that call returns the approval_url for the send itself." +
+					mcpkit.WatchNote("email_request_send")}, nil
+		}
+	}
 	out, err := d.Send.RequestSend(ctx, sendflow.RequestIn{Account: a, FromAddress: in.FromAddress, DraftIDs: raw})
 	if err != nil {
 		return sendError(ctx, err), RequestSendOut{}, nil
@@ -160,7 +188,7 @@ func (d Deps) registerSendStatus(s *sdk.Server) {
 		Name: ToolSendStatus,
 		Description: "Check a send request and, once the owner has approved it, carry it out. Call it again until it reaches a final state: " +
 			"sent, failed, unknown (it is not known whether the message left; check the Sent folder, it is never retried; on Microsoft moose keeps looking for the sent copy), sent_mismatch, would_send (approved, but live sending is switched off), " +
-			"denied or expired. pending means the approval is still waiting; blocked, rate_limited and already_claimed explain why nothing was sent yet. " +
+			"denied or expired. pending means the approval is still waiting, or the send is approved but the account's enable is not yet (the owner approves the enable, then call again); blocked, rate_limited and already_claimed explain why nothing was sent yet. " +
 			"The message sent is the snapshot the owner approved, never the draft as it is now, and it is sent at most once; on Gmail the bytes are identical, on Microsoft the sender, recipients, subject and text are checked against the approval after sending. " +
 			"submitted (Microsoft) means the provider accepted the send but the sent copy is not confirmed yet: call again. sent_mismatch means the sent copy differs from the approval; it is never retried and sending for that provider is switched off. " +
 			"After a send the source draft is deleted, unless it was edited after approval; then it is kept and source_draft_retained names it. Pass a batch's request_id to carry out every message in it. " + WriteGuidance,

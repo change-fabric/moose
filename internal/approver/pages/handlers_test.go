@@ -391,3 +391,36 @@ func TestQueueSignedIn(t *testing.T) {
 		t.Fatalf("sign-out: %d %s", so.Code, so.Body)
 	}
 }
+
+// The state of an approved send carries what became of it, so the approved
+// page can follow it; any other request carries none.
+func TestStateReportsExecution(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		req  store.Request
+		want string
+	}{
+		{"approved, nothing reported", store.Request{Kind: api.KindEmailSend, Status: store.StatusApproved}, ExecWaitingForAgent},
+		{"consumed, nothing reported", store.Request{Kind: api.KindEmailSend, Status: store.StatusConsumed}, ExecSending},
+		{"executing", store.Request{Kind: api.KindEmailSend, Status: store.StatusConsumed, Outcome: store.OutcomeExecuting}, ExecSending},
+		{"sent", store.Request{Kind: api.KindEmailSend, Status: store.StatusConsumed, Outcome: store.OutcomeSent}, ExecSent},
+		{"failed", store.Request{Kind: api.KindEmailSend, Status: store.StatusApproved, Outcome: store.OutcomeFailed}, ExecFailed},
+		{"batch sent", store.Request{Kind: api.KindEmailSendBatch, Status: store.StatusConsumed, Outcome: store.OutcomeSent}, ExecSent},
+		{"pending", store.Request{Kind: api.KindEmailSend, Status: store.StatusPending}, ""},
+		{"denied", store.Request{Kind: api.KindEmailSend, Status: store.StatusDenied}, ""},
+		{"an enable is not a send", store.Request{Kind: api.KindAccountSendEnable, Status: store.StatusApproved}, ""},
+	} {
+		if got := execution(c.req); got != c.want {
+			t.Errorf("%s: execution = %q, want %q", c.name, got, c.want)
+		}
+	}
+	r := newRig(t)
+	r.enroll()
+	id := r.enableRequest("kx")
+	if rec := r.decide(id, "approve"); rec.Code != http.StatusOK {
+		t.Fatalf("approve: %d %s", rec.Code, rec.Body)
+	}
+	if got := r.do(http.MethodGet, "/approve/r/"+id+"/state", "", nil).Body.String(); strings.Contains(got, "execution") {
+		t.Errorf("an approved enable reports an execution: %s", got)
+	}
+}

@@ -97,7 +97,7 @@ func TestEarlyRefusalsAreReportedAsFailed(t *testing.T) {
 	r := newRig(t, true)
 	p, _ := withOutbox(r)
 	id := r.approved(r.draft("a@example.com", "s", "b"))
-	if err := r.st.UpdateAccount(ctx, r.acct.Owner, r.acct.ID, store.AccountPatch{SendEnabled: store.Ptr(false)}); err != nil {
+	if err := r.st.SetKillSwitch(ctx, true, "testing", r.clk.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if out := r.status(id); out.Status != "blocked" {
@@ -107,7 +107,7 @@ func TestEarlyRefusalsAreReportedAsFailed(t *testing.T) {
 		t.Fatalf("pushed %q reason %q, want failed at sequence 0 with reason blocked", got, p.got[0].Reason)
 	}
 	// Re-enabled, the same approval still goes through, and its outcomes follow.
-	if err := r.st.UpdateAccount(ctx, r.acct.Owner, r.acct.ID, store.AccountPatch{SendEnabled: store.Ptr(true)}); err != nil {
+	if err := r.st.SetKillSwitch(ctx, false, "", r.clk.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if out := r.status(id); out.Status != store.SendSent {

@@ -33,13 +33,14 @@ func WatchURL(approvalURL string) string {
 // sends it as Retry-After and scripts/approval-watch defaults to it.
 const WatchIntervalSeconds = 5
 
-// WatchNote tells the agent how to learn of the owner's decision at once
-// instead of waiting for its next status call. statusTool is what to call when
-// the watcher reports approved.
+// WatchNote tells the agent how to learn of the owner's decision when it has
+// no shell: ask the owner to say done after approving, then call statusTool.
+// The page the owner approves on says "Approved. Say 'done' in your chat" and
+// follows what happens next. A client with a shell can also poll watch_url
+// every few seconds until state is not pending.
 func WatchNote(statusTool string) string {
-	return " To learn of the decision at once, run a background shell watcher on watch_url, for example " +
-		`curl -s "<watch_url>" every ` + strconv.Itoa(WatchIntervalSeconds) + ` seconds until state is not pending (scripts/approval-watch in the moose repo does this), ` +
-		"and call " + statusTool + " when it reports approved."
+	return " Ask the owner to say 'done' in this chat after approving, then call " + statusTool + ". " +
+		"If you can run a shell, you can instead poll watch_url every " + strconv.Itoa(WatchIntervalSeconds) + " seconds until state is not pending (scripts/approval-watch in the moose repo does this)."
 }
 
 // NewServer builds an MCP server named name. An empty version becomes "dev".

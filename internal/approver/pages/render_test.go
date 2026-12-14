@@ -1,13 +1,17 @@
 package pages
 
 import (
+	"context"
 	"encoding/json"
 	"html"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/change-fabric/moose/internal/approver/api"
+	"github.com/change-fabric/moose/internal/approver/store"
 	"github.com/change-fabric/moose/internal/approver/view"
 )
 
@@ -158,5 +162,26 @@ func TestBannerLeadsWithAddress(t *testing.T) {
 	v.From.ShowNick = false
 	if body := page(t, v); strings.Contains(body, `class="nick"`) || !strings.Contains(body, `class="addr lead"`) {
 		t.Error("a nickname equal to the address must stay hidden while the address still leads")
+	}
+}
+
+// An approved send tells the owner to say done in the chat and carries the
+// line the page script fills in from /state; a sign-in approval does not.
+func TestApprovedPageSaysSayDone(t *testing.T) {
+	build := func(kind string) *view.ApprovalView {
+		v, err := view.Build(context.Background(), nil, store.Request{ID: "apr_1", Kind: kind, Status: store.StatusApproved}, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	body := page(t, build(api.KindEmailSend))
+	for _, want := range []string{"<h1>Approved</h1>", html.EscapeString("Approved. Say 'done' in your chat."), `id="execution"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the approved send page lacks %q", want)
+		}
+	}
+	if body := page(t, build(api.KindDashboardSession)); strings.Contains(body, `id="execution"`) || strings.Contains(body, "Say 'done'") {
+		t.Error("a sign-in approval must not tell the owner to say done")
 	}
 }

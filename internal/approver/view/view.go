@@ -230,6 +230,9 @@ func Build(ctx context.Context, src Source, req store.Request, now time.Time) (*
 	}
 	if req.Status != store.StatusPending {
 		v.Heading, v.Message = stateText(req.Status)
+		if req.Status == store.StatusApproved && api.IsSendKind(req.Kind) {
+			v.Message = "Approved. Say 'done' in your chat."
+		}
 		v.Title = v.Heading
 		return v, nil
 	}

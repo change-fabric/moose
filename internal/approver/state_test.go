@@ -2,6 +2,7 @@ package approver_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
@@ -15,8 +16,12 @@ import (
 func (h *harness) wantState(path, want string) resp {
 	h.t.Helper()
 	r := h.get(path)
-	if r.Code != http.StatusOK || strings.TrimSpace(r.Body) != `{"state":"`+want+`"}` {
+	var got struct{ State, Execution string }
+	if err := json.Unmarshal([]byte(r.Body), &got); err != nil || r.Code != http.StatusOK || got.State != want {
 		h.t.Fatalf("GET %s = %d %s, want state %s", path, r.Code, r.Body, want)
+	}
+	if want == "pending" && strings.Contains(r.Body, "execution") {
+		h.t.Fatalf("GET %s reports an execution before approval: %s", path, r.Body)
 	}
 	if got := r.Header.Get("Cache-Control"); got != "no-store" {
 		h.t.Fatalf("Cache-Control = %q, want no-store", got)
@@ -35,7 +40,9 @@ func TestStateFollowsApproveAndConsume(t *testing.T) {
 		t.Fatalf("state leaked request content: %s", r.Body)
 	}
 	h.approveSend(created.RequestID)
-	h.wantState(path, "approved")
+	if r := h.wantState(path, "approved"); !strings.Contains(r.Body, `"execution":"waiting_for_agent"`) {
+		t.Fatalf("approved send reports %s", r.Body)
+	}
 	if _, err := h.client.Consume(context.Background(), created.RequestID, "claimant"); err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +140,7 @@ func TestStateLegacyWaitSeesADecisionAtTheEnd(t *testing.T) {
 	go func() { done <- h.get("/approve/r/" + created.RequestID + "/state?wait=1") }()
 	time.Sleep(100 * time.Millisecond)
 	h.approveSend(created.RequestID)
-	if r := <-done; strings.TrimSpace(r.Body) != `{"state":"approved"}` {
+	if r := <-done; strings.TrimSpace(r.Body) != `{"execution":"waiting_for_agent","state":"approved"}` {
 		t.Fatalf("wait=1 = %d %s", r.Code, r.Body)
 	}
 }
