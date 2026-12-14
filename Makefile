@@ -284,7 +284,9 @@ web-licenses:
 # @smtpimap). Only Docker is needed on the host.
 PLAYWRIGHT ?= ./scripts/playwright
 E2E_PROJECTS ?= chromium-google chromium-microsoft chromium-smtpimap webkit-google webkit-microsoft webkit-smtpimap
-E2E_FLAGS := $(addprefix --project ,$(E2E_PROJECTS))
+# E2E_SHARD=1/2 runs one shard of the matrix (Playwright --shard).
+E2E_SHARD ?=
+E2E_FLAGS := $(addprefix --project ,$(E2E_PROJECTS)) $(if $(E2E_SHARD),--shard=$(E2E_SHARD))
 FIXTURE_COMMIT := $(shell git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
 
 webfixture:
