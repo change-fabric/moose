@@ -212,19 +212,26 @@ func TestProtonBridge(t *testing.T) {
 		if len(res.Messages) == 0 {
 			t.Skip("INBOX is empty; nothing to search or fetch")
 		}
-		first = res.Messages[0]
+		// The newest message can change between runs and a subject can repeat,
+		// so build the query from the first message that has a subject and
+		// accept any hit that carries that same subject.
+		for _, m := range res.Messages {
+			if first.ID == "" || (first.Subject == "" && m.Subject != "") {
+				first = m
+			}
+		}
 		if first.Subject != "" {
-			byText, err := p.Search(ctx, provider.Query{Mailbox: provider.MailboxInbox, Subject: first.Subject, Limit: 5})
+			byText, err := p.Search(ctx, provider.Query{Mailbox: provider.MailboxInbox, Subject: first.Subject, Limit: 25})
 			if err != nil {
 				t.Fatalf("search by subject: %v", err)
 			}
 			found := false
 			for _, m := range byText.Messages {
-				found = found || m.ID == first.ID
+				found = found || m.ID == first.ID || m.Subject == first.Subject
 			}
-			t.Logf("search by the first message's subject returns it: %v (%d hits)", found, len(byText.Messages))
+			t.Logf("search by a message's subject returns a message with that subject: %v (%d hits)", found, len(byText.Messages))
 			if !found {
-				t.Error("a subject search did not return the message it was built from")
+				t.Error("a subject search did not return a message with the subject it was built from")
 			}
 		}
 	})
