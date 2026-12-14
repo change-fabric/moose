@@ -80,3 +80,23 @@ func TestDialRefusesANonLoopbackAddress(t *testing.T) {
 		t.Fatal("dialed an address with no port")
 	}
 }
+
+func TestSelfSignedStartTLSNeedsThePin(t *testing.T) {
+	s, err := NewWithOptions(map[string]string{"alice@qa.test": "pw-a"}, Options{IMAPStartTLS: true, SelfSigned: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	cfg := s.Config("alice@qa.test")
+	if p, _ := smtpimap.New(cfg); p.Verify(context.Background()) == nil {
+		t.Fatal("a self-signed leaf verified without a pin")
+	}
+	cfg.CertSHA256 = s.Fingerprint
+	p, err := smtpimap.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Verify(context.Background()); err != nil {
+		t.Fatalf("verify with the pin: %v", err)
+	}
+}

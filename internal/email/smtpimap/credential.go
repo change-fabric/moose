@@ -17,6 +17,14 @@ type Credential struct {
 	IMAPPort int    `json:"imap_port"`
 	Username string `json:"username"`
 	Password string `json:"password"`
+	// IMAPSecurity and SMTPSecurity are SecuritySSL or SecuritySTARTTLS. Empty
+	// is what every account stored before these fields had: IMAP over implicit
+	// TLS, SMTP over STARTTLS.
+	IMAPSecurity string `json:"imap_security,omitempty"`
+	SMTPSecurity string `json:"smtp_security,omitempty"`
+	// CertSHA256 is the hex SHA-256 of the pinned leaf certificate. Empty means
+	// the chain is verified against the trusted roots, as before.
+	CertSHA256 string `json:"cert_sha256,omitempty"`
 }
 
 // Marshal is the JSON that gets sealed.
@@ -31,6 +39,15 @@ func ParseCredential(b []byte) (Credential, error) {
 	if c.SMTPHost == "" || c.IMAPHost == "" || c.Username == "" || c.Password == "" || c.SMTPPort == 0 || c.IMAPPort == 0 {
 		return Credential{}, errors.New("smtpimap: stored credential is incomplete")
 	}
+	if err := validSecurity(c.IMAPSecurity); err != nil {
+		return Credential{}, fmt.Errorf("smtpimap: stored credential: imap: %w", err)
+	}
+	if err := validSecurity(c.SMTPSecurity); err != nil {
+		return Credential{}, fmt.Errorf("smtpimap: stored credential: smtp: %w", err)
+	}
+	if _, err := normalizePin(c.CertSHA256); err != nil {
+		return Credential{}, fmt.Errorf("smtpimap: stored credential: %w", err)
+	}
 	return c, nil
 }
 
@@ -38,6 +55,7 @@ func ParseCredential(b []byte) (Credential, error) {
 func (c Credential) Config(address, accountID string) Config {
 	return Config{
 		SMTPHost: c.SMTPHost, SMTPPort: c.SMTPPort, IMAPHost: c.IMAPHost, IMAPPort: c.IMAPPort,
+		IMAPSecurity: c.IMAPSecurity, SMTPSecurity: c.SMTPSecurity, CertSHA256: c.CertSHA256,
 		Username: c.Username, Password: c.Password, Address: address, AccountID: accountID,
 	}
 }

@@ -92,6 +92,12 @@ type fixtureOpts struct {
 	certNames []string
 	// serverCert overrides the certificate both servers present.
 	serverCert *tls.Certificate
+	// imapStartTLS serves IMAP in the clear and upgrades on STARTTLS;
+	// imapPlain serves it in the clear with no STARTTLS at all.
+	imapStartTLS bool
+	imapPlain    bool
+	// smtpImplicit serves SMTP over implicit TLS.
+	smtpImplicit bool
 	// maxTLS caps the TLS version both servers will speak.
 	maxTLS uint16
 }
@@ -172,13 +178,26 @@ func newFixture(t *testing.T, opts ...func(*fixtureOpts)) *fixture {
 	if !o.noMove {
 		caps[imap.CapMove] = struct{}{}
 	}
-	isrv := imapserver.New(&imapserver.Options{
+	iopts := &imapserver.Options{
 		NewSession: func(*imapserver.Conn) (imapserver.Session, *imapserver.GreetingData, error) {
 			return &memSession{Session: f.mem.NewSession(), f: f, noKeywords: o.noKeywords}, &imapserver.GreetingData{}, nil
 		},
 		Caps: caps, InsecureAuth: true, Logger: log.New(io.Discard, "", 0), DebugWriter: f.imapWire,
-	})
-	iln, err := tls.Listen("tcp", "127.0.0.1:0", tlsCfg)
+	}
+	if o.imapStartTLS {
+		iopts.TLSConfig = tlsCfg
+	}
+	isrv := imapserver.New(iopts)
+	var iln net.Listener
+	var err error
+	switch {
+	case o.imapStartTLS:
+		iln, err = net.Listen("tcp", "127.0.0.1:0")
+	case o.imapPlain:
+		iln, err = net.Listen("tcp", "127.0.0.1:0")
+	default:
+		iln, err = tls.Listen("tcp", "127.0.0.1:0", tlsCfg)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +214,13 @@ func newFixture(t *testing.T, opts ...func(*fixtureOpts)) *fixture {
 	} else {
 		ssrv.TLSConfig = tlsCfg
 	}
-	sln, err := net.Listen("tcp", "127.0.0.1:0")
+	var sln net.Listener
+	if o.smtpImplicit {
+		ssrv.TLSConfig = tlsCfg
+		sln, err = tls.Listen("tcp", "127.0.0.1:0", tlsCfg)
+	} else {
+		sln, err = net.Listen("tcp", "127.0.0.1:0")
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

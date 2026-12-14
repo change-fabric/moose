@@ -75,7 +75,7 @@ func (p *Provider) SendDraft(ctx context.Context, raw []byte, threadID string) (
 	return provider.SentMessage{MessageID: msgID, ThreadID: thread}, nil
 }
 
-// smtpAuth dials the submission port, upgrades with STARTTLS (required,
+// smtpAuth dials the submission port, secures it (implicit TLS, or STARTTLS which is required,
 // verified TLS 1.2 or newer) and authenticates with AUTH PLAIN. The returned
 // release func must be called when the client is done.
 func (p *Provider) smtpAuth(ctx context.Context) (*smtp.Client, func(), error) {
@@ -83,14 +83,25 @@ func (p *Provider) smtpAuth(ctx context.Context) (*smtp.Client, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	c, err := smtp.NewClientStartTLS(conn, p.tlsConfig(p.cfg.SMTPHost))
-	if err != nil {
-		_ = conn.Close()
-		release()
-		if strings.Contains(err.Error(), "doesn't support STARTTLS") {
-			return nil, nil, ErrStartTLSRequired
+	var c *smtp.Client
+	if p.cfg.smtpSecurity() == SecuritySSL {
+		tc := tls.Client(conn, p.tlsConfig(p.cfg.SMTPHost))
+		if err := tc.HandshakeContext(ctx); err != nil {
+			_ = conn.Close()
+			release()
+			return nil, nil, fmt.Errorf("smtpimap: smtps tls: %w", err)
 		}
-		return nil, nil, mapSMTP(ctx, "starttls", err)
+		c = smtp.NewClient(tc)
+	} else {
+		c, err = smtp.NewClientStartTLS(conn, p.tlsConfig(p.cfg.SMTPHost))
+		if err != nil {
+			_ = conn.Close()
+			release()
+			if strings.Contains(err.Error(), "doesn't support STARTTLS") {
+				return nil, nil, ErrStartTLSRequired
+			}
+			return nil, nil, mapSMTP(ctx, "starttls", err)
+		}
 	}
 	done := func() { _ = c.Close(); release() }
 	// go-smtp starts the handshake on the next command, so force it here: the

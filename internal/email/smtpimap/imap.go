@@ -39,19 +39,29 @@ type session struct {
 	loaded  bool
 }
 
-// open dials IMAPS (verified TLS 1.2+) and logs in.
+// open dials IMAP (implicit TLS or STARTTLS, verified TLS 1.2+) and logs in.
 func (p *Provider) open(ctx context.Context) (*session, error) {
 	conn, release, err := p.dial(ctx, p.cfg.IMAPHost, p.cfg.IMAPPort)
 	if err != nil {
 		return nil, err
 	}
-	tc := tls.Client(conn, p.tlsConfig(p.cfg.IMAPHost))
-	if err := tc.HandshakeContext(ctx); err != nil {
-		_ = conn.Close()
-		release()
-		return nil, fmt.Errorf("smtpimap: imaps tls: %w", err)
+	var c *imapclient.Client
+	if p.cfg.imapSecurity() == SecuritySTARTTLS {
+		// NewStartTLS closes conn when the upgrade fails.
+		c, err = imapclient.NewStartTLS(conn, &imapclient.Options{TLSConfig: p.tlsConfig(p.cfg.IMAPHost)})
+		if err != nil {
+			release()
+			return nil, mapStartTLS(err)
+		}
+	} else {
+		tc := tls.Client(conn, p.tlsConfig(p.cfg.IMAPHost))
+		if err := tc.HandshakeContext(ctx); err != nil {
+			_ = conn.Close()
+			release()
+			return nil, fmt.Errorf("smtpimap: imaps tls: %w", err)
+		}
+		c = imapclient.New(tc, nil)
 	}
-	c := imapclient.New(tc, nil)
 	s := &session{c: c, ctx: ctx, release: release}
 	if err := c.WaitGreeting(); err != nil {
 		s.close()
@@ -66,6 +76,16 @@ func (p *Provider) open(ctx context.Context) (*session, error) {
 		return nil, mapIMAP(ctx, err)
 	}
 	return s, nil
+}
+
+// mapStartTLS classifies a failed IMAP STARTTLS upgrade: a NO or BAD reply to
+// STARTTLS is a server that does not offer it.
+func mapStartTLS(err error) error {
+	var ie *imap.Error
+	if errors.As(err, &ie) && (ie.Type == imap.StatusResponseTypeNo || ie.Type == imap.StatusResponseTypeBad) {
+		return ErrIMAPStartTLSRequired
+	}
+	return fmt.Errorf("smtpimap: imap starttls: %w", err)
 }
 
 func (s *session) close() {
