@@ -12,7 +12,8 @@ Steps, in order:
 2. `terraform fmt -check` and `make tf-validate`, when `deploy/terraform/`
    changed.
 3. `make web-typecheck web-test web-drift`, when `web/` changed
-   (`make web-install` first if `web/node_modules` is missing).
+   (`make web-install` first when `web/node_modules` is missing or was installed
+   from a different `package-lock.json`; same for `test/web`).
 4. The affected Playwright specs only, in Chromium, for the Google-only and
    `email.microsoft.enabled` stacks. WebKit and the full suite stay in CI.
 
@@ -25,7 +26,7 @@ Changed paths are the diff against `origin/main` (override with
 
 | Changed path | Specs |
 | --- | --- |
-| `internal/approver/`, `web/src/approvals/` | approvals, send, routes, layout |
+| `internal/approver/`, `web/src/approvals/` | approvals, bulk-review, history, history-trust, send, routes, layout |
 | `internal/accounts/`, `web/src/accounts/` | accounts, enable-send, connect-oauth, forms.errors |
 | `internal/email/` | send, attachments, bulk-review, history |
 | `internal/oauthas/`, `internal/auth/` | signin, connect-oauth |

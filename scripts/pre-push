@@ -24,8 +24,9 @@ specs_for() {
     internal/webui/app/*) ;; # the committed bundle follows web/src, mapped there
     web/src/shell/* | web/src/main.tsx | web/src/styles.css | web/index.html | web/package*.json | web/vite.config.ts)
       echo "$ALL_SPECS" ;;
-    internal/approver/* | web/src/approvals/*)
-      printf '%s\n' approvals.spec.ts send.spec.ts routes.spec.ts layout.spec.ts ;;
+    internal/approver/* | web/src/approvals/*) # the whole approvals family
+      printf '%s\n' approvals.spec.ts bulk-review.spec.ts history.spec.ts history-trust.spec.ts \
+        send.spec.ts routes.spec.ts layout.spec.ts ;;
     internal/accounts/* | web/src/accounts/*)
       printf '%s\n' accounts.spec.ts enable-send.spec.ts connect-oauth.spec.ts forms.errors.spec.ts ;;
     internal/email/*)
@@ -47,6 +48,27 @@ map_specs() {
   if grep -qx "$ALL_SPECS" <<<"$out"; then echo "$ALL_SPECS"; return; fi
   grep -v '^$' <<<"$out" | sort -u || true
 }
+
+# needs_install DIR succeeds when DIR/node_modules is missing or was installed
+# from a different package-lock.json than the one there now.
+needs_install() {
+  local marker="$1/node_modules/.pre-push-lock"
+  [[ -f "$marker" ]] || return 0
+  [[ "$(cat "$marker")" != "$(git hash-object "$1/package-lock.json")" ]]
+}
+
+# install DIR TARGET runs make TARGET when needed and records the lockfile hash.
+install() {
+  if needs_install "$1"; then
+    step "$2" make "$2"
+    git hash-object "$1/package-lock.json" >"$1/node_modules/.pre-push-lock"
+  fi
+}
+
+if [[ "${1:-}" == "--needs-install" ]]; then
+  if needs_install "$2"; then echo yes; else echo no; fi
+  exit 0
+fi
 
 if [[ "${1:-}" == "--specs" ]]; then
   shift
@@ -96,7 +118,7 @@ if changed_under deploy/terraform/; then
 fi
 
 if changed_under web/; then
-  [[ -d web/node_modules ]] || step web-install make web-install
+  install web web-install
   step web-typecheck make web-typecheck
   step web-test make web-test
   step web-drift make web-drift
@@ -104,7 +126,7 @@ fi
 
 specs="$(map_specs <<<"$changed")"
 if [[ -n "$specs" ]]; then
-  [[ -d test/web/node_modules ]] || step e2e-install make e2e-install
+  install test/web e2e-install
   step webfixture make webfixture
   spec_args=()
   label="all specs"
