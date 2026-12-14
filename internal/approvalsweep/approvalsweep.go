@@ -143,7 +143,7 @@ func (s *Sweeper) one(ctx context.Context, id string, rep *Report) (bool, error)
 	if err != nil {
 		return false, err
 	}
-	if done(ap.Status) {
+	if done(ap.Status) && !s.sendInFlight(ctx, ap) {
 		return false, nil
 	}
 	switch ap.Kind {
@@ -191,7 +191,35 @@ func (s *Sweeper) settled(ctx context.Context, id string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	if s.sendInFlight(ctx, ap) {
+		return false, nil
+	}
 	return done(ap.Status) || !store.SweptKind(ap.Kind), nil
+}
+
+// sendInFlight reports whether a send approval, though consumed, still has a
+// ledger row that has not reached an outcome. Consuming the approval happens
+// before dispatch, so a crash or a kill-switch block in between leaves it
+// consumed with the send unfinished: the marker stays and the executor runs
+// again (it resumes a claimed row, and judges a stale dispatching one unknown)
+// until the ledger settles. A read failure counts as in flight, so the marker
+// is kept for the next tick.
+func (s *Sweeper) sendInFlight(ctx context.Context, ap store.Approval) bool {
+	if s.exec == nil || ap.Kind != store.KindEmailSend || ap.Status != store.ApprovalConsumed {
+		return false
+	}
+	row, err := s.store.GetSend(ctx, ap.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		return false
+	}
+	if err != nil {
+		return true
+	}
+	switch row.State {
+	case store.SendClaimed, store.SendDispatching, store.SendStaging:
+		return true
+	}
+	return false
 }
 
 // receiptFailed reports whether err is a receipt refusal for request id from

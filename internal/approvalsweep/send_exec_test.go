@@ -125,3 +125,40 @@ func TestSweeperClosesASendWhoseReceiptCannotVerify(t *testing.T) {
 type failing struct{ err error }
 
 func (f failing) Run(context.Context, string) error { return f.err }
+
+type counting struct{ n int }
+
+func (c *counting) Run(context.Context, string) error { c.n++; return nil }
+
+// A send whose approval was consumed but whose ledger row never left claimed
+// (a crash, or the kill switch flipping after consume) keeps its marker and is
+// run again by the sweeper until the ledger settles.
+func TestSweeperKeepsAConsumedSendUntilTheLedgerSettles(t *testing.T) {
+	r := newRig(t)
+	ex := &counting{}
+	sw := approvalsweep.New(r.st, r.invite, r.send, slog.New(slog.NewTextHandler(io.Discard, nil))).WithExecutor(ex)
+	if _, _, err := r.st.CreateApproval(ctx, store.Approval{ID: "req_c", Owner: "pat", Kind: store.KindEmailSend, AccountID: r.acct.ID,
+		IdempotencyKey: "k_c", Created: r.now}, r.now); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.st.ClaimSend(ctx, store.SendRow{RequestID: "req_c", Owner: "pat", AccountID: r.acct.ID, Created: r.now}, 10); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.st.TransitionApproval(ctx, "req_c", []string{store.ApprovalPending}, store.ApprovalConsumed, false); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if rep, err := sw.Sweep(ctx); err != nil || rep.Executed != 1 || rep.Waiting != 1 || rep.Settled != 0 {
+			t.Fatalf("sweep = %+v, %v, want the claimed send re-run and kept", rep, err)
+		}
+	}
+	if ex.n != 2 {
+		t.Fatalf("executor ran %d times, want 2", ex.n)
+	}
+	if _, err := r.st.AdvanceSend(ctx, "req_c", store.SendClaimed, store.SendWouldSend, "", r.now); err != nil {
+		t.Fatal(err)
+	}
+	if rep, err := sw.Sweep(ctx); err != nil || rep.Executed != 0 || rep.Settled != 1 {
+		t.Fatalf("sweep = %+v, %v, want the settled send dropped", rep, err)
+	}
+}
