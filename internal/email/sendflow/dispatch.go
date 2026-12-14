@@ -245,8 +245,11 @@ func (s *Service) statusLedger(ctx context.Context, ap store.Approval) (StatusOu
 
 	// 4. Recheck the kill switch, send_enabled and the account status. Send
 	// being off on a healthy account is not a failure: the send waits, still
-	// pending, for the enable approval.
+	// pending, for the enable approval. The approval page shows it as
+	// waiting_for_enable, and the enable's own execution (or the sweeper) runs
+	// this send once the enable is applied.
 	if !a.SendEnabled && a.Status == store.StatusOK {
+		s.reportEarly(ctx, ap.ID, ReasonWaitingForEnable)
 		o := s.out(ap, StatusPending, "The send is approved, but sending is not enabled for "+a.Address+" yet. It stays pending, nothing was claimed. Once the owner approves the enable (email_account_enable_send gives the link), call this again.")
 		o.FromAddress = a.Address
 		return o, nil
@@ -259,7 +262,8 @@ func (s *Service) statusLedger(ctx context.Context, ap store.Approval) (StatusOu
 	}
 
 	// 5. Claim the ledger row and an hourly cap slot in one transaction.
-	claim := store.SendRow{RequestID: ap.ID, Owner: ap.Owner, AccountID: ap.AccountID, Created: s.now()}
+	claim := store.SendRow{RequestID: ap.ID, Owner: ap.Owner, AccountID: ap.AccountID, Created: s.now(),
+		LeaseOwner: s.worker(), LeaseExpires: s.now().Add(s.leaseTTL())}
 	switch err := s.Store.ClaimSend(ctx, claim, a.HourlyCap); {
 	case errors.Is(err, store.ErrAlreadyClaimed):
 		cur, gerr := s.Store.GetSend(ctx, ap.ID)
@@ -285,6 +289,19 @@ func (s *Service) statusLedger(ctx context.Context, ap store.Approval) (StatusOu
 // it picks up at the consume step. The kill switch and the account are checked
 // again first; if they block, the row stays claimed and a later call resumes.
 func (s *Service) resume(ctx context.Context, ap store.Approval, a store.Account, row store.SendRow) (StatusOut, error) {
+	// The lease decides who continues. A live lease held by another worker is
+	// never stolen; one that expired belonged to a worker that died before the
+	// provider call (dispatching is written first), so it is retried here.
+	leased, err := s.Store.LeaseSend(ctx, ap.ID, s.worker(), s.leaseTTL(), s.now())
+	switch {
+	case errors.Is(err, store.ErrLeaseHeld):
+		o := s.out(ap, StatusAlreadyClaimed, "Another worker is already sending this request.")
+		o.State = store.SendClaimed
+		return o, nil
+	case err != nil:
+		return s.lost(ctx, ap, a, err)
+	}
+	row = leased
 	if e := s.blocked(ctx, a); e != nil {
 		o := s.out(ap, StatusBlocked, e.Msg)
 		o.State, o.FromAddress = store.SendClaimed, a.Address

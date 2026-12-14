@@ -84,6 +84,7 @@ output "approver_env" {
     MOOSE_APPROVER_KMS_KEY_ID       = aws_kms_key.preview.arn
     MOOSE_APPROVER_HMAC_SECRET_ARN  = aws_secretsmanager_secret.service_hmac.arn
     MOOSE_APPROVER_REVOCATION_TABLE = aws_dynamodb_table.email.name
+    MOOSE_APPROVER_EMAIL_FUNCTION   = module.email.function_name
   }
 }
 

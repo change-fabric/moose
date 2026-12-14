@@ -13,6 +13,7 @@
 package pages
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -58,8 +59,12 @@ type Server struct {
 	Bundle *webui.Bundle
 	// InsecureCookies drops the Secure flag for http://localhost in dev.
 	InsecureCookies bool
-	Now             func() time.Time
-	Log             *slog.Logger
+	// Notify is told of each approval after it is committed, so a send or an
+	// enable runs without the agent's call. Nil means nobody is told; the
+	// sweeper then finds the approval on its next tick.
+	Notify Notifier
+	Now    func() time.Time
+	Log    *slog.Logger
 
 	css   string
 	shell http.Handler
@@ -68,6 +73,27 @@ type Server struct {
 const (
 	maxBody = 1 << 16
 )
+
+// Notifier is told that requests were approved. It runs only after the
+// approval is committed and its failure never reaches the owner: the approval
+// stands, and the sweeper is the backstop for an event that was lost.
+type Notifier interface {
+	Approved(ctx context.Context, requestIDs ...string)
+}
+
+// executable reports whether an approved request of kind is carried out by
+// moose-email on its own (a send, a batch or an enable).
+func executable(kind string) bool {
+	return kind == api.KindEmailSend || kind == api.KindEmailSendBatch || kind == api.KindAccountSendEnable
+}
+
+// notify tells Notify about ids that were just committed as approved. It never
+// runs before the commit: callers invoke it after the store call returned nil.
+func (s *Server) notify(ctx context.Context, ids ...string) {
+	if s.Notify != nil && len(ids) > 0 {
+		s.Notify.Approved(context.WithoutCancel(ctx), ids...)
+	}
+}
 
 func (s *Server) now() time.Time {
 	if s.Now != nil {
@@ -518,10 +544,16 @@ func (s *Server) finish(w http.ResponseWriter, r *http.Request) {
 				func(store.Request) ([]byte, string, error) { return plan.payload, plan.sha, nil }, sign)
 		}
 		s.approved(w, err)
+		if err == nil {
+			s.notify(r.Context(), req.ID)
+		}
 		return
 	}
 	_, err = s.Store.Approve(r.Context(), req.ID, now, api.FromKinds(req.Kind), sign)
 	s.approved(w, err)
+	if err == nil && executable(req.Kind) {
+		s.notify(r.Context(), req.ID)
+	}
 }
 
 func (s *Server) approved(w http.ResponseWriter, err error) {

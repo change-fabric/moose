@@ -13,6 +13,9 @@ only the message stored at approval time.
 
 Enforcer: internal/email/sendflow/sendflow_test.go TestSendsExactlyTheApprovedSnapshotNotTheEditedDraft
 Enforcer: internal/email/sendflow/sendflow_test.go TestSendRefusedWhileSendEnabledIsFalse
+Enforcer: internal/email/sendflow/execute_test.go TestTwoWorkersRaceExactlyOneSends
+Enforcer: internal/email/sendflow/execute_test.go TestLeaseDiesAfterDispatchStartedGoesUnknownNeverResent
+Enforcer: internal/approvalsweep/send_exec_test.go TestInvokeLostSweeperSendsExactlyOnce
 Advisory: internal/approver/webauthn
 
 ## Live switches ship off

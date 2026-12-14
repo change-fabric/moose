@@ -28,6 +28,7 @@ package sendflow
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -110,6 +111,38 @@ type Service struct {
 	// send is looked for before it is surfaced to the owner (default 24 hours).
 	ReconcileGap    time.Duration
 	ReconcileWindow time.Duration
+	// LeaseTTL is how long a claimed send is leased to one worker before
+	// another may take it over (DefaultLeaseTTL when zero). WorkerID names this
+	// worker in the lease; it defaults to a random id fixed for the process.
+	LeaseTTL time.Duration
+	WorkerID string
+}
+
+// DefaultLeaseTTL is how long a worker owns a claimed send before a stale
+// lease may be taken over. A live lease is never stolen.
+const DefaultLeaseTTL = 2 * time.Minute
+
+func (s *Service) leaseTTL() time.Duration {
+	if s.LeaseTTL > 0 {
+		return s.LeaseTTL
+	}
+	return DefaultLeaseTTL
+}
+
+// processWorker identifies this process, and so one Lambda container, as a
+// lease owner.
+var processWorker = func() string {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return "w_" + hex.EncodeToString(b[:])
+}()
+
+// worker is this Service's lease owner id: WorkerID, else the process's.
+func (s *Service) worker() string {
+	if s.WorkerID != "" {
+		return s.WorkerID
+	}
+	return processWorker
 }
 
 func (s *Service) now() time.Time {

@@ -302,8 +302,8 @@ func TestSweeperIAMMatchesTheKeysItUses(t *testing.T) {
 		t.Fatalf("send step = %+v %v, want two recovered and one abandoned", rep, err)
 	}
 	arep, err := newApprovalSweeper(st, fa, fa.PublicKeyPEM(), flowtest.RPID, quiet()).Sweep(ctx)
-	if err != nil || arep.Applied != 2 || arep.Settled != 2 {
-		t.Fatalf("approval step = %+v %v, want both applied and settled", arep, err)
+	if err != nil || arep.Applied != 2 || arep.Settled != 4 {
+		t.Fatalf("approval step = %+v %v, want the invite and trust applied, and all four settled (the two consumed sends too)", arep, err)
 	}
 	clk := at
 	ap := &flakyApprover{down: true}

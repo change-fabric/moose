@@ -381,7 +381,7 @@ func TestApprovedSendTellsTheOwnerToSayDoneButOtherKindsKeepTheStateText(t *test
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := v.Message == "Approved. Say 'done' in your chat."; got != tc.sendMessage {
+			if got := v.Message == "Approved. It sends on its own; you do not need to return to your chat."; got != tc.sendMessage {
 				t.Fatalf("message = %q, say-done = %v, want %v", v.Message, got, tc.sendMessage)
 			}
 			if v.Message == "" {

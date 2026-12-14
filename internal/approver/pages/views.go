@@ -234,7 +234,7 @@ var pageTmpl = template.Must(template.New("page").Funcs(funcs).Parse(`{{define "
 {{if .Notice}}<p class="note">{{.Notice}}</p>{{end}}
 {{if .V}}{{if .Pending}}{{template "banner" .V}}{{end}}{{end}}
 {{if .Message}}<div class="card"><p>{{.Message}}</p></div>{{end}}
-{{if .Exec}}<p id="execution" class="note" role="status" aria-live="polite" data-poll="state">Waiting for your chat. Say 'done' there.</p>{{end}}
+{{if .Exec}}<p id="execution" class="note" role="status" aria-live="polite" data-poll="state">Approved. Sending now...</p>{{end}}
 {{if .V}}{{if not .Pending}}<p class="way-back"><a href="/approve/queue">Back to approvals</a></p>{{end}}{{end}}
 {{if .Pending}}{{if .V.Mail}}<div class="card">{{template "send" .V.Mail}}</div>{{end}}
 {{if eq .V.Kind "account-send-enable"}}<div class="card"><p>Approving lets moose send email from the account above, after a separate approval for each message. You can turn sending off again at any time without a passkey.</p></div>{{end}}

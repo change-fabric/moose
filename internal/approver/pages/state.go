@@ -33,8 +33,8 @@ const legacyWait = StateRetryAfter * time.Second
 // may have gone out (a provider timeout after dispatch, or a sent copy that did
 // not match): the owner checks Sent and nothing is ever retried. retrying means
 // an early refusal (the hourly cap, a temporary send block) left the request
-// unclaimed, so the same approval can still be sent. waiting_for_enable is
-// reserved for the send-on-approval phase. would_send is terminal: live sending
+// unclaimed, so the same approval can still be sent. waiting_for_enable means the send is approved
+// but sending is still off for its account until an open enable is approved. would_send is terminal: live sending
 // is switched off (email.send.live is false), so the approval was consumed and
 // nothing was sent.
 const (
@@ -91,6 +91,9 @@ func execution(req store.Request, now time.Time) string {
 		if req.OutcomeSeq == 0 && store.RetryableRefusal(req.OutcomeReason) {
 			if lapsed {
 				return ExecExpired
+			}
+			if req.OutcomeReason == store.ReasonWaitingForEnable {
+				return ExecWaitingForEnable
 			}
 			return ExecRetrying
 		}

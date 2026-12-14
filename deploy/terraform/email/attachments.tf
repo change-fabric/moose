@@ -172,6 +172,16 @@ data "aws_iam_policy_document" "sweeper" {
     actions   = ["secretsmanager:GetSecretValue"]
     resources = [aws_secretsmanager_secret.service_hmac.arn]
   }
+
+  # Send on approval, the backstop: for each approved send or enable the
+  # approver's event did not carry out, the sweeper invokes moose-email with the
+  # same event. The executor runs there, where the mailbox credentials are, so
+  # this role gains only this one grant.
+  statement {
+    sid       = "InvokeEmail"
+    actions   = ["lambda:InvokeFunction"]
+    resources = [module.email.function_arn]
+  }
 }
 
 module "sweeper" {
@@ -198,6 +208,7 @@ module "sweeper" {
     # same public key. The sweeper gets no kms:Sign or kms:Decrypt.
     MOOSE_EMAIL_RP_ID              = var.domain_name
     MOOSE_EMAIL_RECEIPT_PUBLIC_KEY = data.aws_kms_public_key.receipt.public_key_pem
+    MOOSE_EMAIL_FUNCTION           = module.email.function_name
   }
 }
 
@@ -213,10 +224,11 @@ resource "aws_lambda_function_event_invoke_config" "sweeper" {
 resource "aws_cloudwatch_event_rule" "sweeper" {
   name        = local.sweeper_name
   description = "Sweep attachments, sends, approvals and outcomes"
-  # Well inside the approver's 15-minute receipt lifetime, so an approval no
-  # agent comes back for is applied before its receipt expires
+  # Every minute: this is the backstop of send on approval, so an approved send
+  # whose event was lost goes out within about a minute, well inside the
+  # approver's 15-minute receipt lifetime
   # (TestTheScheduleRunsWellInsideTheReceiptLifetime).
-  schedule_expression = "rate(5 minutes)"
+  schedule_expression = "rate(1 minute)"
 }
 
 resource "aws_cloudwatch_event_target" "sweeper" {

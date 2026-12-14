@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/change-fabric/moose/internal/accounts/store"
+	"github.com/change-fabric/moose/internal/approvalevent"
 	"github.com/change-fabric/moose/internal/calendar/inviteflow"
 	"github.com/change-fabric/moose/internal/email/sendflow"
 )
@@ -30,12 +31,29 @@ type TrustApplier interface {
 	ContactsStatus(ctx context.Context, owner, requestID string) (sendflow.ContactsStatusOut, error)
 }
 
+// Executor runs the send-on-approval executor for one request id and waits for
+// it (approvalevent.Invoker.Run: the same event the approver sends, so the
+// sweeper is the backstop for a lost one, not a second code path). It returns
+// approvalevent.ErrReceiptInvalid for a receipt that can never verify.
+type Executor interface {
+	Run(ctx context.Context, requestID string) error
+}
+
 // Sweeper applies the marked approvals.
 type Sweeper struct {
 	store   store.Store
 	invites InviteEnabler
 	trust   TrustApplier
+	exec    Executor
 	log     *slog.Logger
+}
+
+// WithExecutor lets the sweeper run approved sends, batches and send enables
+// (email-send, email-send-batch, account-send-enable). Without one it leaves
+// those approvals marked until their time to live ends.
+func (s *Sweeper) WithExecutor(e Executor) *Sweeper {
+	s.exec = e
+	return s
 }
 
 func New(st store.Store, invites InviteEnabler, trust TrustApplier, log *slog.Logger) *Sweeper {
@@ -48,6 +66,8 @@ type Report struct {
 	Applied  int `json:"applied"`
 	Settled  int `json:"settled"` // markers dropped: applied, denied, expired or gone
 	Waiting  int `json:"waiting"` // still pending at the approver
+	// Executed counts sends, batches and enables handed to the executor.
+	Executed int `json:"executed"`
 	// Failed counts approvals closed because their receipt can never verify
 	// (lapsed, mismatched, consumed elsewhere): the owner approved and the
 	// change was not made. The approver records the lapse in History itself.
@@ -74,7 +94,7 @@ func (s *Sweeper) Sweep(ctx context.Context) (Report, error) {
 			break
 		}
 		rep.Examined++
-		applied, err := s.one(ctx, id)
+		applied, err := s.one(ctx, id, &rep)
 		if receiptFailed(err, id) {
 			s.log.Warn("approval sweep: receipt failed, closing", "request", id, "err", err.Error())
 			if cerr := s.close(ctx, id); cerr != nil {
@@ -115,7 +135,7 @@ func (s *Sweeper) Sweep(ctx context.Context) (Report, error) {
 
 // one applies the approval if it is approved, and reports whether this call
 // applied it. An approval already settled, or gone, is left to settled.
-func (s *Sweeper) one(ctx context.Context, id string) (bool, error) {
+func (s *Sweeper) one(ctx context.Context, id string, rep *Report) (bool, error) {
 	ap, err := s.store.GetApproval(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
 		return false, nil
@@ -151,6 +171,12 @@ func (s *Sweeper) one(ctx context.Context, id string) (bool, error) {
 	case store.KindContactTrustBatch:
 		out, err := s.trust.ContactsStatus(ctx, ap.Owner, ap.ID)
 		return err == nil && out.Status == sendflow.ContactsApplied, err
+	case store.KindEmailSend, store.KindEmailSendBatch, store.KindAccountSendEnable:
+		if s.exec == nil {
+			return false, nil
+		}
+		rep.Executed++
+		return false, s.exec.Run(ctx, ap.ID)
 	default:
 		return false, nil // not a swept kind: settled drops the marker
 	}
@@ -176,7 +202,7 @@ func (s *Sweeper) settled(ctx context.Context, id string) (bool, error) {
 func receiptFailed(err error, id string) bool {
 	var ie *inviteflow.Error
 	var se *sendflow.Error
-	return errors.As(err, &ie) && ie.Code == inviteflow.CodeReceipt && ie.Request == id ||
+	return errors.Is(err, approvalevent.ErrReceiptInvalid) || errors.As(err, &ie) && ie.Code == inviteflow.CodeReceipt && ie.Request == id ||
 		errors.As(err, &se) && se.Code == sendflow.CodeReceipt
 }
 

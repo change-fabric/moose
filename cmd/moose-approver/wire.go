@@ -18,10 +18,12 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/kms"
 	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
 
+	"github.com/aws/aws-sdk-go-v2/service/lambda"
 	"github.com/change-fabric/moose/internal/accounts/envelope"
 	estore "github.com/change-fabric/moose/internal/accounts/store"
 	emaildynamo "github.com/change-fabric/moose/internal/accounts/store/dynamo"
 	emailsqlite "github.com/change-fabric/moose/internal/accounts/store/sqlite"
+	"github.com/change-fabric/moose/internal/approvalevent"
 	"github.com/change-fabric/moose/internal/approver/api"
 	"github.com/change-fabric/moose/internal/approver/pages"
 	"github.com/change-fabric/moose/internal/approver/receipt"
@@ -46,6 +48,9 @@ type wiring struct {
 	// revoked reads a workspace session's revocation row straight from
 	// moose-email's table. Nil means ask moose-email over HTTPS instead.
 	revoked func(ctx context.Context, sid string) (bool, error)
+	// notify tells moose-email an approval was committed; nil without
+	// MOOSE_APPROVER_EMAIL_FUNCTION.
+	notify pages.Notifier
 }
 
 // build opens the store, the preview sealer, the receipt signer and the API
@@ -141,6 +146,14 @@ func build(ctx context.Context, cfg config.Config, log *slog.Logger, loadAWS fun
 		w.revoked = revocationReader(emaildynamo.New(dynamodb.NewFromConfig(ac), a.RevocationTable))
 	}
 
+	if a.EmailFunction != "" {
+		ac, err := needAWS()
+		if err != nil {
+			return fail(err)
+		}
+		w.notify = approvalevent.Invoker{API: lambda.NewFromConfig(ac), Function: a.EmailFunction, Log: log}
+	}
+
 	w.store = store.New(backend, seal).WithRetention(a.History.ContentRetention(), a.History.MetadataRetention())
 	w.wa, err = webauthn.New(webauthn.Config{RPID: a.RPID, Origin: a.Origin}, w.store, time.Now)
 	if err != nil {
@@ -232,7 +245,7 @@ func (w *wiring) handler() http.Handler {
 	}
 	mux.Handle("/approve/", (&pages.Server{
 		Store: w.store, WebAuthn: w.wa, Signer: w.signer, RPID: w.cfg.RPID, Origin: w.cfg.Origin,
-		Owner: w.cfg.Owner, Guard: guard, Bundle: bundle, InsecureCookies: insecure, Log: w.log,
+		Owner: w.cfg.Owner, Guard: guard, Bundle: bundle, InsecureCookies: insecure, Log: w.log, Notify: w.notify,
 	}).Handler())
 	if guard == nil {
 		return mux

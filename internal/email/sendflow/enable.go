@@ -191,3 +191,8 @@ func (s *Service) verifyEnable(ap store.Approval, a store.Account, st api.Status
 		RequestID: ap.ID, Kind: api.KindAccountSendEnable, PayloadSHA256: ap.PayloadSHA256, RPID: s.RPID, Now: s.now(),
 	})
 }
+
+// ReasonWaitingForEnable is the early outcome reason of an approved send whose
+// account is still send-off while an enable approval is open. The approver
+// shows it as waiting_for_enable and keeps following the request.
+const ReasonWaitingForEnable = "waiting_for_enable"

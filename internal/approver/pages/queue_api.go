@@ -698,10 +698,15 @@ func (s *Server) apiBulkFinish(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusInternalServerError, "internal", "")
 	default:
 		res := make([]bulkResult, 0, len(done))
+		var run []string
 		for _, d := range done {
 			res = append(res, bulkResult{ID: d.ID, Status: d.Status, ApprovalExpires: d.ApprovalExpires.UTC()})
+			if executable(d.Kind) {
+				run = append(run, d.ID)
+			}
 		}
 		jsonOut(w, http.StatusOK, map[string]any{"approved": len(res), "results": res})
+		s.notify(r.Context(), run...)
 	}
 }
 
