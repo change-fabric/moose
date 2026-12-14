@@ -409,6 +409,38 @@ func TestProtonBridge(t *testing.T) {
 			t.Fatalf("status %q dry_run %v sends %d, want would_send, true, 0", res.Status, res.DryRun, counting.sends)
 		}
 	})
+
+	// Step 9: one real send over Bridge SMTP through SendDraft, the same function
+	// the approved-send path uses. Inert unless a recipient is given; it does
+	// NOT exercise the approval flow, only transport, Bridge auth, the
+	// Message-ID Bridge keeps and whether Sent ends up with a duplicate.
+	t.Run("9_real_send", func(t *testing.T) {
+		to := pbEnv("REAL_SEND_TO")
+		if to == "" {
+			t.Skip("PROTON_BRIDGE_REAL_SEND_TO is not set; no mail is sent")
+		}
+		from := pbEnv("SMTP_USERNAME")
+		subject := "moose proton bridge test " + time.Now().UTC().Format("20060102T150405Z")
+		raw := []byte("From: " + from + "\r\nTo: " + to + "\r\nSubject: " + subject +
+			"\r\nDate: " + time.Now().Format(time.RFC1123Z) +
+			"\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" +
+			"Test message from the moose Proton Bridge acceptance harness. No action needed.\r\n")
+		sent, err := p.SendDraft(ctx, raw, "")
+		if err != nil {
+			t.Fatalf("SendDraft: %v", err)
+		}
+		t.Logf("sent; returned message id has the approved-bytes digest form: %v", strings.HasSuffix(sent.MessageID, "@smtpimap.moose>"))
+		// Bridge indexes its own Sent copy after about 30 s.
+		time.Sleep(40 * time.Second)
+		res, err := p.Search(ctx, provider.Query{Mailbox: provider.MailboxSent, Subject: subject, Limit: 10})
+		if err != nil {
+			t.Fatalf("search Sent: %v", err)
+		}
+		t.Logf("Sent holds %d message(s) with the test subject (1 means no duplicate; 2 means Bridge files its own copy and appendSent adds another)", len(res.Messages))
+		for i, m := range res.Messages {
+			t.Logf("  sent copy %d: rfc message-id present %v", i+1, m.RFCMessageID != "")
+		}
+	})
 }
 
 type pbProviders map[string]provider.Provider

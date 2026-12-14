@@ -54,3 +54,7 @@ Unknown means conservative.
 - Gluon search limits (which criteria it honours).
 - The Sent copy takes about 30 seconds to be indexed.
 - A paid Proton plan is required for Bridge.
+
+## Step 9: real send over Bridge SMTP (added after the first run)
+
+Not run yet. It submits one message through `SendDraft`, the function the approved-send path uses, when `PROTON_BRIDGE_REAL_SEND_TO` is set (recipient from the environment, never committed; the user is present). It records the Message-ID Bridge keeps and whether Sent ends up with a duplicate after about 40 s. It does NOT prove the approved-send flow: Bridge keeps no custom IMAP keywords on Drafts, so that flow needs the no-draft proton send route (the lead's Phase 2).
