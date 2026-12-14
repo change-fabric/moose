@@ -434,3 +434,61 @@ func TestCreateDraftReplyDeletesTheReplyDraftWhenThePatchFails(t *testing.T) {
 		}
 	}
 }
+
+// The reply path's failure answers, from a scripted server: each step's error
+// fails the create, and a PATCH answer without ids keeps createReply's ids.
+func TestCreateDraftReplyFailureAnswers(t *testing.T) {
+	const lookup = `{"value":[{"id":"AAMkOrig="}]}`
+	const replyDraft = `{"id":"AAMkReply=","internetMessageId":"<r@example.com>","conversationId":"AAQkConv="}`
+	cases := []struct {
+		name                         string
+		lookup, create, patch, purge int
+		createBody                   string
+		wantErr                      string
+	}{
+		{name: "lookup fails", lookup: 500, wantErr: "500"},
+		{name: "createReply fails", lookup: 200, create: 500, wantErr: "500"},
+		{name: "createReply returns no id", lookup: 200, create: 201, createBody: `{}`, wantErr: "no id"},
+		{name: "patch and delete both fail", lookup: 200, create: 201, patch: 500, purge: 500, wantErr: "deleting the reply draft"},
+		{name: "patch answers without ids", lookup: 200, create: 201, patch: 200},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				status, body := 404, `{"error":{"code":"ErrorItemNotFound","message":"x"}}`
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == "/v1.0/me/messages":
+					status, body = tc.lookup, lookup
+				case strings.HasSuffix(r.URL.Path, "/createReply"):
+					status, body = tc.create, replyDraft
+					if tc.createBody != "" {
+						body = tc.createBody
+					}
+				case r.Method == http.MethodPatch:
+					status, body = tc.patch, `{}`
+				case strings.HasSuffix(r.URL.Path, "/permanentDelete"):
+					status, body = tc.purge, ``
+				}
+				if status >= 400 {
+					body = `{"error":{"code":"ErrorInternalServerError","message":"x"}}`
+				}
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte(body))
+			}))
+			defer srv.Close()
+			g := graphapi.New(nil)
+			g.BaseURL = srv.URL + "/v1.0"
+			d, err := graph.New(g).CreateDraft(context.Background(), provider.DraftInput{Raw: reply(t, "<orig@example.com>")})
+			if tc.wantErr == "" {
+				if err != nil || d.ID != "AAMkReply=" || d.MessageID != "<r@example.com>" || d.ThreadID != "AAQkConv=" {
+					t.Fatalf("draft = %+v, %v; want createReply's id, Message-ID and conversation", d, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("err = %v, want one containing %q", err, tc.wantErr)
+			}
+		})
+	}
+}
