@@ -50,7 +50,8 @@ function LookAlike({ w }: { w: Warning }) {
   return (
     <div className="warn-card" role="group" aria-label={`Look-alike of ${w.nickname}`}>
       <p className="warn-title">
-        <WarningIcon /> This account looks like your other account {w.nickname}: {w.reasons.join(", ")}.
+        <WarningIcon /> This account looks like your other account {w.nickname}
+        {w.source ? ` (${w.source}${w.services?.length ? `, ${w.services.join(" and ")}` : ""})` : ""}: {w.reasons.join(", ")}.
       </p>
       <dl className="compare">
         <dt>This account</dt>
@@ -274,6 +275,7 @@ export function ViewBody({ view, onRendered, ack, headingLevel = 2, record, trus
               {from.show_nick && from.nickname ? `${from.nickname}, ` : ""}
               {from.color_name}
               {from.display_name ? `, ${from.display_name}` : ""}
+              {from.source ? `, ${from.source}${from.services?.length ? ` (${from.services.join(" and ")})` : ""}` : ""}
             </p>
             {from.last_sent && <p className="hint">{from.last_sent}</p>}
           </div>
@@ -281,7 +283,7 @@ export function ViewBody({ view, onRendered, ack, headingLevel = 2, record, trus
       )}
       <H className="view-heading">{record ? recordHeading(view.title) : view.heading}</H>
       {view.message && <p className="hint">{view.message}</p>}
-      {view.warnings?.map((w) => <LookAlike key={w.address} w={w} />)}
+      {view.warnings?.map((w) => <LookAlike key={`${w.nickname}|${w.address}`} w={w} />)}
       {view.requires_ack && ack && (
         <label className="ack" htmlFor={ackId}>
           <input id={ackId} type="checkbox" checked={ack.checked} onChange={(e) => ack.onChange(e.target.checked)} />

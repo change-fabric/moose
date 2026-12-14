@@ -330,6 +330,25 @@ func TestMailReconnectKeepsTheCalendarGrantAndAsksForGrantedScopes(t *testing.T)
 	}
 }
 
+func TestReconnectKeepsCalendarScopes(t *testing.T) {
+	r := newRig(t)
+	a := r.connectMail("pat@gmail.example")
+	state, _ := r.startGrant(a.ID)
+	res, _ := r.finishGrant(state, "pat@gmail.example", mailScopes+" "+calEvents+" "+calReadonly)
+	r.wantStatus(res, http.StatusSeeOther)
+	state, _ = r.startConnect(url.Values{"account_id": {a.ID}})
+	r.mu.Lock()
+	r.codes["rc2"] = "pat@gmail.example"
+	r.scope = mailScopes
+	r.mu.Unlock()
+	res, _ = r.callback(state, "rc2")
+	r.wantStatus(res, http.StatusSeeOther)
+	got := r.account(a.ID)
+	if !contains(got.Scopes, calEvents) || !contains(got.Scopes, calReadonly) {
+		t.Errorf("reconnect overwrote Scopes, calendar scopes lost: %v", got.Scopes)
+	}
+}
+
 func contains(list []string, s string) bool {
 	for _, v := range list {
 		if v == s {

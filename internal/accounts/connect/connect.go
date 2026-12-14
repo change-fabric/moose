@@ -651,6 +651,16 @@ func keepCoveredCalendar(services map[string]store.ServiceGrant, granted []strin
 	services[store.ServiceCalendar] = cal
 }
 
+// unionServiceScopes keeps the account's scope list covering every service it
+// still holds, so a mail reconnect does not overwrite it with the mail pair.
+func unionServiceScopes(base []string, services map[string]store.ServiceGrant) []string {
+	out := base
+	for _, g := range services {
+		out = scopes.Union(out, g.Scopes)
+	}
+	return out
+}
+
 // saveAccount creates the account or reattaches the same Google identity to its
 // existing one, so a reconnect keeps the id, colour and nickname.
 func (s *Server) saveAccount(ctx context.Context, owner string, ad Adapter, st store.ConnectState, p Profile, refresh string, allScopes, mailScopes []string) (store.Account, error) {
@@ -703,7 +713,7 @@ func (s *Server) saveAccount(ctx context.Context, owner string, ad Adapter, st s
 		}
 		patch := store.AccountPatch{
 			Status: store.Ptr(store.StatusOK), LastError: store.Ptr(""),
-			Address: store.Ptr(p.Address), ProviderUID: store.Ptr(uid), Caps: store.Ptr(p.Caps), Scopes: store.Ptr(allScopes),
+			Address: store.Ptr(p.Address), ProviderUID: store.Ptr(uid), Caps: store.Ptr(p.Caps), Scopes: store.Ptr(unionServiceScopes(allScopes, services)),
 			Services: store.Ptr(services),
 		}
 		if p.DisplayName != "" {
@@ -734,7 +744,7 @@ func (s *Server) saveAccount(ctx context.Context, owner string, ad Adapter, st s
 		base = defaultNickname(p.Address)
 	}
 	for i := 1; i <= 50; i++ {
-		a.Nickname = suffixed(base, i)
+		a.Nickname = nicknameTry(base, name, i, st.Nickname != "" || !sharesAddress(accts, p.Address))
 		err = s.d.Store.CreateAccount(ctx, a)
 		if !errors.Is(err, store.ErrNicknameTaken) || st.Nickname != "" {
 			return a, err
@@ -760,6 +770,36 @@ func defaultNickname(address string) string {
 		return "account"
 	}
 	return out
+}
+
+// sharesAddress reports whether another account already holds address.
+func sharesAddress(accts []store.Account, address string) bool {
+	for _, a := range accts {
+		if strings.EqualFold(a.Address, address) {
+			return true
+		}
+	}
+	return false
+}
+
+// nicknameTry is the i-th nickname to try for a new account. The first is base.
+// An address that already backs another account (Proton mail plus a Google
+// calendar, say) next tries base-provider, such as pat-google, and only then
+// a numeric suffix. numbered is true for a nickname the owner chose or an
+// address no other account holds: those only ever get the numeric suffix.
+func nicknameTry(base, providerName string, i int, numbered bool) string {
+	if numbered || i == 1 {
+		return suffixed(base, i)
+	}
+	label := map[string]string{store.ProviderSMTPIMAP: "imap"}[providerName]
+	if label == "" {
+		label = providerName
+	}
+	withProvider := base + "-" + label
+	if len(withProvider) > 24 {
+		withProvider = base[:max(0, 24-len(label)-1)] + "-" + label
+	}
+	return suffixed(withProvider, i-1)
 }
 
 // suffixed returns base for i == 1 and base-i otherwise, within 24 characters.

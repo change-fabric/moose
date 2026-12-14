@@ -111,3 +111,14 @@ func TestDiffSegmentsSubstitution(t *testing.T) {
 		t.Fatalf("marked %q / %q, want c / s", joinDiff(a), joinDiff(b))
 	}
 }
+
+func TestLookAlikeSameAddressSibling(t *testing.T) {
+	self := Account{ID: "acc_mail", Nickname: "pat-proton", Address: "pat@example.com"}
+	ws := LookAlikes(self, []api.Sibling{
+		{AccountID: "acc_mail", Nickname: "pat-proton", Address: "pat@example.com"},
+		{AccountID: "acc_cal", Nickname: "pat-google", Address: "PAT@example.com", Provider: "google", Services: []string{"calendar"}},
+	})
+	if len(ws) != 1 || ws[0].Nickname != "pat-google" || ws[0].Provider != "google" || !reflect.DeepEqual(ws[0].Reasons, []string{"same address, different account"}) {
+		t.Fatalf("warnings = %+v", ws)
+	}
+}

@@ -43,3 +43,18 @@ func TestSMTPIMAPAdapterHasNoOAuthSide(t *testing.T) {
 		t.Error("problemFor does not tell form-connected accounts to connect again")
 	}
 }
+
+func TestNicknameFromLocalPartAndProvider(t *testing.T) {
+	for _, c := range []struct {
+		i        int
+		numbered bool
+		want     string
+	}{{1, false, "pat"}, {2, false, "pat-google"}, {3, false, "pat-google-2"}, {2, true, "pat-2"}} {
+		if got := nicknameTry("pat", "google", c.i, c.numbered); got != c.want {
+			t.Errorf("NicknameTry(%d, numbered=%v) = %q, want %q", c.i, c.numbered, got, c.want)
+		}
+	}
+	if got := nicknameTry("pat", "smtpimap", 2, false); got != "pat-imap" {
+		t.Errorf("smtpimap nickname = %q", got)
+	}
+}

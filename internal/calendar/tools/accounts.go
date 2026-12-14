@@ -69,6 +69,8 @@ type AccountOut struct {
 	Status      string      `json:"status"`
 	LastError   string      `json:"last_error,omitempty"`
 	Calendar    CalendarOut `json:"calendar"`
+	// Services lists what the account granted: "mail", "calendar".
+	Services []string `json:"services"`
 }
 
 // ListAccountsOut is the calendar_list_accounts output.
@@ -115,8 +117,14 @@ func (d Deps) registerListAccounts(s *sdk.Server) {
 // resolveError maps a Resolve failure to a tool error.
 func resolveError(ctx context.Context, err error) *sdk.CallToolResult {
 	var nf *fanout.NotFoundError
-	if errors.As(err, &nf) {
+	var amb *fanout.AmbiguousError
+	switch {
+	case errors.As(err, &nf):
 		return mcpkit.ErrorResult(ctx, "account_not_found", nf.Error())
+	case errors.Is(err, fanout.ErrNameOne):
+		return mcpkit.ErrorResult(ctx, "invalid_input", err.Error())
+	case errors.As(err, &amb):
+		return mcpkit.ErrorResult(ctx, "ambiguous_account", amb.Error())
 	}
 	return mcpkit.ErrorResult(ctx, "internal", "could not resolve the account")
 }
@@ -135,7 +143,7 @@ func accountOut(a store.Account) AccountOut {
 	return AccountOut{
 		AccountID: a.ID, Provider: a.Provider, Address: a.Address, DisplayName: a.DisplayName,
 		Groups: groups, IsDefault: a.IsDefault, ColorIndex: a.ColorIndex, ColorHex: c.Hex, ColorName: c.Name, Status: status,
-		LastError: a.LastError, Calendar: calendarOut(a),
+		LastError: a.LastError, Calendar: calendarOut(a), Services: a.ServiceNames(),
 	}
 }
 

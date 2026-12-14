@@ -190,14 +190,10 @@ func (d Deps) writeTarget(ctx context.Context, req *sdk.CallToolRequest, account
 		}
 		return store.Account{}, "", mcpkit.ErrorResult(ctx, "needs_account", "name the account (account: an id or exact address) or pass a calendar id; candidates: "+strings.Join(fanout.Candidates(writable), ", "))
 	}
-	picked, err := fanout.Resolve(accts, []string{ref})
+	a, err := fanout.ResolveOne(calendarFirst(accts, ref), ref)
 	if err != nil {
 		return store.Account{}, "", resolveError(ctx, err)
 	}
-	if len(picked) != 1 {
-		return store.Account{}, "", mcpkit.ErrorResult(ctx, "invalid_input", "name exactly one account by id or address")
-	}
-	a := picked[0]
 	if calAccount != "" && calAccount != a.ID {
 		return store.Account{}, "", mcpkit.ErrorResult(ctx, "invalid_input", "the calendar belongs to a different account than the one named")
 	}
@@ -836,4 +832,16 @@ func (d Deps) respond(ctx context.Context, req *sdk.CallToolRequest, in RespondI
 		Status: "responded", Response: string(resp), NotifiedOrganizer: plainAddr(cur.Organizer.Email),
 		PreviousResponse: cur.SelfResponse, EventID: eventID(a, ref.CalendarID, ref.EventID),
 	}, nil
+}
+
+// calendarFirst narrows accounts to the ones that granted calendar when ref
+// names at least one of them, so an address shared with a mail-only account
+// resolves to the calendar account. Otherwise it returns accts unchanged and
+// the usual not-found or not-granted answers apply.
+func calendarFirst(accts []store.Account, ref string) []store.Account {
+	cal := store.WithService(accts, store.ServiceCalendar)
+	if picked, err := fanout.Resolve(cal, []string{ref}); err == nil && len(picked) > 0 {
+		return cal
+	}
+	return accts
 }

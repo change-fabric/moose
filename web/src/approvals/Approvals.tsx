@@ -121,7 +121,9 @@ export function Approvals() {
     const order: ActionType[] = ["mail", "calendar", "other"];
     return {
       types: order.filter((t) => rows.some((r) => r.type === t)),
-      accounts: uniq(rows.map((r) => r.accountKey).filter(Boolean)).sort(),
+      accounts: [...new Map(rows.filter((r) => r.accountKey).map((r) => [r.accountKey, r.facetLabel] as const))]
+        .map(([key, label]) => ({ key, label }))
+        .sort((x, y) => x.label.localeCompare(y.label)),
       outcomes: uniq(rows.map((r) => r.outcomeKey ?? "").filter(Boolean)),
     };
   }, [isHistory, histRows, pendingRows]);
@@ -359,10 +361,10 @@ export function Approvals() {
             ))}
             {/* Mailboxes are chosen in the Filters sheet; a chosen one shows here
                 so it can be removed in one press without taking a row each. */}
-            {facets.accounts.filter((a) => filters.accounts.includes(a)).map((a) => (
-              <button key={a} type="button" className="pill pill-addr" title={a} aria-pressed={filters.accounts.includes(a)} onClick={() => changeFilters({ ...filters, accounts: flip(filters.accounts, a) })}>
-                {filters.accounts.includes(a) && <CheckIcon />}
-                {a}
+            {facets.accounts.filter((a) => filters.accounts.includes(a.key)).map((a) => (
+              <button key={a.key} type="button" className="pill pill-addr" title={a.label} aria-pressed={filters.accounts.includes(a.key)} onClick={() => changeFilters({ ...filters, accounts: flip(filters.accounts, a.key) })}>
+                {filters.accounts.includes(a.key) && <CheckIcon />}
+                {a.label}
               </button>
             ))}
           </div>

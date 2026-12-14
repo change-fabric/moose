@@ -15,10 +15,10 @@ describe("filter sheet", () => {
     fireEvent.click(screen.getByRole("button", { name: "Filters" }));
     const sheet = screen.getByRole("dialog", { name: "Filters" });
     expect(within(sheet).getByRole("button", { name: "Show 4 results" })).toBeTruthy();
-    // Account is a full address, not a label like Work or Personal.
-    fireEvent.click(within(sheet).getByRole("checkbox", { name: "alice@example.com" }));
+    // Account reads nickname first, address second.
+    fireEvent.click(within(sheet).getByRole("checkbox", { name: /\(alice@example\.com\)$/ }));
     expect(within(sheet).getByRole("button", { name: "Show 2 results" })).toBeTruthy(); // mail-single and the invite
-    fireEvent.click(within(sheet).getByRole("checkbox", { name: "alice@contoso.example" }));
+    fireEvent.click(within(sheet).getByRole("checkbox", { name: "Contoso (alice@contoso.example)" }));
     expect(within(sheet).getByRole("button", { name: "Show 3 results" })).toBeTruthy(); // OR within accounts
     fireEvent.click(within(sheet).getByRole("checkbox", { name: "Calendar" }));
     expect(within(sheet).getByRole("button", { name: "Show 1 result" })).toBeTruthy(); // AND with the type

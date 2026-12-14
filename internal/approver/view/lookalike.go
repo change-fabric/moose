@@ -21,8 +21,12 @@ type Warning struct {
 	Nickname string `json:"nickname"`
 	Address  string `json:"address"`
 	// Reasons are "similar email address", "look-alike characters" or
-	// "same display name".
+	// "same display name" or "same address, different account".
 	Reasons []string `json:"reasons"`
+	// Provider and Services say what the other account is. A sibling at the
+	// same address shows them so the two are told apart.
+	Provider string   `json:"source,omitempty"`
+	Services []string `json:"services,omitempty"`
 	// SharedName is the display name both accounts use, when that matched.
 	SharedName string `json:"shared_name,omitempty"`
 	// Ours and Theirs are the two addresses with the differing characters marked.
@@ -32,7 +36,7 @@ type Warning struct {
 
 // Account is the account being approved, as far as the check needs.
 type Account struct {
-	Nickname, Address, DisplayName string
+	ID, Nickname, Address, DisplayName string
 }
 
 // LookAlikes returns a warning for every other account that is within
@@ -49,16 +53,22 @@ func LookAlikes(self Account, others []api.Sibling) []Warning {
 	var found []scored
 	for _, o := range others {
 		oAddr := strings.ToLower(strings.TrimSpace(o.Address))
-		if oAddr == selfAddr {
-			continue
-		}
 		var reasons []string
+		sameAddr := oAddr == selfAddr
+		if sameAddr {
+			// The account itself is skipped. Another account with the same
+			// address (a Proton mailbox and a Google calendar) is not.
+			if self.ID == "" || o.AccountID == "" || o.AccountID == self.ID {
+				continue
+			}
+			reasons = append(reasons, "same address, different account")
+		}
 		shared := ""
 		d := levenshtein([]rune(selfAddr), []rune(oAddr))
-		if d <= 2 {
+		if !sameAddr && d <= 2 {
 			reasons = append(reasons, "similar email address")
 		}
-		if Skeleton(selfAddr) == Skeleton(oAddr) {
+		if !sameAddr && Skeleton(selfAddr) == Skeleton(oAddr) {
 			reasons = append(reasons, "look-alike characters")
 		}
 		if dn := normName(self.DisplayName); dn != "" && dn == normName(o.DisplayName) {
@@ -69,11 +79,11 @@ func LookAlikes(self Account, others []api.Sibling) []Warning {
 			continue
 		}
 		ours, theirs := diffSegments(strings.TrimSpace(self.Address), strings.TrimSpace(o.Address))
-		if len(reasons) == 1 && reasons[0] == "same display name" {
+		if sameAddr || len(reasons) == 1 && reasons[0] == "same display name" {
 			// Unrelated addresses: marking their differences is noise.
 			ours, theirs = []Segment{{Text: strings.TrimSpace(self.Address)}}, []Segment{{Text: strings.TrimSpace(o.Address)}}
 		}
-		found = append(found, scored{Warning{Nickname: o.Nickname, Address: o.Address, Reasons: reasons, SharedName: shared, Ours: ours, Theirs: theirs}, d})
+		found = append(found, scored{Warning{Nickname: o.Nickname, Address: o.Address, Provider: o.Provider, Services: o.Services, Reasons: reasons, SharedName: shared, Ours: ours, Theirs: theirs}, d})
 	}
 	sort.SliceStable(found, func(i, j int) bool { return found[i].dist < found[j].dist })
 	out := make([]Warning, len(found))

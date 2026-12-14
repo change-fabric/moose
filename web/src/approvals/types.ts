@@ -20,6 +20,10 @@ export interface From {
   local: string;
   domain: string;
   display_name?: string;
+  // What the account is and grants (mail, calendar), so two accounts at one
+  // address read as two. The server names the kind; the client prints it.
+  source?: string;
+  services?: string[];
   monogram: string;
   color: string;
   color_name: string;
@@ -42,6 +46,8 @@ export interface Warning {
   address: string;
   reasons: string[];
   shared_name?: string;
+  source?: string;
+  services?: string[];
   ours: Segment[];
   theirs: Segment[];
 }

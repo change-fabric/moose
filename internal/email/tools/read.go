@@ -534,7 +534,7 @@ func (d Deps) pick(ctx context.Context, req *sdk.CallToolRequest, refs fanout.Re
 	if err != nil {
 		return "", nil, mcpkit.ErrorResult(ctx, "internal", "could not list accounts")
 	}
-	picked, err := fanout.Resolve(accts, refs)
+	picked, err := resolveMail(accts, refs)
 	if err != nil {
 		return "", nil, resolveError(ctx, err)
 	}
@@ -567,7 +567,10 @@ func (d Deps) single(ctx context.Context, req *sdk.CallToolRequest, id string) (
 		}
 	}
 	if acct == nil {
-		return store.Account{}, nil, "", resolveError(ctx, &fanout.NotFoundError{Ref: acctID, Candidates: fanout.Candidates(accts)})
+		return store.Account{}, nil, "", resolveError(ctx, &fanout.NotFoundError{Ref: acctID, Candidates: fanout.Candidates(mailOnly(accts))})
+	}
+	if !acct.Has(store.ServiceMail) {
+		return store.Account{}, nil, "", resolveError(ctx, &notMailError{Account: *acct})
 	}
 	switch acct.Status {
 	case store.StatusOK:

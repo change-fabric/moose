@@ -48,6 +48,8 @@ export interface Account {
   states: string[];
   actions: Action[];
   capabilities: Capability[];
+  // What the account granted: "mail", "calendar". Absent on an older server.
+  services?: string[];
 }
 
 export interface ProviderState {

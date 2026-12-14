@@ -50,6 +50,9 @@
       "nickname": "bookings",
       "problem": "moose lost access to this account. Reconnect with Google to restore it.",
       "provider": "google",
+      "services": [
+        "mail"
+      ],
       "states": [
         "needs_reauth"
       ],
@@ -102,6 +105,9 @@
       "nickname": "bob",
       "problem": "moose cannot log in to this mailbox. Connect the same address again with its current password to restore it.",
       "provider": "smtpimap",
+      "services": [
+        "mail"
+      ],
       "states": [
         "needs_reauth"
       ],
@@ -161,6 +167,10 @@
       "last_used": "Last used by Claude Dec 2, 11:00 UTC",
       "nickname": "dana",
       "provider": "google",
+      "services": [
+        "calendar",
+        "mail"
+      ],
       "states": [],
       "status": "ok",
       "status_label": "Working"
@@ -222,6 +232,9 @@
       "last_used": "Not used by Claude yet",
       "nickname": "studio",
       "provider": "google",
+      "services": [
+        "mail"
+      ],
       "states": [],
       "status": "ok",
       "status_label": "Working"
@@ -279,6 +292,9 @@
       "last_used": "Not used by Claude yet",
       "nickname": "old",
       "provider": "google",
+      "services": [
+        "mail"
+      ],
       "states": [],
       "status": "ok",
       "status_label": "Working"
@@ -341,6 +357,10 @@
       "last_used": "Not used by Claude yet",
       "nickname": "cal",
       "provider": "google",
+      "services": [
+        "calendar",
+        "mail"
+      ],
       "states": [],
       "status": "ok",
       "status_label": "Working"
@@ -390,6 +410,9 @@
       "last_used": "Not used by Claude yet",
       "nickname": "contoso",
       "provider": "microsoft",
+      "services": [
+        "mail"
+      ],
       "states": [],
       "status": "provider_disabled",
       "status_label": "Provider turned off"
@@ -439,6 +462,9 @@
       "last_used": "Not used by Claude yet",
       "nickname": "outlook",
       "provider": "microsoft",
+      "services": [
+        "mail"
+      ],
       "states": [],
       "status": "provider_disabled",
       "status_label": "Provider turned off"
@@ -491,6 +517,9 @@
       "last_used": "Not used by Claude yet",
       "nickname": "alice",
       "provider": "smtpimap",
+      "services": [
+        "mail"
+      ],
       "states": [],
       "status": "ok",
       "status_label": "Working"

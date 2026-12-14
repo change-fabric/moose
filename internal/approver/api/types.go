@@ -310,7 +310,10 @@ type Preview struct {
 	Nickname    string `json:"nickname,omitempty"`
 	FromAddress string `json:"from_address,omitempty"`
 	DisplayName string `json:"display_name,omitempty"`
-	ColorIndex  int    `json:"color_index,omitempty"`
+	// Provider and Services are the account's own, for the banner.
+	Provider   string   `json:"provider,omitempty"`
+	Services   []string `json:"services,omitempty"`
+	ColorIndex int      `json:"color_index,omitempty"`
 	// Color (#rrggbb) and Pattern are the account's stored look. A preview
 	// sealed before they existed carries only ColorIndex, and the banner falls
 	// back to the legacy palette for it.
@@ -347,6 +350,10 @@ type Sibling struct {
 	Nickname    string `json:"nickname"`
 	Address     string `json:"address"`
 	DisplayName string `json:"display_name,omitempty"`
+	// Provider and Services say what the sibling is (google, smtpimap; mail,
+	// calendar), so two accounts at one address can be told apart.
+	Provider string   `json:"provider,omitempty"`
+	Services []string `json:"services,omitempty"`
 }
 
 // LastSent is metadata about the account's most recent send.

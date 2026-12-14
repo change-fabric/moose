@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/change-fabric/moose/internal/accounts/connect"
@@ -26,6 +27,10 @@ func (c ConnectApprover) CreateRequest(ctx context.Context, r connect.ApprovalRe
 	}
 	pv.ColorIndex, _ = strconv.Atoi(r.Preview["color_index"])
 	pv.Color, pv.Pattern = r.Preview["color"], r.Preview["pattern"]
+	pv.Provider = r.Preview["provider"]
+	if s := r.Preview["services"]; s != "" {
+		pv.Services = strings.Split(s, ",")
+	}
 	if raw := r.Preview["siblings"]; raw != "" {
 		_ = json.Unmarshal([]byte(raw), &pv.Siblings)
 	}

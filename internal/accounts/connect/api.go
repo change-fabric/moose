@@ -100,6 +100,9 @@ type AccountView struct {
 	States       []string         `json:"states"`
 	Actions      []Action         `json:"actions"`
 	Capabilities []CapabilityView `json:"capabilities"`
+	// Services lists what the account granted ("mail", "calendar"); the page
+	// shows a chip only for the services it holds.
+	Services []string `json:"services"`
 }
 
 // Preset is one entry of the 8-colour palette.
@@ -311,6 +314,7 @@ func accountView(rv rowView, a store.Account, cat map[string]Entry) AccountView 
 			}
 		}
 	}
+	v.Services = a.ServiceNames()
 	v.Capabilities = []CapabilityView{readCap(rv, off), sendCap(rv, a, entry, off), calendarCap(rv, entry, off)}
 	if !off && v.Capabilities[1].State == "read_only" {
 		if _, ok := entry.State(StateSendReadOnly); ok {
