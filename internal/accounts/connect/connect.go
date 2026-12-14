@@ -159,6 +159,10 @@ type Deps struct {
 	SMTPIMAP *SMTPIMAPDeps
 	// CalendarEnabled offers Grant calendar on each account (email.calendar.enabled).
 	CalendarEnabled bool
+	// CalendarProfile turns on the Google calendar-only entry in the picker
+	// (needs OAuth and CalendarEnabled): the identity lookup for an account that
+	// never grants mail. Nil leaves it off.
+	CalendarProfile ProfileFunc
 	// BaseURL is the public origin, used for origin checks and to confine approval redirects.
 	BaseURL string
 	// InsecureCookies drops the Secure cookie flag, for http://localhost in dev.
@@ -236,6 +240,9 @@ func New(d Deps) (*Server, error) {
 	adapters := NewRegistry()
 	if d.OAuth != nil {
 		adapters.Register(NewGoogleAdapter(d.OAuth, d.Profile))
+		if d.CalendarEnabled && d.CalendarProfile != nil {
+			adapters.Register(NewGoogleCalendarAdapter(d.OAuth, d.CalendarProfile))
+		}
 	}
 	for _, a := range d.Adapters {
 		adapters.Register(a)
@@ -438,11 +445,17 @@ func (s *Server) start(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, http.StatusNotFound, "Account not found", "That account is not connected here.")
 			return
 		}
-		if accountProvider(a) != ad.Name() {
+		if accountProvider(a) != providerOf(ad) {
 			s.fail(w, http.StatusConflict, "Wrong provider", fmt.Sprintf("%s is a %s account. Reconnect it with %s.", a.Address, providerLabel(s.adapters, accountProvider(a)), providerLabel(s.adapters, accountProvider(a))))
 			return
 		}
 		st.ReconnectID = id
+		if ad.Name() == ProviderGoogle && !hasMail(a) {
+			// A calendar-only account reconnects without asking for mail.
+			if ca, err := s.adapters.Get(ProviderGoogleCalendar); err == nil {
+				ad = ca
+			}
+		}
 	}
 	st.Provider = ad.Name()
 	state := randomToken(32)
@@ -495,6 +508,13 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 	if st.Owner != owner {
 		s.fail(w, http.StatusForbidden, "Wrong session", "This connect attempt was started by a different session.")
 		return
+	}
+	if st.Provider == ProviderGoogleCalendar && ad.Name() == ProviderGoogle {
+		// The calendar-only path returns on Google's callback, the one redirect
+		// URI Google has on file.
+		if ca, err := s.adapters.Get(ProviderGoogleCalendar); err == nil {
+			ad = ca
+		}
 	}
 	if stProvider(st) != ad.Name() {
 		s.fail(w, http.StatusBadRequest, "Connect link invalid", "This connect attempt was started for a different provider. Start again from the connect page.")
@@ -664,7 +684,8 @@ func unionServiceScopes(base []string, services map[string]store.ServiceGrant) [
 // saveAccount creates the account or reattaches the same Google identity to its
 // existing one, so a reconnect keeps the id, colour and nickname.
 func (s *Server) saveAccount(ctx context.Context, owner string, ad Adapter, st store.ConnectState, p Profile, refresh string, allScopes, mailScopes []string) (store.Account, error) {
-	name := ad.Name()
+	name := providerOf(ad)
+	calOnly := isCalendarOnly(ad)
 	uid := p.ProviderUID
 	if uid == "" {
 		uid = strings.ToLower(strings.TrimSpace(p.Address))
@@ -707,14 +728,25 @@ func (s *Server) saveAccount(ctx context.Context, owner string, ad Adapter, st s
 		if err := s.writeCredential(ctx, owner, existing.ID, sealed); err != nil {
 			return store.Account{}, err
 		}
-		services := mergeMailGrant(existing.Services, mailScopes, now)
-		if name == ProviderMicrosoft {
-			keepCoveredCalendar(services, allScopes)
-		}
-		patch := store.AccountPatch{
-			Status: store.Ptr(store.StatusOK), LastError: store.Ptr(""),
-			Address: store.Ptr(p.Address), ProviderUID: store.Ptr(uid), Caps: store.Ptr(p.Caps), Scopes: store.Ptr(unionServiceScopes(allScopes, services)),
-			Services: store.Ptr(services),
+		var patch store.AccountPatch
+		if calOnly {
+			// Only the calendar grant changes; mail, if the account has it, stays
+			// exactly as it was, and so do its address and capabilities.
+			services := mergeServiceGrant(existing.Services, store.ServiceCalendar, allScopes, now)
+			patch = store.AccountPatch{
+				Status: store.Ptr(store.StatusOK), LastError: store.Ptr(""),
+				Scopes: store.Ptr(unionServiceScopes(existing.Scopes, services)), Services: store.Ptr(services),
+			}
+		} else {
+			services := mergeMailGrant(existing.Services, mailScopes, now)
+			if name == ProviderMicrosoft {
+				keepCoveredCalendar(services, allScopes)
+			}
+			patch = store.AccountPatch{
+				Status: store.Ptr(store.StatusOK), LastError: store.Ptr(""),
+				Address: store.Ptr(p.Address), ProviderUID: store.Ptr(uid), Caps: store.Ptr(p.Caps), Scopes: store.Ptr(unionServiceScopes(allScopes, services)),
+				Services: store.Ptr(services),
+			}
 		}
 		if p.DisplayName != "" {
 			patch.DisplayName = store.Ptr(p.DisplayName)
@@ -733,7 +765,7 @@ func (s *Server) saveAccount(ctx context.Context, owner string, ad Adapter, st s
 		Owner: owner, ID: store.NewAccountID(), Provider: name, ProviderUID: uid, Address: p.Address,
 		DisplayName: p.DisplayName, ColorIndex: len(accts), Color: color, Pattern: pattern, Status: store.StatusOK,
 		SendEnabled: false, HourlyCap: store.DefaultHourlyCap, Caps: p.Caps, Scopes: allScopes,
-		Services:  mergeMailGrant(nil, mailScopes, now),
+		Services:  newServices(calOnly, allScopes, mailScopes, now),
 		IsDefault: len(accts) == 0, Created: now, Updated: now,
 	}
 	if a.RefreshToken, err = s.d.Seal.Seal(ctx, []byte(refresh), envelope.Context{Owner: owner, AccountID: a.ID}); err != nil {
@@ -751,6 +783,15 @@ func (s *Server) saveAccount(ctx context.Context, owner string, ad Adapter, st s
 		}
 	}
 	return store.Account{}, store.ErrNicknameTaken
+}
+
+// newServices is a new account's grants: calendar alone for a calendar-only
+// connect, the mail grant otherwise.
+func newServices(calOnly bool, allScopes, mailScopes []string, now time.Time) map[string]store.ServiceGrant {
+	if calOnly {
+		return mergeServiceGrant(nil, store.ServiceCalendar, allScopes, now)
+	}
+	return mergeMailGrant(nil, mailScopes, now)
 }
 
 // defaultNickname derives a nickname from the local part of an address.

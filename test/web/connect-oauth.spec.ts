@@ -29,7 +29,7 @@ test("connecting a Google account stores it, with sending off", async ({ page, s
   await openAccounts(page);
   expect(await stored(page.request, "fresh@example.com")).toBeUndefined();
 
-  await connectWith(page, /Google/);
+  await connectWith(page, /Google(?! calendar)/);
   await expect(page.getByText("Connected fresh@example.com. Sending is off", { exact: false })).toBeVisible();
   expect(await stored(page.request, "fresh@example.com")).toBeTruthy();
 });
@@ -39,7 +39,7 @@ test("declining at the provider saves nothing", async ({ page, stack, request })
   await nextSignIn(request, "google", { address: "declined@example.com", deny: true });
   await openAccounts(page);
 
-  await connectWith(page, /Google/);
+  await connectWith(page, /Google(?! calendar)/);
   await expect(page.getByRole("heading", { name: "Google did not connect the account" })).toBeVisible();
   await expect(page.getByText("Nothing was saved.", { exact: false })).toBeVisible();
   expect(await stored(page.request, "declined@example.com")).toBeUndefined();
@@ -66,4 +66,19 @@ test("connecting a Microsoft work account stores it", async ({ page, stack, requ
   await connectWith(page, /Microsoft/);
   await expect(page.getByText("Connected fresh@contoso.example. Sending is off", { exact: false })).toBeVisible();
   expect(await stored(page.request, "fresh@contoso.example")).toBeTruthy();
+});
+
+test("calendar only entry connects without mail", async ({ page, stack, request }) => {
+  await stack.signIn();
+  await nextSignIn(request, "google", { address: "Cal.Only@example.com" });
+  await openAccounts(page);
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Connect an account" });
+  await expect(dialog.getByText("Google shows a 403 access denied page", { exact: false })).toBeVisible();
+  await dialog.getByRole("button", { name: /Google calendar only/ }).click();
+
+  await expect(page.getByText("Connected cal.only@example.com", { exact: false })).toBeVisible();
+  const { accounts } = (await (await page.request.get("/connect/api/accounts")).json()) as { accounts: { address: string; services: string[] }[] };
+  const a = accounts.find((x) => x.address === "cal.only@example.com");
+  expect(a?.services).toEqual(["calendar"]);
 });

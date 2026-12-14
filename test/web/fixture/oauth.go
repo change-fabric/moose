@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 
 	"golang.org/x/oauth2"
@@ -123,6 +124,22 @@ func fakeGoogle(origin string) connect.Adapter {
 			return connect.Profile{}, err
 		}
 		return connect.Profile{Address: t.AccessToken}, nil
+	})
+}
+
+// fakeGoogleCalendar is the calendar-only Google adapter pointed at the fake
+// provider, which answers on Google's endpoints and callback. Its identity is
+// the token's address, lowercased, as a primary calendar id would be.
+func fakeGoogleCalendar(origin string) connect.Adapter {
+	cfg := connect.GoogleConfig("fake-google-client", "fake-google-secret", origin)
+	cfg.Endpoint = fakeEndpoint(origin, connect.ProviderGoogle)
+	return connect.NewGoogleCalendarAdapter(cfg, func(_ context.Context, ts oauth2.TokenSource) (connect.Profile, error) {
+		t, err := ts.Token()
+		if err != nil {
+			return connect.Profile{}, err
+		}
+		id := strings.ToLower(t.AccessToken)
+		return connect.Profile{Address: id, ProviderUID: id}, nil
 	})
 }
 

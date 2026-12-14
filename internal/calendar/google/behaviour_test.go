@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -295,5 +296,39 @@ func TestCalendarRolesAndNames(t *testing.T) {
 	}
 	if roles["w"] != provider.RoleWriter || roles["r"] != provider.RoleReader || roles["f"] != provider.RoleFreeBusyOnly || roles[fake.PrimaryID] != provider.RoleOwner {
 		t.Errorf("roles = %v", roles)
+	}
+}
+
+func primaryAddressServer(t *testing.T, items string) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"items":` + items + `}`))
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestPrimaryAddressIsThePrimaryCalendarID(t *testing.T) {
+	srv := primaryAddressServer(t, `[{"id":"team@group.calendar.google.com","summary":"Team","accessRole":"reader"},{"id":"pat@example.com","summary":"Pat","primary":true,"accessRole":"owner"}]`)
+	got, err := newClient(srv).PrimaryAddress(t.Context())
+	if err != nil || got != "pat@example.com" {
+		t.Fatalf("PrimaryAddress = %q, %v, want the primary calendar's id", got, err)
+	}
+}
+
+func TestPrimaryAddressRefusesACalendarWithoutAnAddress(t *testing.T) {
+	srv := primaryAddressServer(t, `[{"id":"primary","summary":"x","primary":true,"accessRole":"owner"}]`)
+	if got, err := newClient(srv).PrimaryAddress(t.Context()); err == nil {
+		t.Fatalf("PrimaryAddress = %q, want an error for an id with no address", got)
+	}
+}
+
+func TestPrimaryAddressReportsAListFailure(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, `{"error":{"code":403,"message":"forbidden"}}`, http.StatusForbidden)
+	}))
+	t.Cleanup(srv.Close)
+	if got, err := newClient(srv).PrimaryAddress(t.Context()); err == nil {
+		t.Fatalf("PrimaryAddress = %q, want the list failure", got)
 	}
 }

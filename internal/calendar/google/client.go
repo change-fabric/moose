@@ -285,6 +285,22 @@ func (c *Client) calendars(ctx context.Context) ([]provider.Calendar, error) {
 	return c.ListCalendars(ctx)
 }
 
+// PrimaryAddress is the account's identity as the calendar sees it: the id of
+// its primary calendar, which for Google is the account's address. It does not
+// fall back to the "primary" alias, which names nobody.
+func (c *Client) PrimaryAddress(ctx context.Context) (string, error) {
+	cals, err := c.ListCalendars(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, cal := range cals {
+		if cal.Primary && strings.Contains(cal.ID, "@") {
+			return cal.ID, nil
+		}
+	}
+	return "", errors.New("google calendar: no primary calendar with an address")
+}
+
 func (c *Client) primaryID(ctx context.Context) (string, error) {
 	cals, err := c.calendars(ctx)
 	if err != nil {

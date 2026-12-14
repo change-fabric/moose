@@ -182,6 +182,7 @@ func buildConnect(ctx context.Context, cfg config.Config, log *slog.Logger, load
 	}
 	if google != nil {
 		deps.OAuth, deps.Profile = google, connect.GmailProfile()
+		deps.CalendarProfile = connect.CalendarProfile()
 	}
 	// The accounts page is the React workspace; moose-approver serves its /assets.
 	if deps.Bundle, err = webui.Embedded(); err != nil {

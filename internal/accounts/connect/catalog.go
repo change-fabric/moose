@@ -125,6 +125,8 @@ type known struct {
 	// credentials marks a provider that connects by form; hideOff leaves it out
 	// of the catalog entirely while it is not registered.
 	credentials, hideOff bool
+	// keepLabel keeps the picker label over the adapter's own Label.
+	keepLabel bool
 }
 
 var knownProviders = []known{
@@ -137,6 +139,18 @@ var knownProviders = []known{
 				Help: "Before you continue, note the address of this page. If Google then warns that the app is unverified, click Advanced: it names an address. If that address differs from the one you noted, or none is shown, stop. If it matches, continue to it and allow both permissions."},
 			{ID: StateNeedsReauth, Kind: StateReconnect, Title: "Reconnect Google",
 				Help: "Google revoked or expired the grant. Reconnect the same mailbox to restore it."},
+		},
+	},
+	{
+		id: ProviderGoogleCalendar, label: "Google calendar only", mark: "google-g.svg",
+		read: false, send: SendUnsupported, calendar: true, hideOff: true, keepLabel: true,
+		states: []State{
+			{ID: StateUnverifiedApp, Kind: StateAuth, Title: "Unverified app warning",
+				Help: "Before you continue, note the address of this page. If Google then warns that the app is unverified, click Advanced: it names an address. If that address differs from the one you noted, or none is shown, stop. If it matches, continue to it and allow both calendar permissions."},
+			{ID: StateGoogle403, Kind: StateAuth, Title: "Google shows a 403 access denied page",
+				Help: "Google is blocking this app for that account before moose sees anything, and nothing was saved. The owner checks the Google Cloud OAuth consent screen: whether it is published or in testing (a testing app only admits listed test users), that the account is a test user, and that no Google Workspace admin setting restricts third-party apps. Then connect again."},
+			{ID: StateNeedsReauth, Kind: StateReconnect, Title: "Reconnect Google calendar",
+				Help: "Google revoked or expired the grant. Reconnect the same calendar to restore it."},
 		},
 	},
 	{
@@ -210,7 +224,9 @@ func (r *Registry) entry(k known) Entry {
 		States:       append([]State{}, k.states...)}
 	if a, err := r.Get(k.id); err == nil {
 		e.Availability = Active
-		e.Label = a.Label()
+		if !k.keepLabel {
+			e.Label = a.Label()
+		}
 		e.Help = a.Help()
 	}
 	if k.credentials {

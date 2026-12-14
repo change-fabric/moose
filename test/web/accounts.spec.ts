@@ -81,7 +81,7 @@ for (const [name, width] of [["desktop", WIDE], ["phone", NARROW]] as const) {
       await expect(dialog).toBeVisible();
       await expect(dialog.getByRole("heading", { name: "Connect an account" })).toBeFocused();
 
-      const google = dialog.getByRole("button", { name: /Google/ });
+      const google = dialog.getByRole("button", { name: /Google(?! calendar)/ });
       await expect(google).toBeEnabled();
       const proton = dialog.getByRole("button", { name: /Proton/ });
       await expect(proton).toHaveAttribute("aria-disabled", "true");
@@ -268,7 +268,7 @@ test.describe("accounts: disconnect and reconnect", () => {
     const q = new URLSearchParams({ provider: "google", address: "studio@whitfield.example", deny: "false" });
     expect((await page.request.post(`/__fixture/oauth/next?${q}`)).ok()).toBe(true);
     await page.getByRole("button", { name: "Connect", exact: true }).click();
-    await page.getByRole("dialog", { name: "Connect an account" }).getByRole("button", { name: /Google/ }).click();
+    await page.getByRole("dialog", { name: "Connect an account" }).getByRole("button", { name: /Google(?! calendar)/ }).click();
     await expect(page.locator('[data-account="acct-custom"]')).toHaveCount(1);
     const after = (await list(page)).find((a) => a.id === "acct-custom")!;
     expect(after.nickname).toBe(before.nickname);
