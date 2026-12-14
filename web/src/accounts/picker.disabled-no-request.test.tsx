@@ -98,4 +98,11 @@ describe("provider picker", () => {
     expect(step.textContent).toContain(`This page's address: ${window.location.host}`);
     expect(window.location.host).not.toBe("");
   });
+
+  it("empty mark renders placeholder tile", async () => {
+    const { dialog } = await openPicker();
+    const proton = within(dialog).getByRole("button", { name: /Proton Mail/ });
+    expect(within(proton).getByTestId("mark-placeholder").className).toContain("mark-none");
+    expect(proton.querySelector("img")).toBeNull();
+  });
 });

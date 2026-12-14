@@ -139,6 +139,18 @@ Invites to other people stay off (`email.calendar.invite.live`) until
    merge, rebuild `make lambda-email`, and deploy the zip.
 4. Send one message to yourself and confirm it in Sent.
 
+## Inspecting approval history (read only)
+
+When a history row looks wrong, read it; never write or delete prod rows.
+
+- API: `GET /api/history` (signed in as the owner).
+- DynamoDB: `./scripts/aws dynamodb query` on the approvals table with
+  `PK = HIST#<owner>` and `begins_with(SK, 'M#')` for the message rows, plus
+  the `C#` row for the content record.
+
+A row without content shows a title from its kind and the account id; that is
+rendering, not missing data.
+
 ## Operating it
 
 Kill switch: `moose-email kill-switch on [reason]`, `off`, `status`. Every

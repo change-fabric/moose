@@ -16,7 +16,21 @@ export function typeOf(kind: string | undefined): ActionType {
   }
 }
 
-export const TYPE_LABEL: Record<ActionType, string> = { mail: "Email", calendar: "Calendar", other: "Account changes" };
+export const TYPE_LABEL: Record<ActionType, string> = { mail: "Email", calendar: "Calendar", other: "Account settings" };
+
+// Titles for kinds whose view is gone (content purged) or has no subject.
+export const KIND_TITLE: Record<string, string> = {
+  "email-send": "Email",
+  "email-send-batch": "Batch of emails",
+  "account-send-enable": "Turn on sending",
+  "account-invite-enable": "Turn on calendar invites",
+  "contact-trust-batch": "Trust contacts",
+  "calendar-invite": "Calendar invite",
+};
+
+export function kindTitle(kind: string | undefined): string {
+  return (kind && KIND_TITLE[kind]) || TYPE_LABEL[typeOf(kind)];
+}
 
 // A request that is decided in a bulk approval: not a batch (decided with its
 // own per-message page) and not a message inside a pending batch.
@@ -79,7 +93,7 @@ export function titleOf(v: ApprovalView): string {
   if (v.calendar?.title) return v.calendar.title;
   if (v.kind === "email-send-batch") return `${v.items?.length ?? 0} emails`;
   if (v.trust) return `Trust ${v.trust.changes.length} ${v.trust.changes.length === 1 ? "contact" : "contacts"}`;
-  return v.title;
+  return v.title || kindTitle(v.kind);
 }
 
 // plainText is everything a person could type to find the request, for the
@@ -159,15 +173,16 @@ export function historyRow(e: HistoryEntry): Row {
   const v = e.view;
   const st = historyState(e);
   const stamp = e.outcome_at ?? e.denied_at ?? e.approved_at ?? e.consumed_at ?? e.created;
-  const addr = v?.from?.address ?? "";
+  const addr = v?.from?.address || v?.trust?.account || "";
+  const nick = v?.from?.nickname;
   return {
     id: e.id,
     kind: e.kind,
     type: typeOf(e.kind),
     accountKey: addr || e.account_id || "",
-    accountLabel: addr || (e.account_id ? "Account no longer detailed" : "No account"),
+    accountLabel: nick && addr ? `${nick} (${addr})` : addr || nick || (e.account_id ? `Account ${e.account_id}` : "No account"),
     paint: paintOf(v, e),
-    title: v ? titleOf(v) : TYPE_LABEL[typeOf(e.kind)],
+    title: v ? titleOf(v) : kindTitle(e.kind),
     created: e.created,
     outcomeKey: st.key,
     stateLabel: st.label,

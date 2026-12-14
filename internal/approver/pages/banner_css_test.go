@@ -15,3 +15,13 @@ func TestBannerTextColumnShrinksAndWraps(t *testing.T) {
 		}
 	}
 }
+
+// Deny is as wide and as tall as Approve, so neither reads as the lesser
+// target; the decide bar has a max-width so "as wide" stays sane on desktop.
+func TestDenyMatchesApproveSize(t *testing.T) {
+	for _, want := range []string{"#decide #approve,#decide #deny,", "min-height:3.5rem;font-size:1.2rem}", "#decide{max-width:40rem}"} {
+		if !strings.Contains(css(), want) {
+			t.Errorf("approver CSS lacks %s", want)
+		}
+	}
+}
