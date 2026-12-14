@@ -20,8 +20,8 @@ import (
 	"github.com/change-fabric/moose/internal/approver/store"
 	"github.com/change-fabric/moose/internal/approver/webauthn"
 	"github.com/change-fabric/moose/internal/approver/webauthn/webauthntest"
-	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/change-fabric/moose/internal/workspace/session"
+	"github.com/go-webauthn/webauthn/protocol"
 )
 
 const (
@@ -37,6 +37,7 @@ type rig struct {
 	b       *sqlite.Backend
 	st      *store.Store
 	handler http.Handler
+	srv     *Server
 	client  *api.Client
 	auth    *webauthntest.Authenticator
 	cookies []*http.Cookie
@@ -97,11 +98,12 @@ func newRig(t *testing.T) *rig {
 	}}
 	mux := http.NewServeMux()
 	mux.Handle(api.Prefix, (&api.Server{Store: st, Owner: testOwner, BaseURL: testOrigin, Secret: secret, Now: clock}).Handler())
-	mux.Handle("/approve/", (&Server{
+	srv := &Server{
 		Store: st, WebAuthn: wa, Signer: signer, RPID: testRPID, Origin: testOrigin, Owner: testOwner,
 		Guard: guard, Now: clock,
-	}).Handler())
-	return &rig{t: t, b: b, st: st, handler: mux, auth: webauthntest.New(testRPID, testOrigin), client: &api.Client{
+	}
+	mux.Handle("/approve/", srv.Handler())
+	return &rig{t: t, b: b, st: st, handler: mux, srv: srv, auth: webauthntest.New(testRPID, testOrigin), client: &api.Client{
 		BaseURL: testOrigin, Secret: secret, Now: clock,
 		HTTP: &http.Client{Transport: rt{mux}},
 	}}
@@ -411,6 +413,8 @@ func TestStateReportsExecution(t *testing.T) {
 		{"uncertain is not failed", store.Request{Kind: api.KindEmailSend, Status: store.StatusConsumed, Outcome: store.OutcomeUncertain, OutcomeSeq: 3}, ExecUncertain},
 		{"refused at the hourly cap can still be sent", store.Request{Kind: api.KindEmailSend, Status: store.StatusApproved, Outcome: store.OutcomeFailed, OutcomeReason: "rate_limited"}, ExecRetrying},
 		{"refused by a send block can still be sent", store.Request{Kind: api.KindEmailSend, Status: store.StatusApproved, Outcome: store.OutcomeFailed, OutcomeReason: "blocked"}, ExecRetrying},
+		{"waiting for an enable keeps following", store.Request{Kind: api.KindEmailSend, Status: store.StatusApproved, Outcome: store.OutcomeFailed, OutcomeReason: "waiting_for_enable", ApprovalExpires: &future}, ExecWaitingForEnable},
+		{"waiting for an enable past the approval's expiry", store.Request{Kind: api.KindEmailSend, Status: store.StatusApproved, Outcome: store.OutcomeFailed, OutcomeReason: "waiting_for_enable", ApprovalExpires: &past}, ExecExpired},
 		{"an invalid receipt stays failed", store.Request{Kind: api.KindEmailSend, Status: store.StatusApproved, Outcome: store.OutcomeFailed, OutcomeReason: "receipt_invalid"}, ExecFailed},
 		{"a claimed send that failed stays failed", store.Request{Kind: api.KindEmailSend, Status: store.StatusConsumed, Outcome: store.OutcomeFailed, OutcomeSeq: 2, OutcomeReason: "rate_limited"}, ExecFailed},
 		{"dry run is terminal", store.Request{Kind: api.KindEmailSend, Status: store.StatusConsumed, Outcome: store.OutcomeWouldSend, OutcomeSeq: 1}, ExecWouldSend},
@@ -472,6 +476,9 @@ func TestStateBatchTruthTable(t *testing.T) {
 		{"retrying only", []string{"retrying", "retrying"}, false, ExecSending, "", true},
 		{"sent and waiting", []string{"sent", "waiting"}, false, ExecSending, "", true},
 		{"all waiting", []string{"waiting", "waiting"}, false, ExecWaitingForAgent, "", true},
+		{"all waiting for enable", []string{"enable", "enable"}, false, ExecWaitingForEnable, "", true},
+		{"sent and waiting for enable keeps polling", []string{"sent", "enable"}, false, ExecSending, "", true},
+		{"failed and waiting for enable keeps polling", []string{"failed", "enable"}, false, ExecSending, "", true},
 		{"a child past retention is skipped", []string{"sent", "gone"}, false, ExecSent, "", true},
 		{"only unreadable children wait for the agent", []string{"gone"}, false, ExecWaitingForAgent, "", true},
 		{"only unreadable children, batch lapsed", []string{"gone"}, true, ExecExpired, "", true},
@@ -518,6 +525,9 @@ func TestStateBatchTruthTable(t *testing.T) {
 					canChange = true
 				case "retrying":
 					out(id, store.OutcomeFailed, 0, "rate_limited")
+					canChange = true
+				case "enable":
+					out(id, store.OutcomeFailed, 0, store.ReasonWaitingForEnable)
 					canChange = true
 				case "waiting":
 					canChange = true
@@ -582,5 +592,58 @@ func TestStateBatchReadFailureIsTransient(t *testing.T) {
 	broken.Handler().ServeHTTP(rec, req)
 	if rec.Code == http.StatusOK || strings.Contains(rec.Body.String(), "execution") {
 		t.Errorf("a failed read answered %d %s", rec.Code, rec.Body)
+	}
+}
+
+// notifyLog records what the approver told moose-email, and what the store
+// held at that moment.
+type notifyLog struct {
+	st   *store.Store
+	ids  []string
+	seen []string // the request's status when it was announced
+}
+
+func (n *notifyLog) Approved(ctx context.Context, ids ...string) {
+	for _, id := range ids {
+		req, err := n.st.GetRequest(ctx, id)
+		status := "unreadable"
+		if err == nil {
+			status = req.Status
+		}
+		n.ids, n.seen = append(n.ids, id), append(n.seen, status)
+	}
+}
+
+// The approval is committed before moose-email is told, so the event's reader
+// always finds it approved; a deny or a request of another kind announces
+// nothing.
+func TestApproveCommitsBeforeInvoke(t *testing.T) {
+	r := newRig(t)
+	r.enroll()
+	nl := &notifyLog{st: r.st}
+	r.srv.Notify = nl
+	ok, no := r.enableRequest("ka"), r.enableRequest("kb")
+	if rec := r.decide(ok, "approve"); rec.Code != http.StatusOK {
+		t.Fatalf("approve: %d %s", rec.Code, rec.Body)
+	}
+	if rec := r.decide(no, "deny"); rec.Code != http.StatusOK {
+		t.Fatalf("deny: %d %s", rec.Code, rec.Body)
+	}
+	if len(nl.ids) != 1 || nl.ids[0] != ok || nl.seen[0] != store.StatusApproved {
+		t.Fatalf("announced %v with statuses %v, want only %s, already approved", nl.ids, nl.seen, ok)
+	}
+}
+
+// An invoke that cannot even be queued never undoes or blocks the approval.
+func TestApprovalStandsWhenTheInvokeIsMissing(t *testing.T) {
+	r := newRig(t)
+	r.enroll()
+	r.srv.Notify = nil
+	id := r.enableRequest("kc")
+	if rec := r.decide(id, "approve"); rec.Code != http.StatusOK {
+		t.Fatalf("approve: %d %s", rec.Code, rec.Body)
+	}
+	if got := r.do(http.MethodGet, "/approve/r/"+id+"/state", "", nil).Body.String(); !strings.Contains(got, "approved") {
+		t.Fatalf("state = %s", got)
 	}
 }

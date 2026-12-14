@@ -14,6 +14,7 @@ import (
 	"github.com/aws/aws-lambda-go/events"
 	"github.com/awslabs/aws-lambda-go-api-proxy/httpadapter"
 
+	"github.com/change-fabric/moose/internal/approvalevent"
 	"github.com/change-fabric/moose/internal/email/sendflow"
 )
 
@@ -52,14 +53,56 @@ func sweepContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithDeadline(ctx, dl.Add(-scheduledFinishReserve))
 }
 
+// approvalExecutor carries out one approved request by id
+// (sendflow.Service.Execute).
+type approvalExecutor interface {
+	Execute(ctx context.Context, requestID string) (sendflow.StatusOut, error)
+}
+
+// executor is the send engine as an approvalExecutor; nil without one.
+func executor(w *wiring) approvalExecutor {
+	if w == nil || w.send == nil {
+		return nil
+	}
+	return w.send
+}
+
+// runApproval is the send-on-approval entry point. The approver invokes it
+// once the approval is committed, and the approval sweeper invokes it every
+// minute until the request settles. A failure the executor can retry is
+// returned, so Lambda retries the event and then dead-letters it; a receipt
+// that can never verify is reported in the result instead, so nothing retries
+// it.
+func runApproval(ctx context.Context, ex approvalExecutor, id string, log *slog.Logger) (approvalevent.Result, error) {
+	if ex == nil {
+		return approvalevent.Result{}, errors.New("approval event: the send engine is not configured")
+	}
+	out, err := ex.Execute(ctx, id)
+	var se *sendflow.Error
+	if errors.As(err, &se) && se.Code == sendflow.CodeReceipt {
+		log.Warn(serverName+" approval receipt cannot verify", "request", id)
+		return approvalevent.Result{Status: out.Status, ReceiptInvalid: true}, nil
+	}
+	if err != nil {
+		log.Warn(serverName+" approval event", "request", id, "err", err.Error())
+		return approvalevent.Result{Status: out.Status}, err
+	}
+	log.Info(serverName+" approval event", "request", id, "status", out.Status)
+	return approvalevent.Result{Status: out.Status}, nil
+}
+
 // lambdaHandler serves API Gateway requests (synchronous invokes) and, for an
-// EventBridge scheduled event (asynchronous), runs the staged-send sweep.
+// EventBridge scheduled event (asynchronous), runs the staged-send sweep. An
+// approval event (approvalevent.Event) runs the executor for one request.
 // Terraform schedules that event only when microsoft_enabled is true. A
 // scheduled event with no send engine is an error, so a misconfigured schedule
 // fails loudly.
-func lambdaHandler(h http.Handler, sw stagedSweeper, log *slog.Logger, out io.Writer) func(context.Context, json.RawMessage) (any, error) {
+func lambdaHandler(h http.Handler, sw stagedSweeper, ex approvalExecutor, log *slog.Logger, out io.Writer) func(context.Context, json.RawMessage) (any, error) {
 	proxy := httpadapter.NewV2(h)
 	return func(ctx context.Context, raw json.RawMessage) (any, error) {
+		if id, ok := approvalevent.Parse(raw); ok {
+			return runApproval(ctx, ex, id, log)
+		}
 		var probe struct {
 			DetailType string `json:"detail-type"`
 		}

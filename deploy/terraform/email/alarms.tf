@@ -276,3 +276,22 @@ resource "aws_cloudwatch_metric_alarm" "qa_mail_runtime" {
   alarm_actions       = [aws_sns_topic.alerts.arn]
   ok_actions          = [aws_sns_topic.alerts.arn]
 }
+
+# An approval event that failed after Lambda's retries. The sweeper still sends
+# the approval within a minute, so this is a prompt to find out why the events
+# fail (the moose-email log group), not a lost send.
+resource "aws_cloudwatch_metric_alarm" "approval_events_dlq" {
+  alarm_name          = "${local.email_name}-approval-events-dead-letters"
+  alarm_description   = "An approval event (send on approval) was dead-lettered. The sweeper still sends the approval; search the moose-email logs for approval event."
+  namespace           = "AWS/SQS"
+  metric_name         = "ApproximateNumberOfMessagesVisible"
+  dimensions          = { QueueName = aws_sqs_queue.approval_events_dlq.name }
+  statistic           = "Maximum"
+  period              = 300
+  evaluation_periods  = 1
+  threshold           = 0
+  comparison_operator = "GreaterThanThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
+}

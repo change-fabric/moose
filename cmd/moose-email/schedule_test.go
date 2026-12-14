@@ -39,7 +39,7 @@ func TestScheduledEventRunsStagedSweep(t *testing.T) {
 	t.Setenv("AWS_LAMBDA_FUNCTION_NAME", "moose-email-test")
 	sw := &fakeSweeper{rep: sendflow.SweepReport{Examined: 3, Reconciled: 1, Skipped: 2, AccountUnavailable: 1}}
 	var out bytes.Buffer
-	h := lambdaHandler(http.NotFoundHandler(), sw, quietLog(), &out)
+	h := lambdaHandler(http.NotFoundHandler(), sw, nil, quietLog(), &out)
 	res, err := h(context.Background(), scheduledEvent)
 	if err != nil {
 		t.Fatal(err)
@@ -74,7 +74,7 @@ func TestScheduledEventRunsStagedSweep(t *testing.T) {
 func TestScheduledSweepFailureIsAnError(t *testing.T) {
 	sw := &fakeSweeper{rep: sendflow.SweepReport{Errors: 1}, err: errors.New("boom")}
 	var out bytes.Buffer
-	if _, err := lambdaHandler(http.NotFoundHandler(), sw, quietLog(), &out)(context.Background(), scheduledEvent); err == nil {
+	if _, err := lambdaHandler(http.NotFoundHandler(), sw, nil, quietLog(), &out)(context.Background(), scheduledEvent); err == nil {
 		t.Fatal("want an error")
 	}
 	if !strings.Contains(out.String(), `"StagedSendsErrors":1`) {
@@ -88,7 +88,7 @@ func TestScheduledEventWithoutSendEngineFails(t *testing.T) {
 	if scheduledSender(nil) != nil || scheduledSender(&wiring{}) != nil {
 		t.Fatal("scheduledSender without a send engine is not nil")
 	}
-	if _, err := lambdaHandler(http.NotFoundHandler(), nil, quietLog(), io.Discard)(context.Background(), scheduledEvent); err == nil {
+	if _, err := lambdaHandler(http.NotFoundHandler(), nil, nil, quietLog(), io.Discard)(context.Background(), scheduledEvent); err == nil {
 		t.Fatal("want an error")
 	}
 }
@@ -112,7 +112,7 @@ func TestScheduledSweepContextIsCutBeforeTheLambdaDeadline(t *testing.T) {
 	defer cancel()
 	sw := &fakeSweeper{}
 	var out bytes.Buffer
-	if _, err := lambdaHandler(http.NotFoundHandler(), sw, quietLog(), &out)(ctx, scheduledEvent); err != nil {
+	if _, err := lambdaHandler(http.NotFoundHandler(), sw, nil, quietLog(), &out)(ctx, scheduledEvent); err != nil {
 		t.Fatal(err)
 	}
 	if !sw.hasDeadline || !sw.deadline.Equal(dl.Add(-scheduledFinishReserve)) {
@@ -129,7 +129,7 @@ func TestHTTPRequestSkipsTheSweep(t *testing.T) {
 	hit := false
 	h := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { hit = true; w.WriteHeader(204) })
 	req := json.RawMessage(`{"version":"2.0","rawPath":"/healthz","requestContext":{"http":{"method":"GET","path":"/healthz"}}}`)
-	if _, err := lambdaHandler(h, sw, quietLog(), io.Discard)(context.Background(), req); err != nil {
+	if _, err := lambdaHandler(h, sw, nil, quietLog(), io.Discard)(context.Background(), req); err != nil {
 		t.Fatal(err)
 	}
 	if !hit || sw.calls != 0 {

@@ -40,6 +40,7 @@ var (
 	ErrExpired           = errors.New("emailstore: expired")
 	ErrAlreadyRedeemed   = errors.New("emailstore: already redeemed")
 	ErrAlreadyClaimed    = errors.New("emailstore: send already claimed")
+	ErrLeaseHeld         = errors.New("emailstore: another worker holds a live lease on this send")
 	ErrRateLimited       = errors.New("emailstore: hourly cap reached")
 	ErrInvalidNickname   = errors.New("emailstore: nickname must be 1 to 24 characters with no control characters")
 	ErrInvalidTransition = errors.New("emailstore: state does not allow this transition")
@@ -353,6 +354,17 @@ type SendRow struct {
 	// SweepDone is set once the sweeper has nothing more to do for the row, which
 	// takes it out of the sweep index.
 	SweepDone bool `json:"sweep_done,omitempty"`
+	// LeaseOwner and LeaseExpires are the executor's lease on a claimed row:
+	// whoever holds an unexpired lease is the only worker that may continue the
+	// send, and nobody steals a live one. A lease past its expiry belongs to a
+	// worker that died, and the next worker takes it (LeaseSend).
+	LeaseOwner   string    `json:"lease_owner,omitempty"`
+	LeaseExpires time.Time `json:"lease_expires,omitempty"`
+	// DispatchStarted is the durable dispatch_started marker: it is written in
+	// the same conditional write that moves the row to dispatching, immediately
+	// before the provider call. A row with it may have been sent, whatever
+	// happened next, so recovery never retries it.
+	DispatchStarted time.Time `json:"dispatch_started,omitempty"`
 	// TrustResults says what enrollment did with each approved trust change
 	// once the send went out. Empty means none were recorded yet.
 	TrustResults []TrustResult `json:"trust_results,omitempty"`
@@ -635,6 +647,12 @@ type SendLedger interface {
 	// AdvanceSend moves the row from `from` to `to`, conditional on the
 	// current state (ErrConflict otherwise).
 	AdvanceSend(ctx context.Context, requestID, from, to, providerMessageID string, now time.Time) (SendRow, error)
+	// LeaseSend takes the executor lease on a claimed row for owner until now
+	// plus ttl, by a conditional write. It succeeds when the row has no lease,
+	// the lease has expired, or owner already holds it; a live lease held by
+	// another owner is ErrLeaseHeld, and a row that is no longer claimed is
+	// ErrConflict. It never changes the state, so it queues no outcome.
+	LeaseSend(ctx context.Context, requestID, owner string, ttl time.Duration, now time.Time) (SendRow, error)
 	// FailSend moves the row from `from` to `failed` and releases its cap slot
 	// in one transaction.
 	FailSend(ctx context.Context, requestID, from string, now time.Time) error

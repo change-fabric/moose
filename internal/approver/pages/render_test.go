@@ -176,12 +176,12 @@ func TestApprovedPageSaysSayDone(t *testing.T) {
 		return v
 	}
 	body := page(t, build(api.KindEmailSend))
-	for _, want := range []string{"<h1>Approved</h1>", html.EscapeString("Approved. Say 'done' in your chat."), `id="execution"`} {
+	for _, want := range []string{"<h1>Approved</h1>", html.EscapeString("Approved. It sends on its own; you do not need to return to your chat."), `id="execution"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the approved send page lacks %q", want)
 		}
 	}
-	if body := page(t, build(api.KindDashboardSession)); strings.Contains(body, `id="execution"`) || strings.Contains(body, "Say 'done'") {
+	if body := page(t, build(api.KindDashboardSession)); strings.Contains(body, `id="execution"`) || strings.Contains(body, "Sending now") {
 		t.Error("a sign-in approval must not tell the owner to say done")
 	}
 }

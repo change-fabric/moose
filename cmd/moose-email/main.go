@@ -97,7 +97,7 @@ func run(log *slog.Logger) error {
 		h = w.guard.Middleware(h)
 	}
 	if os.Getenv("AWS_LAMBDA_RUNTIME_API") != "" {
-		lambda.Start(lambdaHandler(h, scheduledSender(w), log, os.Stdout))
+		lambda.Start(lambdaHandler(h, scheduledSender(w), executor(w), log, os.Stdout))
 		return nil
 	}
 	if cfg.Listen == "" {

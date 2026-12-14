@@ -33,8 +33,8 @@ const legacyWait = StateRetryAfter * time.Second
 // may have gone out (a provider timeout after dispatch, or a sent copy that did
 // not match): the owner checks Sent and nothing is ever retried. retrying means
 // an early refusal (the hourly cap, a temporary send block) left the request
-// unclaimed, so the same approval can still be sent. waiting_for_enable is
-// reserved for the send-on-approval phase. would_send is terminal: live sending
+// unclaimed, so the same approval can still be sent. waiting_for_enable means the send is approved
+// but sending is still off for its account until an open enable is approved. would_send is terminal: live sending
 // is switched off (email.send.live is false), so the approval was consumed and
 // nothing was sent.
 const (
@@ -92,6 +92,9 @@ func execution(req store.Request, now time.Time) string {
 			if lapsed {
 				return ExecExpired
 			}
+			if req.OutcomeReason == store.ReasonWaitingForEnable {
+				return ExecWaitingForEnable
+			}
 			return ExecRetrying
 		}
 		return ExecFailed
@@ -116,7 +119,8 @@ type batchCounts struct{ sent, dryRun, notSent int }
 // parent's. Order matters:
 //
 //  1. a child that can still change (sending, retrying, waiting) keeps the
-//     batch going: waiting_for_agent if every child waits, else sending. This
+//     batch going: waiting_for_agent (or waiting_for_enable) if every child waits
+//     that way, else sending. This
 //     comes first so polling never stops while a child can still move;
 //  2. otherwise all children are final: any uncertain is uncertain (a message
 //     may have gone out, whatever else happened);
@@ -141,7 +145,9 @@ func batchExecution(children []string) (string, batchCounts) {
 		return ExecSending, n
 	case has[ExecWaitingForAgent] && len(has) == 1:
 		return ExecWaitingForAgent, n
-	case has[ExecWaitingForAgent]:
+	case has[ExecWaitingForEnable] && len(has) == 1:
+		return ExecWaitingForEnable, n
+	case has[ExecWaitingForAgent] || has[ExecWaitingForEnable]:
 		return ExecSending, n
 	case has[ExecUncertain]:
 		return ExecUncertain, n

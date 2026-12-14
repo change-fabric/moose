@@ -35,7 +35,7 @@ const WatchIntervalSeconds = 5
 
 // WatchNote tells the agent how to learn of the owner's decision when it has
 // no shell: ask the owner to say done after approving, then call statusTool.
-// The page the owner approves on says "Approved. Say 'done' in your chat" and
+// The page the owner approves on says the send goes out on its own, and
 // follows what happens next. A client with a shell can also poll watch_url
 // every few seconds until state is not pending.
 func WatchNote(statusTool string) string {

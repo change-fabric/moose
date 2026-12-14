@@ -51,9 +51,10 @@ test("@smtpimap an approved mail from the SMTP account lands in the recipient's 
   await expect.poll(inbox).toEqual([{ from: "alice@qa.test", subject }]);
 });
 
-// After the owner approves a send on its own page, the page says to tell the
-// chat and then follows the send on its own: sent, or failed, with no reload.
-test("approved page shows execution state", async ({ page, stack, request }) => {
+// After the owner approves a send on its own page, the send goes out without
+// the chat and the page follows it on its own: sending, then sent, or failed, with
+// no reload.
+test("approved page shows sending then sent", async ({ page, stack, request }) => {
   test.setTimeout(60_000);
   await stack.signIn();
   const mail = async (subject: string) => {
@@ -69,8 +70,8 @@ test("approved page shows execution state", async ({ page, stack, request }) => 
   await stack.decide(ok, "approve");
   await page.goto(`/approve/r/${ok}`);
   await expect(page.getByRole("heading", { name: "Approved" })).toBeVisible();
-  await expect(page.getByText("Approved. Say 'done' in your chat.")).toBeVisible();
-  await expect(page.locator("#execution")).toContainText("Say 'done'");
+  await expect(page.getByText("Approved. It sends on its own; you do not need to return to your chat.")).toBeVisible();
+  await expect(page.locator("#execution")).toContainText("Sending now");
   await stack.outcome(ok, "executing");
   await expect(page.locator("#execution")).toHaveText("Sending...", wait);
   await stack.outcome(ok, "sent", { seq: 2 });
@@ -79,7 +80,7 @@ test("approved page shows execution state", async ({ page, stack, request }) => 
   const bad = await mail("Execution failed");
   await stack.decide(bad, "approve");
   await page.goto(`/approve/r/${bad}`);
-  await expect(page.locator("#execution")).toContainText("Say 'done'");
+  await expect(page.locator("#execution")).toContainText("Sending now");
   await stack.outcome(bad, "failed", { seq: 1 });
   await expect(page.locator("#execution")).toContainText("The send failed", wait);
 });
@@ -102,7 +103,7 @@ test("execution tracker survives a state error and reports uncertain", async ({ 
   });
   await page.goto(`/approve/r/${id}`);
   await expect.poll(() => failures, { timeout: 20_000 }).toBeGreaterThan(1);
-  await expect(page.locator("#execution")).toContainText("Say 'done'");
+  await expect(page.locator("#execution")).toContainText("Sending now");
 
   await stack.outcome(id, "executing");
   await expect(page.locator("#execution")).toHaveText("Sending...", { timeout: 20_000 });
@@ -127,7 +128,7 @@ test("execution tracker stops on a dry run", async ({ page, stack, request }) =>
     return route.continue();
   });
   await page.goto(`/approve/r/${id}`);
-  await expect(page.locator("#execution")).toContainText("Say 'done'");
+  await expect(page.locator("#execution")).toContainText("Sending now");
   await stack.outcome(id, "would_send", { seq: 1 });
   await expect(page.locator("#execution")).toContainText("dry-run mode", { timeout: 20_000 });
   const seen = polls;
@@ -151,7 +152,7 @@ test("execution tracker stops when the approval expired", async ({ page, stack, 
     return route.continue();
   });
   await page.goto(`/approve/r/${id}`);
-  await expect(page.locator("#execution")).toContainText("Say 'done'");
+  await expect(page.locator("#execution")).toContainText("Sending now");
   await stack.outcome(id, "expired", { seq: 0 });
   await expect(page.locator("#execution")).toContainText("approval expired", { timeout: 20_000 });
   await expect(page.locator("#execution")).toContainText("request the send again");

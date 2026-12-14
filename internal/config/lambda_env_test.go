@@ -72,6 +72,7 @@ func TestApproverLambdaConfigAcceptsTheEnvironmentTerraformSets(t *testing.T) {
 		"MOOSE_APPROVER_KMS_KEY_ID":       "arn:aws:kms:us-east-1:111122223333:key/seal",
 		"MOOSE_APPROVER_HMAC_SECRET_ARN":  "arn:aws:secretsmanager:us-east-1:111122223333:secret:h",
 		"MOOSE_APPROVER_REVOCATION_TABLE": "moose-email-prod",
+		"MOOSE_APPROVER_EMAIL_FUNCTION":   "moose-email-prod",
 	}))
 	if err != nil {
 		t.Fatal(err)

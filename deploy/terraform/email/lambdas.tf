@@ -37,6 +37,27 @@ data "aws_iam_policy_document" "email" {
       aws_secretsmanager_secret.service_hmac.arn,
     ]
   }
+
+  # An approval event (send on approval) that fails after Lambda's retries is
+  # parked here, and the approval_events_dead_letters alarm watches the queue.
+  statement {
+    sid       = "DeadLetter"
+    actions   = ["sqs:SendMessage"]
+    resources = [aws_sqs_queue.approval_events_dlq.arn]
+  }
+}
+
+# Send on approval: the approver invokes moose-email asynchronously with the
+# request id once an approval is committed. An event that still fails after
+# Lambda's retries lands here; the sweeper (every minute) is the backstop that
+# sends the approval anyway, so a dead letter is a bug to look at, not a lost
+# send. moose-email has no Lambda-level async config of its own: with
+# microsoft_enabled the staged-sweep config (no retries) applies to it, and the
+# function-level dead-letter queue works either way.
+resource "aws_sqs_queue" "approval_events_dlq" {
+  name                      = "${local.email_name}-approval-events-dlq"
+  message_retention_seconds = 1209600
+  sqs_managed_sse_enabled   = true
 }
 
 module "email" {
@@ -47,6 +68,9 @@ module "email" {
   policy_json       = data.aws_iam_policy_document.email.json
   api_execution_arn = aws_apigatewayv2_api.this.execution_arn
   memory_size       = 512
+
+  dead_letter_enabled    = true
+  dead_letter_target_arn = aws_sqs_queue.approval_events_dlq.arn
 
   # MOOSE_MICROSOFT_OAUTH_SECRET_ARN is the name internal/config reads. Setting
   # it does not enable Microsoft: email.microsoft.enabled in the bundled
@@ -189,6 +213,15 @@ data "aws_iam_policy_document" "approver" {
     actions   = ["secretsmanager:GetSecretValue"]
     resources = [aws_secretsmanager_secret.service_hmac.arn]
   }
+
+  # Send on approval: once an approval is committed the approver invokes
+  # moose-email (an event carrying only the request id). That function and no
+  # other.
+  statement {
+    sid       = "InvokeEmail"
+    actions   = ["lambda:InvokeFunction"]
+    resources = [module.email.function_arn]
+  }
 }
 
 module "approver" {
@@ -210,6 +243,7 @@ module "approver" {
     MOOSE_APPROVER_KMS_KEY_ID       = aws_kms_key.preview.arn
     MOOSE_APPROVER_HMAC_SECRET_ARN  = aws_secretsmanager_secret.service_hmac.arn
     MOOSE_APPROVER_REVOCATION_TABLE = aws_dynamodb_table.email.name
+    MOOSE_APPROVER_EMAIL_FUNCTION   = module.email.function_name
   }
 }
 

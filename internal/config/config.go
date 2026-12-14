@@ -252,6 +252,11 @@ type Approver struct {
 	// approver reads workspace-session revocation rows from it directly
 	// instead of asking moose-email over HTTPS. Required in prod.
 	RevocationTable string `yaml:"-"`
+	// EmailFunction names the moose-email Lambda function. When set, the
+	// approver invokes it (an asynchronous event carrying only the request id)
+	// after committing the approval of a send or an enable, so it runs without
+	// the agent. Unset, the approval sweeper is the only trigger.
+	EmailFunction string `yaml:"-"`
 	// DevKey (base64, 32 bytes) stands in for the symmetric KMS key in dev.
 	DevKey string `yaml:"-"`
 	// DevSigningKey is a PEM EC private key standing in for the KMS signing key
@@ -431,6 +436,7 @@ func applyEnv(cfg *Config, getenv func(string) string) error {
 		set(&cfg.Approver.HMACSecretARN, "MOOSE_APPROVER_HMAC_SECRET_ARN")
 		set(&cfg.Approver.HMACSecret, "MOOSE_APPROVER_HMAC_SECRET")
 		set(&cfg.Approver.RevocationTable, "MOOSE_APPROVER_REVOCATION_TABLE")
+		set(&cfg.Approver.EmailFunction, "MOOSE_APPROVER_EMAIL_FUNCTION")
 		set(&cfg.Approver.DevKey, "MOOSE_APPROVER_DEV_KEY")
 		set(&cfg.Approver.DevSigningKey, "MOOSE_APPROVER_DEV_SIGNING_KEY")
 	}

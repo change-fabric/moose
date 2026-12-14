@@ -1070,17 +1070,18 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		mk("trust", "k2", store.KindContactTrustBatch)
 		mk("send", "k3", store.KindAccountSendEnable)
 		mk("mail", "k4", store.KindEmailSend)
+		mk("dash", "k5", store.KindDashboardSession)         // not a swept kind
 		mk("inv-again", "k1", store.KindAccountInviteEnable) // same key: the stored one, no second marker
 		ids, err := s.ListApprovalSweep(ctx)
 		must(t, err)
-		if strings.Join(ids, ",") != "inv,trust" {
-			t.Fatalf("ListApprovalSweep = %v, want inv,trust (only the swept kinds, once each)", ids)
+		if strings.Join(ids, ",") != "inv,mail,send,trust" {
+			t.Fatalf("ListApprovalSweep = %v, want inv,mail,send,trust (only the swept kinds, once each)", ids)
 		}
 		must(t, s.DropApprovalSweep(ctx, "inv"))
 		must(t, s.DropApprovalSweep(ctx, "inv"))     // already gone: not an error
 		must(t, s.DropApprovalSweep(ctx, "missing")) // never marked: not an error
-		if ids, _ = s.ListApprovalSweep(ctx); strings.Join(ids, ",") != "trust" {
-			t.Fatalf("after drop = %v, want trust", ids)
+		if ids, _ = s.ListApprovalSweep(ctx); strings.Join(ids, ",") != "mail,send,trust" {
+			t.Fatalf("after drop = %v, want mail,send,trust", ids)
 		}
 		if _, err := s.GetApproval(ctx, "inv"); err != nil {
 			t.Fatalf("dropping the marker touched the approval: %v", err)
@@ -1289,6 +1290,67 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		}
 		if _, err := s.AdvanceSend(ctx, "nope", store.SendClaimed, store.SendDispatching, "", now); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("missing row err = %v", err)
+		}
+	})
+
+	t.Run("LeaseSendIsConditionalAndDispatchWritesItsMarker", func(t *testing.T) {
+		s := newStore(t)
+		must(t, s.ClaimSend(ctx, claim("r1", "acc_1", now), 5))
+		ttl := 2 * time.Minute
+		row, err := s.LeaseSend(ctx, "r1", "w_a", ttl, now)
+		must(t, err)
+		if row.LeaseOwner != "w_a" || !row.LeaseExpires.Equal(now.Add(ttl)) || row.State != store.SendClaimed {
+			t.Fatalf("row = %+v", row)
+		}
+		// A live lease is never stolen; its owner may renew it.
+		if _, err := s.LeaseSend(ctx, "r1", "w_b", ttl, now.Add(ttl-time.Second)); !errors.Is(err, store.ErrLeaseHeld) {
+			t.Fatalf("live lease taken by another: %v, want ErrLeaseHeld", err)
+		}
+		_, err = s.LeaseSend(ctx, "r1", "w_a", ttl, now.Add(time.Minute))
+		must(t, err)
+		// An expired one is taken over.
+		row, err = s.LeaseSend(ctx, "r1", "w_b", ttl, now.Add(time.Minute+ttl))
+		must(t, err)
+		if row.LeaseOwner != "w_b" {
+			t.Fatalf("expired lease not taken over: %+v", row)
+		}
+		// Dispatching writes the dispatch_started marker in the same write.
+		disp, err := s.AdvanceSend(ctx, "r1", store.SendClaimed, store.SendDispatching, "", now.Add(time.Hour))
+		must(t, err)
+		if disp.DispatchStarted.IsZero() || disp.Seq != row.Seq+1 {
+			t.Fatalf("dispatching row = %+v, want DispatchStarted set", disp)
+		}
+		// Only a claimed row is leased.
+		if _, err := s.LeaseSend(ctx, "r1", "w_c", ttl, now.Add(2*time.Hour)); !errors.Is(err, store.ErrConflict) {
+			t.Fatalf("lease on a dispatching row: %v, want ErrConflict", err)
+		}
+		if _, err := s.LeaseSend(ctx, "nope", "w_a", ttl, now); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("lease on a missing row: %v", err)
+		}
+	})
+
+	t.Run("OneLeaseWinsARace", func(t *testing.T) {
+		s := newStore(t)
+		must(t, s.ClaimSend(ctx, claim("r1", "acc_1", now), 5))
+		var won, held atomic.Int32
+		var wg sync.WaitGroup
+		for i := 0; i < 8; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				switch _, err := s.LeaseSend(ctx, "r1", fmt.Sprintf("w_%d", i), time.Minute, now); {
+				case err == nil:
+					won.Add(1)
+				case errors.Is(err, store.ErrLeaseHeld):
+					held.Add(1)
+				default:
+					t.Errorf("lease: %v", err)
+				}
+			}()
+		}
+		wg.Wait()
+		if won.Load() != 1 || held.Load() != 7 {
+			t.Fatalf("won %d, held %d, want 1 and 7", won.Load(), held.Load())
 		}
 	})
 

@@ -66,7 +66,7 @@ func TestLambdaServesMCPAndRESTEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	mounts := append([]mount{{connect.Prefix, w.connect.Handler()}}, oauthMounts(w.oauth)...)
-	h := lambdaHandler(newHandlerAuth("t", w.oauth.Protect, registerTools(w, cfg), mounts...), nil, quietLog(), io.Discard)
+	h := lambdaHandler(newHandlerAuth("t", w.oauth.Protect, registerTools(w, cfg), mounts...), nil, nil, quietLog(), io.Discard)
 
 	call := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"email_list_accounts","arguments":{}}}`
 	res := invoke(t, h, gwEvent("POST", "/email/mcp", "tok-pat", call))

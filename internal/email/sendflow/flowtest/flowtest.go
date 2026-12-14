@@ -51,6 +51,9 @@ type Approver struct {
 	Creates int
 	// ConsumeCalls counts consume calls.
 	ConsumeCalls int
+	// OnConsume, when set, runs after each consume call returns, so a test can
+	// change the world between the consume and the provider call.
+	OnConsume func()
 }
 
 // New returns a fake with a fresh signing key.
@@ -156,7 +159,15 @@ func (a *Approver) Status(_ context.Context, id string) (api.StatusResponse, err
 
 // Consume implements sendflow.Approver with the approver's claimant rule: the
 // same claimant may consume again, another claimant gets ErrAlreadyConsumed.
-func (a *Approver) Consume(_ context.Context, id, claimant string) (api.StatusResponse, error) {
+func (a *Approver) Consume(ctx context.Context, id, claimant string) (api.StatusResponse, error) {
+	out, err := a.consume(id, claimant)
+	if a.OnConsume != nil {
+		a.OnConsume()
+	}
+	return out, err
+}
+
+func (a *Approver) consume(id, claimant string) (api.StatusResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.ConsumeCalls++

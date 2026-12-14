@@ -412,8 +412,16 @@ func (s *Store) ApplyOutcome(ctx context.Context, id string, rep OutcomeReport, 
 
 // RetryableRefusal reports whether an early (sequence 0) failed reason is one
 // that clears on its own: nothing was claimed and the same approval can still
-// be sent. The approver pages read the same two reasons.
-func RetryableRefusal(reason string) bool { return reason == "rate_limited" || reason == "blocked" }
+// be sent. The approver pages read the same reasons.
+func RetryableRefusal(reason string) bool {
+	return reason == "rate_limited" || reason == "blocked" || reason == ReasonWaitingForEnable
+}
+
+// ReasonWaitingForEnable is the early failed reason moose-email reports for an
+// approved send whose account is still send-off while an enable is open. The
+// page shows it as waiting_for_enable; it equals sendflow.ReasonWaitingForEnable
+// (a test holds them together).
+const ReasonWaitingForEnable = "waiting_for_enable"
 
 func addsTrust(r Request, rep OutcomeReport) bool {
 	return rep.State == OutcomeSent && len(rep.Trust) > 0 && len(r.TrustResults) == 0 && rep.Seq > r.OutcomeSeq

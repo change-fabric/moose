@@ -224,6 +224,43 @@ can no longer verify (it lapsed after 15 minutes) closes the request as expired,
 counts `ApprovalsSweepFailed` and fires the `approvals-sweep-failed` alarm; History
 shows the request as expired, not approved.
 
-Attachments live about an hour and the sweeper runs every 5 minutes, well inside
-the 15-minute receipt lifetime.
+Send on approval. An approved send, send batch or send enable runs without the
+agent. The approver commits the approval first, then invokes moose-email
+asynchronously with an event that carries only the request id
+(`internal/approvalevent`; the approver role holds `lambda:InvokeFunction` on
+moose-email and nothing else). One order-independent executor,
+`sendflow.Service.Execute`, handles the event, the sweeper and
+`email_send_status` alike, keyed by request id:
+
+- A send applies the account's approved enable first; with the enable still
+  unapproved it stays pending and the page reads `waiting_for_enable`. An enable
+  applies, then runs every approved send of the account that waited for it.
+- The ledger row is claimed with a lease (`lease_owner`, `lease_expires` two
+  minutes out). A live lease is never taken over. The row moves to `dispatching`
+  just before the provider call and that write sets `dispatch_started`.
+- A worker that dies before `dispatch_started` leaves a stale lease, and the next
+  executor retries the send once. A worker that dies after it leaves a row that
+  becomes `unknown`: it is never resent, and the existing Sent-folder check
+  resolves it (`ResolveUnknown`, above).
+- A claimed send stopped by a block never goes out late. Sending switched off
+  for the account ends it unsent at once. The kill switch or a reconnect holds
+  it for at most 15 minutes from the claim (the receipt lifetime), after which
+  it ends unsent too. Account, kill switch and send flag are read again right
+  before the provider call.
+- Each enable request is judged on its own: an older enable whose receipt
+  lapsed reports `receipt_invalid` for itself and does not stop a newer one.
+  Disable cancels an enable even mid-apply: the request is marked consumed by
+  a conditional write before sending is turned on.
+- Execution states on the approval page: `sending`, `sent`, `failed`,
+  `retrying`, `waiting_for_enable`, `uncertain`, `would_send`.
+
+The sweeper is the backstop: it runs every minute, finds approved sends and
+enables by their marker, and invokes moose-email with the same event
+(`lambda:InvokeFunction` on moose-email is its one added grant). An event that
+still fails after Lambda's retries goes to the `approval-events-dlq` queue and
+fires `approval-events-dead-letters`; the sweeper still sends the approval, so
+that alarm means "find out why the events fail", not "a send was lost".
+
+The sweeper runs every minute and an approval's receipt lives 15 minutes, so an
+approved send whose event was lost goes out well inside the receipt lifetime.
 Teardown: set `deletion_protection = false` and apply before destroying.

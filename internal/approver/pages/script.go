@@ -119,7 +119,7 @@ const script = `
   var ex = $("execution");
   if (ex && ex.dataset.poll) {
     var words = {
-      waiting_for_agent: "Waiting for your chat. Say 'done' there.",
+      waiting_for_agent: "Approved. Sending now...",
       waiting_for_enable: "Waiting for sending to be enabled.",
       sending: "Sending...",
       sent: "Sent.",
@@ -128,7 +128,7 @@ const script = `
       would_send: "Sending is in dry-run mode (email.send.live is off), so nothing was sent.",
       expired: "The approval expired before it was sent. Ask Claude to request the send again.",
       partial: "Some messages went out and some did not.",
-      retrying: "Not sent yet. It can still go out: say 'done' in your chat to try again."
+      retrying: "Not sent yet. It will be tried again shortly."
     };
     // Keep this list equal to ExecTerminal in state.go (a test holds them to it).
     var terminal = { sent: 1, failed: 1, uncertain: 1, would_send: 1, expired: 1, partial: 1 };

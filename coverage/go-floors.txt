@@ -7,8 +7,8 @@
 # margin: inviteflow 3.0
 # margin: cli 1.5
 github.com/change-fabric/moose/cmd/moose 0.0
-github.com/change-fabric/moose/cmd/moose-approver 51.6
-github.com/change-fabric/moose/cmd/moose-attach-sweeper 46.0
+github.com/change-fabric/moose/cmd/moose-approver 53.9
+github.com/change-fabric/moose/cmd/moose-attach-sweeper 51.8
 github.com/change-fabric/moose/cmd/moose-calendar 53.7
 github.com/change-fabric/moose/cmd/moose-drive 0.0
 github.com/change-fabric/moose/cmd/moose-drive-lambda 4.1
@@ -24,10 +24,11 @@ github.com/change-fabric/moose/internal/accounts/fanout 14.6
 github.com/change-fabric/moose/internal/accounts/oauthwire 0.0
 github.com/change-fabric/moose/internal/accounts/palette 93.3
 github.com/change-fabric/moose/internal/accounts/scopes 94.8
-github.com/change-fabric/moose/internal/accounts/store 19.6
+github.com/change-fabric/moose/internal/accounts/store 26.2
 github.com/change-fabric/moose/internal/accounts/store/dynamo 86.2
 github.com/change-fabric/moose/internal/accounts/store/sqlite 81.9
-github.com/change-fabric/moose/internal/approvalsweep 76.3
+github.com/change-fabric/moose/internal/approvalevent 100.0
+github.com/change-fabric/moose/internal/approvalsweep 77.6
 github.com/change-fabric/moose/internal/approver/api 37.8
 github.com/change-fabric/moose/internal/approver/pages 47.8
 github.com/change-fabric/moose/internal/approver/receipt 80.9
@@ -60,7 +61,7 @@ github.com/change-fabric/moose/internal/email/graph 89.1
 github.com/change-fabric/moose/internal/email/mailmsg 82.7
 github.com/change-fabric/moose/internal/email/outbox 81.3
 github.com/change-fabric/moose/internal/email/provider 85.7
-github.com/change-fabric/moose/internal/email/sendflow 79.4
+github.com/change-fabric/moose/internal/email/sendflow 81.0
 github.com/change-fabric/moose/internal/email/smtpimap 86.0
 github.com/change-fabric/moose/internal/email/tools 88.4
 github.com/change-fabric/moose/internal/graphapi 89.1

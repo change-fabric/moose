@@ -1,6 +1,6 @@
 // Command moose-attach-sweeper deletes email attachment objects older than one
 // hour from the private attachments bucket. It runs as an AWS Lambda on an
-// EventBridge schedule (every 15 minutes); outside Lambda it sweeps once and
+// EventBridge schedule (every minute); outside Lambda it sweeps once and
 // exits, which suits a manual run.
 //
 // Each run logs one CloudWatch Embedded Metric Format line, so the age of the
@@ -15,6 +15,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/change-fabric/moose/internal/approvalevent"
 	"github.com/change-fabric/moose/internal/approvalsweep"
 	"github.com/change-fabric/moose/internal/calendar/inviteflow"
 	"log/slog"
@@ -25,6 +26,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	lambdasvc "github.com/aws/aws-sdk-go-v2/service/lambda"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
 
@@ -241,12 +243,24 @@ func openApprovalSweeper(svc *service, err error, log *slog.Logger) (approvalSwe
 	if rpID == "" || key == "" {
 		return nil, errors.New("the approval step needs MOOSE_EMAIL_RP_ID and MOOSE_EMAIL_RECEIPT_PUBLIC_KEY together")
 	}
-	return newApprovalSweeper(svc.store, svc.approver, []byte(key), rpID, log), nil
+	sw := newApprovalSweeper(svc.store, svc.approver, []byte(key), rpID, log)
+	// With the moose-email function named, the same step runs approved sends and
+	// enables the approver's event did not carry out (the backstop of send on
+	// approval). The executor runs in moose-email, which holds the mailbox
+	// credentials; this role only gains lambda:InvokeFunction on it.
+	if fn := os.Getenv("MOOSE_EMAIL_FUNCTION"); fn != "" {
+		cfg, err := awsconfig.LoadDefaultConfig(context.Background())
+		if err != nil {
+			return nil, fmt.Errorf("aws config: %w", err)
+		}
+		sw.WithExecutor(approvalevent.Invoker{API: lambdasvc.NewFromConfig(cfg), Function: fn, Log: log})
+	}
+	return sw, nil
 }
 
 // newApprovalSweeper wires the invite and contact services the agent's calls
 // use, over st and the approver alone: no provider, no sealer.
-func newApprovalSweeper(st store.Store, ap inviteflow.Approver, receiptKey []byte, rpID string, log *slog.Logger) approvalSweeper {
+func newApprovalSweeper(st store.Store, ap inviteflow.Approver, receiptKey []byte, rpID string, log *slog.Logger) *approvalsweep.Sweeper {
 	return approvalsweep.New(st,
 		&inviteflow.Service{Store: st, Approver: ap, ReceiptKey: receiptKey, RPID: rpID, Log: log},
 		&sendflow.Service{Store: st, Approver: ap, ReceiptKey: receiptKey, RPID: rpID, Log: log},
@@ -260,7 +274,7 @@ func runApprovals(ctx context.Context, log *slog.Logger, sw approvalSweeper) err
 	}
 	rep, err := sw.Sweep(ctx)
 	log.Info(name+" swept approvals", "examined", rep.Examined, "applied", rep.Applied, "settled", rep.Settled,
-		"waiting", rep.Waiting, "failed", rep.Failed, "errors", rep.Errors)
+		"waiting", rep.Waiting, "executed", rep.Executed, "failed", rep.Failed, "errors", rep.Errors)
 	// One EMF line per run: ApprovalsSweepFailed counts approvals closed
 	// because their receipt could never verify, which the
 	// approvals_sweep_failed alarm watches.

@@ -96,6 +96,11 @@ func (s *Service) Disable(ctx context.Context, a store.Account) error {
 // its receipt verifies, turns sending on: verify, claim locally with a
 // conditional write, consume (idempotent), set send_enabled. A claim that was
 // interrupted resumes. It returns the account as it now stands.
+//
+// Each request is judged on its own: one whose receipt lapsed or whose apply
+// failed does not stop a later request of the same account from applying. The
+// error is returned only when no request applied, and it is the first
+// request's failure.
 func (s *Service) ApplyEnable(ctx context.Context, a store.Account) (store.Account, bool, error) {
 	if a.SendEnabled {
 		return a, false, nil
@@ -104,39 +109,53 @@ func (s *Service) ApplyEnable(ctx context.Context, a store.Account) (store.Accou
 	if err != nil {
 		return a, false, errf(CodeInternal, "could not look up enable requests")
 	}
+	var first error
 	for _, ap := range aps {
-		if ap.Owner != a.Owner {
-			continue
+		fresh, applied, err := s.applyEnableRequest(ctx, a, ap)
+		if applied {
+			return fresh, true, nil
 		}
-		switch ap.Status {
-		case store.ApprovalPending:
-			st, err := s.Approver.Status(ctx, ap.ID)
-			if err != nil {
-				return a, false, errf(CodeApprover, "the approval service could not be reached; nothing was changed")
-			}
-			switch st.Status {
-			case "denied", "expired":
-				s.closeRequest(ctx, ap, st.Status)
-				continue
-			case "approved":
-			default:
-				continue // still pending, or consumed elsewhere
-			}
-			if err := s.verifyEnable(ap, a, st); err != nil {
-				s.logf("enable receipt rejected", "request", ap.ID, "err", err.Error())
-				return a, false, errf(CodeReceipt, "the approval's receipt did not verify against the stored request; sending stays off")
-			}
-			if _, err := s.Store.TransitionApproval(ctx, ap.ID, []string{store.ApprovalPending}, store.ApprovalApproved, false); err != nil && !errors.Is(err, store.ErrInvalidTransition) {
-				return a, false, errf(CodeInternal, "could not claim the approval")
-			}
-		case store.ApprovalApproved:
-			// Claimed by an earlier call that did not finish: resume.
-		default:
-			continue
+		if err != nil && first == nil {
+			first = err
 		}
-		return s.finishEnable(ctx, ap, a)
 	}
-	return a, false, nil
+	return a, false, first
+}
+
+// applyEnableRequest applies the one enable request ap for a. Not approved
+// yet, closed, or for another owner is (a, false, nil); every error it returns
+// is about ap itself.
+func (s *Service) applyEnableRequest(ctx context.Context, a store.Account, ap store.Approval) (store.Account, bool, error) {
+	if ap.Owner != a.Owner || ap.AccountID != a.ID || ap.Kind != store.KindAccountSendEnable {
+		return a, false, nil
+	}
+	switch ap.Status {
+	case store.ApprovalPending:
+		st, err := s.Approver.Status(ctx, ap.ID)
+		if err != nil {
+			return a, false, errf(CodeApprover, "the approval service could not be reached; nothing was changed")
+		}
+		switch st.Status {
+		case "denied", "expired":
+			s.closeRequest(ctx, ap, st.Status)
+			return a, false, nil
+		case "approved":
+		default:
+			return a, false, nil // still pending, or consumed elsewhere
+		}
+		if err := s.verifyEnable(ap, a, st); err != nil {
+			s.logf("enable receipt rejected", "request", ap.ID, "err", err.Error())
+			return a, false, errf(CodeReceipt, "the approval's receipt did not verify against the stored request; sending stays off")
+		}
+		if _, err := s.Store.TransitionApproval(ctx, ap.ID, []string{store.ApprovalPending}, store.ApprovalApproved, false); err != nil && !errors.Is(err, store.ErrInvalidTransition) {
+			return a, false, errf(CodeInternal, "could not claim the approval")
+		}
+	case store.ApprovalApproved:
+		// Claimed by an earlier call that did not finish: resume.
+	default:
+		return a, false, nil
+	}
+	return s.finishEnable(ctx, ap, a)
 }
 
 func (s *Service) finishEnable(ctx context.Context, ap store.Approval, a store.Account) (store.Account, bool, error) {
@@ -154,13 +173,27 @@ func (s *Service) finishEnable(ctx context.Context, ap store.Approval, a store.A
 	if fresh.Status != store.StatusOK {
 		return a, false, errf(CodeAccountNotReady, "%s is %s; reconnect it, then request the enable again", fresh.Address, fresh.Status)
 	}
+	// Mark the request consumed before sending is turned on, by a conditional
+	// write: a Disable that ran since the claim cancelled the request (denied),
+	// and then this applier must not turn sending back on. Only the applier
+	// whose write moved the request sets the flag, so a slow second applier
+	// cannot undo a Disable that came after the first one finished. A crash
+	// between the two writes leaves sending off, the safe side; the owner asks
+	// again.
+	if _, err := s.Store.TransitionApproval(ctx, ap.ID, []string{store.ApprovalApproved, store.ApprovalPending}, store.ApprovalConsumed, false); err != nil {
+		if !errors.Is(err, store.ErrInvalidTransition) {
+			return a, false, errf(CodeInternal, "could not mark the enable request consumed")
+		}
+		cur, gerr := s.Store.GetAccount(ctx, a.Owner, a.ID)
+		if gerr != nil {
+			return a, false, errf(CodeInternal, "could not read the account")
+		}
+		return cur, false, nil // another applier won, or a Disable cancelled it
+	}
 	if err := s.Store.UpdateAccount(ctx, fresh.Owner, fresh.ID, store.AccountPatch{SendEnabled: store.Ptr(true)}); err != nil {
 		return a, false, errf(CodeInternal, "could not enable sending")
 	}
 	fresh.SendEnabled = true
-	if _, err := s.Store.TransitionApproval(ctx, ap.ID, []string{store.ApprovalApproved, store.ApprovalPending}, store.ApprovalConsumed, false); err != nil {
-		s.logf("mark enable consumed", "err", err.Error())
-	}
 	// Two appliers can both finish (the consume is idempotent for one
 	// claimant), so the audit is keyed on the approval to log it once.
 	ev := store.AuditEvent{At: s.now(), Owner: fresh.Owner, RequestID: ap.ID, AccountID: fresh.ID, Tool: "email_account_enable_send", ApprovalID: ap.ID, Detail: "enabled"}
@@ -191,3 +224,8 @@ func (s *Service) verifyEnable(ap store.Approval, a store.Account, st api.Status
 		RequestID: ap.ID, Kind: api.KindAccountSendEnable, PayloadSHA256: ap.PayloadSHA256, RPID: s.RPID, Now: s.now(),
 	})
 }
+
+// ReasonWaitingForEnable is the early outcome reason of an approved send whose
+// account is still send-off while an enable approval is open. The approver
+// shows it as waiting_for_enable and keeps following the request.
+const ReasonWaitingForEnable = "waiting_for_enable"

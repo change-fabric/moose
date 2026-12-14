@@ -729,7 +729,11 @@ func (s *impl) CreateApproval(ctx context.Context, a Approval, now time.Time) (A
 // SweptKind reports whether the sweeper applies approvals of kind without the
 // agent: their create also writes a sweep marker row.
 func SweptKind(kind string) bool {
-	return kind == KindAccountInviteEnable || kind == KindContactTrustBatch
+	switch kind {
+	case KindAccountInviteEnable, KindContactTrustBatch, KindEmailSend, KindEmailSendBatch, KindAccountSendEnable:
+		return true
+	}
+	return false
 }
 
 // approvalSweepIndex is the secondary-index key of every sweep marker, so the
@@ -881,11 +885,27 @@ func (s *impl) AdvanceSend(ctx context.Context, requestID, from, to, providerMes
 		r.State, r.Updated = to, now.UTC()
 		r.Seq++
 		markSent(r, from, now)
+		if to == SendDispatching && r.DispatchStarted.IsZero() {
+			r.DispatchStarted = now.UTC()
+		}
 		if providerMessageID != "" {
 			r.ProviderMessageID = providerMessageID
 		}
 		return nil
 	}, func(r SendRow) []Op { return sendOutbox(r, from) }, sendG1)
+}
+
+func (s *impl) LeaseSend(ctx context.Context, requestID, owner string, ttl time.Duration, now time.Time) (SendRow, error) {
+	return modifyIndexed(ctx, s.b, sendPK(requestID), "META", func(r *SendRow) error {
+		if r.State != SendClaimed {
+			return fmt.Errorf("%w: ledger row is %s, not %s", ErrConflict, r.State, SendClaimed)
+		}
+		if r.LeaseOwner != "" && r.LeaseOwner != owner && now.Before(r.LeaseExpires) {
+			return fmt.Errorf("%w: %s", ErrLeaseHeld, requestID)
+		}
+		r.LeaseOwner, r.LeaseExpires, r.Updated = owner, now.UTC().Add(ttl), now.UTC()
+		return nil
+	}, nil, sendG1)
 }
 
 // markSent records owed post-send work in the same write that moves a row

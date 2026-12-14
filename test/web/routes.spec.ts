@@ -62,7 +62,7 @@ test("the standalone approval link approves the exact request with one passkey a
   await expect(page.getByText("dana@gmail.example").first()).toBeVisible();
   const url = page.url();
   await page.locator("#approve").click();
-  await expect(page.getByText("Approved. Say 'done' in your chat.")).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText("Approved. It sends on its own; you do not need to return to your chat.")).toBeVisible({ timeout: 10_000 });
   expect(page.url()).toBe(url);
   await stack.signIn();
   const history = (await (await page.request.get("/approve/queue/api/history")).json()).items as { id: string; status: string }[];
