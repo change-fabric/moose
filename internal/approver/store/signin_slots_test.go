@@ -66,3 +66,71 @@ func TestSignInSlotsHoldUnderConcurrency(t *testing.T) {
 		}
 	})
 }
+
+// A creator whose slot was taken between its read and its write retries on the
+// next free slot; both requests end up holding one.
+func TestSignInSlotTakenBetweenReadAndWriteRetries(t *testing.T) {
+	backends(t, func(t *testing.T, e env) {
+		ctx := context.Background()
+		hook := &beforeTransact{Backend: e.b}
+		hook.hook = func() {
+			if _, ok, err := e.st.CreateSignIn(ctx, signInReq(e, "apr_first", "one"), nil); err != nil || !ok {
+				t.Errorf("the other creator: %v %v", ok, err)
+			}
+		}
+		loser := store.NewWithClock(hook, sealer(t), e.clk.now)
+		got, ok, err := loser.CreateSignIn(ctx, signInReq(e, "apr_second", "one"), nil)
+		if err != nil || !ok || got.ID != "apr_second" {
+			t.Fatalf("the retrying creator: %+v %v %v", got, ok, err)
+		}
+		for _, id := range []string{"apr_first", "apr_second"} {
+			if _, err := e.st.GetRequest(ctx, id); err != nil {
+				t.Errorf("%s: %v", id, err)
+			}
+		}
+		// Both hold a slot of their own: the client has room for 3 more, no more.
+		for i := 2; i < store.MaxOpenSignInsPerClient; i++ {
+			if _, _, err := e.st.CreateSignIn(ctx, signInReq(e, fmt.Sprint("apr_x", i), "one"), nil); err != nil {
+				t.Fatalf("create %d: %v", i, err)
+			}
+		}
+		if _, _, err := e.st.CreateSignIn(ctx, signInReq(e, "apr_over", "one"), nil); !errors.Is(err, store.ErrSignInsFull) {
+			t.Fatalf("past the client cap: %v", err)
+		}
+	})
+}
+
+// Two creators with the same idempotency key: the one that lost the race
+// answers with the winner's request, or refuses a key reused for other bytes.
+func TestCreateRacingOnTheSameKeyReturnsTheWinner(t *testing.T) {
+	backends(t, func(t *testing.T, e env) {
+		ctx := context.Background()
+		now := e.clk.now()
+		hook := &beforeTransact{Backend: e.b}
+		hook.hook = func() {
+			if _, ok, err := e.st.CreateRequest(ctx, mkReq("apr_win", "k", "email-send", now), []byte("x")); err != nil || !ok {
+				t.Errorf("the winner: %v %v", ok, err)
+			}
+		}
+		loser := store.NewWithClock(hook, sealer(t), e.clk.now)
+		same := mkReq("apr_lose", "k", "email-send", now)
+		same.PayloadSHA256 = "sha-apr_win" // the same request, retried
+		got, created, err := loser.CreateRequest(ctx, same, []byte("x"))
+		if err != nil || created || got.ID != "apr_win" {
+			t.Fatalf("the losing creator: %+v created=%v err=%v, want the winner's request", got, created, err)
+		}
+
+		hook = &beforeTransact{Backend: e.b}
+		hook.hook = func() {
+			if _, ok, err := e.st.CreateRequest(ctx, mkReq("apr_win2", "k2", "email-send", now), []byte("x")); err != nil || !ok {
+				t.Errorf("the winner: %v %v", ok, err)
+			}
+		}
+		loser = store.NewWithClock(hook, sealer(t), e.clk.now)
+		other := mkReq("apr_lose2", "k2", "email-send", now)
+		other.PayloadSHA256 = "different"
+		if _, _, err := loser.CreateRequest(ctx, other, []byte("x")); !errors.Is(err, store.ErrIdempotencyReuse) {
+			t.Fatalf("a key reused for other bytes: %v", err)
+		}
+	})
+}

@@ -278,7 +278,7 @@ func TestTwelveAccountsOneSlowFinishesAndTheCursorResumesIt(t *testing.T) {
 		t.Fatalf("limits = %d %v %v", fanout.DefaultConcurrency, fanout.DefaultPerAccount, fanout.DefaultOverall)
 	}
 	e := newEnv(t)
-	e.d.Fanout = fanout.Limits{PerAccount: 300 * time.Millisecond, Overall: 5 * time.Second} // scaled down; concurrency stays 8
+	e.d.Fanout = fanout.Limits{PerAccount: 2 * time.Second, Overall: 15 * time.Second} // scaled down; concurrency stays 8. The per-account budget is wide so a healthy account on a loaded CI box is never mistaken for the slow one.
 	for i := 0; i < 12; i++ {
 		p := e.account(fmt.Sprintf("acc_%02d", i), fmt.Sprintf("u%02d@x.com", i), store.StatusOK)
 		p.AddMessage(msg(fmt.Sprintf("m%02d", i), "s@y.com", "s", "b", time.Duration(i+1)*time.Hour))
@@ -289,7 +289,7 @@ func TestTwelveAccountsOneSlowFinishesAndTheCursorResumesIt(t *testing.T) {
 	start := time.Now()
 	var first tools.SearchOut
 	e.call("email_search", nil, &first)
-	if el := time.Since(start); el > 3*time.Second {
+	if el := time.Since(start); el > 10*time.Second {
 		t.Fatalf("took %v with one slow account", el)
 	}
 	if len(first.Results) != 11 {

@@ -15,6 +15,7 @@ import (
 	"github.com/change-fabric/moose/internal/drive/connectors/fake"
 	"github.com/change-fabric/moose/internal/drive/core"
 	"github.com/change-fabric/moose/internal/server"
+	"github.com/change-fabric/moose/internal/store"
 	"github.com/change-fabric/moose/internal/store/sqlite"
 )
 
@@ -65,7 +66,26 @@ func TestCLIAgainstServer(t *testing.T) {
 	expect(cli.ExitNotFound, "get", "nope")
 	expect(cli.ExitOK, "user", "add", "alice@example.com")
 	expect(cli.ExitOK, "user", "list")
-	expect(cli.ExitOK, "token", "list", "--all")
+	// The last-used stamp lands asynchronously, so settle it and add a token
+	// that was never used: the listing then holds both shapes every run.
+	a.Wait()
+	if err := st.CreateToken(ctx, store.Token{ID: "tok_idle", Owner: "me@example.com", Name: "idle", Hash: []byte("idle"), Created: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	out := expect(cli.ExitOK, "token", "list", "--all")
+	var idle, used bool
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n")[1:] {
+		f := strings.Fields(line) // ID OWNER NAME CREATED LAST-USED EXPIRES REVOKED
+		switch {
+		case len(f) == 7 && f[0] == "tok_idle":
+			idle = f[4] == "-"
+		case len(f) == 7 && f[2] == "dev":
+			used = f[4] != "-"
+		}
+	}
+	if !idle || !used {
+		t.Fatalf("token list should show the idle token unused and the dev token used: %s", out)
+	}
 	expect(cli.ExitOK, "audit", "--since", "1h")
 	expect(cli.ExitUsage, "get")
 	expect(cli.ExitUsage, "bogus")
