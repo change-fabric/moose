@@ -194,7 +194,7 @@ func rows(accts []store.Account, approverReady, calendarEnabled bool, reg *Regis
 			// Tool calls mark an account needs_reauth on any auth failure.
 			CanReconnect:      !off && !byForm && needsReconnect(a),
 			CanRefreshConsent: !off && !byForm && !needsReconnect(a),
-			CanEnableSend:     !a.SendEnabled && a.Status == store.StatusOK && approverReady && !a.Caps.ReadOnly && !lacksCompose(a),
+			CanEnableSend:     !a.SendEnabled && a.Status == store.StatusOK && approverReady && !a.Caps.ReadOnly && !lacksCompose(a) && hasMail(a),
 			LastError:         a.LastError,
 			Problem:           problemFor(a.LastError, providerLabel(reg, prov), byForm),
 			Access:            label, AccessTone: accessTone,
@@ -287,7 +287,8 @@ func needsReconnect(a store.Account) bool {
 // lacksCompose reports a Google account whose mail grant does not include
 // gmail.compose, which drafting and sending need.
 func lacksCompose(a store.Account) bool {
-	if accountProvider(a) != ProviderGoogle {
+	if accountProvider(a) != ProviderGoogle || !hasMail(a) {
+		// An account with no mail grant has no send permission to lack.
 		return false
 	}
 	granted := a.Scopes
