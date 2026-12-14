@@ -163,7 +163,11 @@ func (s *session) load() error {
 	if s.loaded {
 		return nil
 	}
-	list, err := s.c.List("", "*", &imap.ListOptions{ReturnSpecialUse: true}).Collect()
+	// Proton Bridge rejects LIST ... RETURN (SPECIAL-USE) with a BAD, so ask for
+	// special-use attributes only from a server that advertises them.
+	caps := s.c.Caps()
+	special := caps.Has(imap.CapSpecialUse) || caps.Has(imap.CapIMAP4rev2)
+	list, err := s.c.List("", "*", &imap.ListOptions{ReturnSpecialUse: special}).Collect()
 	if err != nil {
 		return s.err(err)
 	}
