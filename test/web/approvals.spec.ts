@@ -228,7 +228,9 @@ test("the quick filters show only chosen mailboxes, and a long one stays on one 
   await page.keyboard.press("Escape");
   const pill = quick.getByRole("button", { name: long });
   await expect(pill).toHaveAttribute("aria-pressed", "true");
-  await expect(pill).toHaveAttribute("title", long);
+  // The label is "nickname (address)" when a nickname is known; the title keeps the whole address.
+  expect(await pill.getAttribute("title")).toContain(long);
+  await expect(pill).toHaveAttribute("title", /\(?a\.very\.long\.mailbox\.name[^)]*example\.org\)?$/);
   const box = (await pill.boundingBox())!;
   expect(box.height).toBeLessThanOrEqual(46);
   // Clipped, not wrapped: the text overflows the pill and the overflow is an ellipsis.
