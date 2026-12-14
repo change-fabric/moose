@@ -43,7 +43,11 @@ type Server struct {
 	Roots    *x509.CertPool
 	SMTPPort int
 	IMAPPort int
+	// Fingerprint is the hex SHA-256 of the leaf the servers present, the value
+	// a Credential pins.
+	Fingerprint string
 
+	opts  Options
 	users map[string]string // lower-cased address to password
 	mem   *imapmemserver.Server
 	imapU map[string]*imapmemserver.User
@@ -52,10 +56,24 @@ type Server struct {
 	closers []func()
 }
 
+// Options changes how the servers present themselves. The zero value is what
+// New gives: IMAPS, and a leaf issued by a CA that Roots trusts.
+type Options struct {
+	// IMAPStartTLS serves IMAP in the clear on its port and upgrades on
+	// STARTTLS, as Proton Mail Bridge does, instead of implicit TLS.
+	IMAPStartTLS bool
+	// SelfSigned presents a self-signed leaf that Roots does not trust, so a
+	// connection works only when the leaf is pinned by Fingerprint.
+	SelfSigned bool
+}
+
 // New starts the servers with one mailbox per address in users (address to
 // password). The mailboxes are INBOX, Sent, Drafts and Trash.
-func New(users map[string]string) (*Server, error) {
-	s := &Server{users: map[string]string{}, mem: imapmemserver.New(), imapU: map[string]*imapmemserver.User{}}
+func New(users map[string]string) (*Server, error) { return NewWithOptions(users, Options{}) }
+
+// NewWithOptions is New with Options.
+func NewWithOptions(users map[string]string, opts Options) (*Server, error) {
+	s := &Server{opts: opts, users: map[string]string{}, mem: imapmemserver.New(), imapU: map[string]*imapmemserver.User{}}
 	for a, pw := range users {
 		a = strings.ToLower(a)
 		s.users[a] = pw
@@ -68,24 +86,32 @@ func New(users map[string]string) (*Server, error) {
 		s.mem.AddUser(u)
 		s.imapU[a] = u
 	}
-	cert, pool, err := issue()
+	cert, pool, err := issue(opts.SelfSigned)
 	if err != nil {
 		return nil, err
 	}
 	s.Roots = pool
+	s.Fingerprint = smtpimap.Fingerprint(cert.Certificate[0])
 	tlsCfg := &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
 
-	isrv := imapserver.New(&imapserver.Options{
+	iopts := &imapserver.Options{
 		NewSession: func(*imapserver.Conn) (imapserver.Session, *imapserver.GreetingData, error) {
 			return s.mem.NewSession(), &imapserver.GreetingData{}, nil
 		},
 		Caps:         imap.CapSet{imap.CapIMAP4rev1: {}, imap.CapUIDPlus: {}, imap.CapMove: {}},
 		InsecureAuth: true, Logger: log.New(io.Discard, "", 0),
-	})
-	iln, err := tls.Listen("tcp", "127.0.0.1:0", tlsCfg)
+	}
+	var iln net.Listener
+	if opts.IMAPStartTLS {
+		iopts.TLSConfig = tlsCfg
+		iln, err = net.Listen("tcp", "127.0.0.1:0")
+	} else {
+		iln, err = tls.Listen("tcp", "127.0.0.1:0", tlsCfg)
+	}
 	if err != nil {
 		return nil, err
 	}
+	isrv := imapserver.New(iopts)
 	s.IMAPPort = iln.Addr().(*net.TCPAddr).Port
 	go func() { _ = isrv.Serve(iln) }()
 	s.closers = append(s.closers, func() { _ = isrv.Close() })
@@ -119,7 +145,11 @@ func (s *Server) Close() {
 // Credential is the login for address, as a connect form would post it.
 func (s *Server) Credential(address string) smtpimap.Credential {
 	a := strings.ToLower(address)
-	return smtpimap.Credential{SMTPHost: Host, SMTPPort: s.SMTPPort, IMAPHost: Host, IMAPPort: s.IMAPPort, Username: a, Password: s.users[a]}
+	c := smtpimap.Credential{SMTPHost: Host, SMTPPort: s.SMTPPort, IMAPHost: Host, IMAPPort: s.IMAPPort, Username: a, Password: s.users[a]}
+	if s.opts.IMAPStartTLS {
+		c.IMAPSecurity = smtpimap.SecuritySTARTTLS
+	}
+	return c
 }
 
 // Config is a provider Config for address, trusting the server's certificate.
@@ -228,7 +258,7 @@ func (x *session) Data(r io.Reader) error {
 
 // ---- certificate ----
 
-func issue() (tls.Certificate, *x509.CertPool, error) {
+func issue(selfSigned bool) (tls.Certificate, *x509.CertPool, error) {
 	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return tls.Certificate{}, nil, err
@@ -243,6 +273,8 @@ func issue() (tls.Certificate, *x509.CertPool, error) {
 		return tls.Certificate{}, nil, err
 	}
 	ca, _ := x509.ParseCertificate(caDER)
+	pool := x509.NewCertPool()
+	pool.AddCert(ca)
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return tls.Certificate{}, nil, err
@@ -253,11 +285,13 @@ func issue() (tls.Certificate, *x509.CertPool, error) {
 		NotBefore:   time.Now().Add(-time.Hour), NotAfter: time.Now().Add(48 * time.Hour),
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tpl, ca, &key.PublicKey, caKey)
+	parent, signer := ca, caKey
+	if selfSigned {
+		parent, signer = tpl, key
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tpl, parent, &key.PublicKey, signer)
 	if err != nil {
 		return tls.Certificate{}, nil, err
 	}
-	pool := x509.NewCertPool()
-	pool.AddCert(ca)
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, pool, nil
 }
