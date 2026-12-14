@@ -54,3 +54,17 @@ func TestVerifyChecksBothServersWithoutSending(t *testing.T) {
 		t.Fatalf("verify without STARTTLS = %v, want ErrStartTLSRequired", err)
 	}
 }
+
+func TestVerifyReportsAnUnreachableIMAPServer(t *testing.T) {
+	f := newFixture(t)
+	cfg := f.config()
+	cfg.IMAPPort = 1
+	p, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = p.Verify(context.Background())
+	if err == nil || !strings.HasPrefix(err.Error(), "imap: ") {
+		t.Fatalf("verify with no IMAP server = %v, want an imap: error", err)
+	}
+}
