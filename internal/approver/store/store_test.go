@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1428,6 +1429,129 @@ func TestSweepRecordsALapsedSweptKindAsExpired(t *testing.T) {
 					t.Errorf("outcome %q (%s), want expired (receipt_lapsed)", r.Outcome, r.OutcomeReason)
 				}
 			})
+		})
+	}
+}
+
+// A dry run is a terminal outcome that replaces an early failed report and is
+// never replaced by a lower one.
+func TestOutcomeWouldSendRanksAboveFailed(t *testing.T) {
+	backends(t, func(t *testing.T, e env) {
+		approved(t, e, "apr_dry")
+		if r := report(t, e, "apr_dry", store.OutcomeFailed, 0, false); !r.Applied {
+			t.Fatalf("early failed = %+v", r)
+		}
+		if r := report(t, e, "apr_dry", store.OutcomeWouldSend, 1, false); !r.Applied || r.Request.Outcome != store.OutcomeWouldSend {
+			t.Fatalf("would_send = %+v", r)
+		}
+		if r := report(t, e, "apr_dry", store.OutcomeFailed, 2, false); !r.Ignored {
+			t.Fatalf("failed after would_send = %+v, want ignored", r)
+		}
+	})
+}
+
+// A refusal reported before the claim (sequence 0) is not final: the retry's
+// own reports, executing included, replace it.
+func TestOutcomeEarlyRefusalIsReplacedByTheRetry(t *testing.T) {
+	backends(t, func(t *testing.T, e env) {
+		approved(t, e, "apr_retry")
+		report(t, e, "apr_retry", store.OutcomeFailed, 0, false)
+		if r := report(t, e, "apr_retry", store.OutcomeExecuting, 1, false); !r.Applied || r.Request.Outcome != store.OutcomeExecuting {
+			t.Fatalf("executing after an early refusal = %+v", r)
+		}
+		if r := report(t, e, "apr_retry", store.OutcomeSent, 2, false); !r.Applied {
+			t.Fatalf("sent = %+v", r)
+		}
+	})
+}
+
+// A claimed send that fails without an executing report (the mailbox could not
+// be opened after the approval was consumed) reports failed at a positive
+// sequence. It replaces the early refusal even though the states look equal,
+// while a genuine repeat stays a no-op.
+func TestOutcomeClaimedFailureReplacesEarlyRefusal(t *testing.T) {
+	backends(t, func(t *testing.T, e env) {
+		approved(t, e, "apr_cf")
+		ctx := context.Background()
+		if _, err := e.st.ApplyOutcome(ctx, "apr_cf", store.OutcomeReport{State: store.OutcomeFailed, Seq: 0, Reason: "rate_limited"}, e.clk.now()); err != nil {
+			t.Fatal(err)
+		}
+		r, err := e.st.ApplyOutcome(ctx, "apr_cf", store.OutcomeReport{State: store.OutcomeFailed, Seq: 1, Reason: "failed"}, e.clk.now())
+		if err != nil || !r.Applied || r.Request.OutcomeSeq != 1 || r.Request.OutcomeReason != "failed" {
+			t.Fatalf("claimed failure = %+v, %v", r, err)
+		}
+		if again := report(t, e, "apr_cf", store.OutcomeFailed, 1, false); again.Applied || again.Ignored {
+			t.Fatalf("repeat = %+v, want a plain no-op", again)
+		}
+	})
+}
+
+type rep struct {
+	state, reason string
+	seq           int64
+	reconcile     bool
+	trust         bool
+}
+
+func permutations(n int) [][]int {
+	if n == 1 {
+		return [][]int{{0}}
+	}
+	var out [][]int
+	for _, p := range permutations(n - 1) {
+		for i := 0; i <= len(p); i++ {
+			q := append(append(append([]int{}, p[:i]...), n-1), p[i:]...)
+			out = append(out, q)
+		}
+	}
+	return out
+}
+
+// Where reports can arrive in any order (the outbox retries and the sweeper
+// races the inline push), the stored outcome must not depend on the order.
+func TestOutcomeFinalStateIsOrderIndependent(t *testing.T) {
+	trust := []estore.TrustResult{{AddressSHA256: estore.AddressSHA256("a@example.com"), Result: "trusted"}}
+	for _, c := range []struct {
+		name      string
+		reports   []rep
+		want      string
+		wantSeq   int64
+		wantTrust bool
+		wantWhy   string
+	}{
+		{"refused then retried and sent", []rep{{state: store.OutcomeFailed, reason: "rate_limited"}, {state: store.OutcomeExecuting, seq: 1}, {state: store.OutcomeSent, seq: 2}}, store.OutcomeSent, 2, false, ""},
+		{"refused then claimed failure", []rep{{state: store.OutcomeFailed, reason: "blocked"}, {state: store.OutcomeFailed, reason: "failed", seq: 1}}, store.OutcomeFailed, 1, false, "failed"},
+		{"refused then retried and uncertain", []rep{{state: store.OutcomeFailed, reason: "blocked"}, {state: store.OutcomeExecuting, seq: 1}, {state: store.OutcomeUncertain, seq: 2}}, store.OutcomeUncertain, 2, false, ""},
+		{"sent then trust results", []rep{{state: store.OutcomeExecuting, seq: 1}, {state: store.OutcomeSent, seq: 2}, {state: store.OutcomeSent, seq: 3, trust: true}}, store.OutcomeSent, 3, true, ""},
+		{"two early refusals, one terminal", []rep{{state: store.OutcomeFailed, reason: "receipt_invalid"}, {state: store.OutcomeFailed, reason: "rate_limited"}}, store.OutcomeFailed, 0, false, "receipt_invalid"},
+		{"dry run after a refusal", []rep{{state: store.OutcomeFailed, reason: "blocked"}, {state: store.OutcomeWouldSend, seq: 1}}, store.OutcomeWouldSend, 1, false, ""},
+		{"uncertain then operator reconcile", []rep{{state: store.OutcomeExecuting, seq: 1}, {state: store.OutcomeUncertain, seq: 2}, {state: store.OutcomeFailed, seq: 3, reconcile: true}}, store.OutcomeFailed, 3, false, ""},
+		{"uncertain then the sent copy turns up", []rep{{state: store.OutcomeExecuting, seq: 1}, {state: store.OutcomeUncertain, seq: 2}, {state: store.OutcomeSent, seq: 3}}, store.OutcomeSent, 3, false, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			for pi, perm := range permutations(len(c.reports)) {
+				backends(t, func(t *testing.T, e env) {
+					id := fmt.Sprintf("apr_p%d", pi)
+					approved(t, e, id)
+					for _, i := range perm {
+						r := c.reports[i]
+						or := store.OutcomeReport{State: r.state, Seq: r.seq, Reason: r.reason, Reconcile: r.reconcile}
+						if r.trust {
+							or.Trust = trust
+						}
+						if _, err := e.st.ApplyOutcome(context.Background(), id, or, e.clk.now()); err != nil {
+							t.Fatalf("order %v: %v", perm, err)
+						}
+					}
+					got, err := e.st.GetRequest(context.Background(), id)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if got.Outcome != c.want || got.OutcomeSeq != c.wantSeq || (len(got.TrustResults) > 0) != c.wantTrust || (c.wantWhy != "" && got.OutcomeReason != c.wantWhy) {
+						t.Errorf("order %v: outcome %s seq %d trust %d reason %q; want %s seq %d trust %v reason %q", perm, got.Outcome, got.OutcomeSeq, len(got.TrustResults), got.OutcomeReason, c.want, c.wantSeq, c.wantTrust, c.wantWhy)
+					}
+				})
+			}
 		})
 	}
 }

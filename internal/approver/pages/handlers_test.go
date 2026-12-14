@@ -34,6 +34,7 @@ var testNow = time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
 
 type rig struct {
 	t       *testing.T
+	b       *sqlite.Backend
 	st      *store.Store
 	handler http.Handler
 	client  *api.Client
@@ -100,7 +101,7 @@ func newRig(t *testing.T) *rig {
 		Store: st, WebAuthn: wa, Signer: signer, RPID: testRPID, Origin: testOrigin, Owner: testOwner,
 		Guard: guard, Now: clock,
 	}).Handler())
-	return &rig{t: t, st: st, handler: mux, auth: webauthntest.New(testRPID, testOrigin), client: &api.Client{
+	return &rig{t: t, b: b, st: st, handler: mux, auth: webauthntest.New(testRPID, testOrigin), client: &api.Client{
 		BaseURL: testOrigin, Secret: secret, Now: clock,
 		HTTP: &http.Client{Transport: rt{mux}},
 	}}
@@ -389,5 +390,197 @@ func TestQueueSignedIn(t *testing.T) {
 	so := r.do(http.MethodPost, "/approve/queue/signout", testOrigin, nil)
 	if so.Code != http.StatusOK {
 		t.Fatalf("sign-out: %d %s", so.Code, so.Body)
+	}
+}
+
+// The state of an approved send carries what became of it, so the approved
+// page can follow it; any other request carries none.
+func TestStateReportsExecution(t *testing.T) {
+	past, future := testNow.Add(-time.Minute), testNow.Add(time.Minute)
+	for _, c := range []struct {
+		name string
+		req  store.Request
+		want string
+	}{
+		{"approved, nothing reported", store.Request{Kind: api.KindEmailSend, Status: store.StatusApproved}, ExecWaitingForAgent},
+		{"consumed, nothing reported", store.Request{Kind: api.KindEmailSend, Status: store.StatusConsumed}, ExecSending},
+		{"executing", store.Request{Kind: api.KindEmailSend, Status: store.StatusConsumed, Outcome: store.OutcomeExecuting}, ExecSending},
+		{"sent", store.Request{Kind: api.KindEmailSend, Status: store.StatusConsumed, Outcome: store.OutcomeSent}, ExecSent},
+		{"failed", store.Request{Kind: api.KindEmailSend, Status: store.StatusApproved, Outcome: store.OutcomeFailed}, ExecFailed},
+		{"batch sent", store.Request{Kind: api.KindEmailSendBatch, Status: store.StatusConsumed, Outcome: store.OutcomeSent}, ExecSent},
+		{"uncertain is not failed", store.Request{Kind: api.KindEmailSend, Status: store.StatusConsumed, Outcome: store.OutcomeUncertain, OutcomeSeq: 3}, ExecUncertain},
+		{"refused at the hourly cap can still be sent", store.Request{Kind: api.KindEmailSend, Status: store.StatusApproved, Outcome: store.OutcomeFailed, OutcomeReason: "rate_limited"}, ExecRetrying},
+		{"refused by a send block can still be sent", store.Request{Kind: api.KindEmailSend, Status: store.StatusApproved, Outcome: store.OutcomeFailed, OutcomeReason: "blocked"}, ExecRetrying},
+		{"an invalid receipt stays failed", store.Request{Kind: api.KindEmailSend, Status: store.StatusApproved, Outcome: store.OutcomeFailed, OutcomeReason: "receipt_invalid"}, ExecFailed},
+		{"a claimed send that failed stays failed", store.Request{Kind: api.KindEmailSend, Status: store.StatusConsumed, Outcome: store.OutcomeFailed, OutcomeSeq: 2, OutcomeReason: "rate_limited"}, ExecFailed},
+		{"dry run is terminal", store.Request{Kind: api.KindEmailSend, Status: store.StatusConsumed, Outcome: store.OutcomeWouldSend, OutcomeSeq: 1}, ExecWouldSend},
+		{"retryable refusal past the approval's expiry", store.Request{Kind: api.KindEmailSend, Status: store.StatusApproved, Outcome: store.OutcomeFailed, OutcomeReason: "rate_limited", ApprovalExpires: &past}, ExecExpired},
+		{"retryable refusal before the approval's expiry", store.Request{Kind: api.KindEmailSend, Status: store.StatusApproved, Outcome: store.OutcomeFailed, OutcomeReason: "blocked", ApprovalExpires: &future}, ExecRetrying},
+		{"never claimed past the approval's expiry", store.Request{Kind: api.KindEmailSend, Status: store.StatusApproved, ApprovalExpires: &past}, ExecExpired},
+		{"a consumed send is past expiry but claimed", store.Request{Kind: api.KindEmailSend, Status: store.StatusConsumed, ApprovalExpires: &past}, ExecSending},
+		{"expired outcome", store.Request{Kind: api.KindEmailSend, Status: store.StatusApproved, Outcome: store.OutcomeExpired}, ExecExpired},
+		{"pending", store.Request{Kind: api.KindEmailSend, Status: store.StatusPending}, ""},
+		{"denied", store.Request{Kind: api.KindEmailSend, Status: store.StatusDenied}, ""},
+		{"an enable is not a send", store.Request{Kind: api.KindAccountSendEnable, Status: store.StatusApproved}, ""},
+	} {
+		if got := execution(c.req, testNow); got != c.want {
+			t.Errorf("%s: execution = %q, want %q", c.name, got, c.want)
+		}
+	}
+	r := newRig(t)
+	r.enroll()
+	id := r.enableRequest("kx")
+	if rec := r.decide(id, "approve"); rec.Code != http.StatusOK {
+		t.Fatalf("approve: %d %s", rec.Code, rec.Body)
+	}
+	if got := r.do(http.MethodGet, "/approve/r/"+id+"/state", "", nil).Body.String(); strings.Contains(got, "execution") {
+		t.Errorf("an approved enable reports an execution: %s", got)
+	}
+}
+
+// Every row of a batch's truth table: the children's states, whether the
+// batch's own receipt lapsed, what the page is told, and that polling goes on
+// exactly while some child can still change.
+func TestStateBatchTruthTable(t *testing.T) {
+	for _, c := range []struct {
+		name          string
+		children      []string
+		parentLapsed  bool
+		want          string
+		counts        string // sent/dry_run/not_sent for a partial result
+		wantRetryable bool   // 200 with execution; false only for the error rows
+	}{
+		{"all sent", []string{"sent", "sent"}, false, ExecSent, "", true},
+		{"all dry run", []string{"would_send", "would_send"}, false, ExecWouldSend, "", true},
+		{"sent and dry run is partial", []string{"sent", "would_send"}, false, ExecPartial, "1,1,0", true},
+		{"sent and failed is partial", []string{"sent", "failed"}, false, ExecPartial, "1,0,1", true},
+		{"sent and expired is partial", []string{"sent", "expired"}, false, ExecPartial, "1,0,1", true},
+		{"sent and lapsed is partial even if the batch lapsed", []string{"sent", "lapsed"}, true, ExecPartial, "1,0,1", true},
+		{"dry run and lapsed is partial", []string{"would_send", "lapsed"}, true, ExecPartial, "0,1,1", true},
+		{"failed and expired is failed", []string{"failed", "expired"}, false, ExecFailed, "", true},
+		{"all failed", []string{"failed", "failed"}, false, ExecFailed, "", true},
+		{"all expired", []string{"expired", "expired"}, false, ExecExpired, "", true},
+		{"all lapsed", []string{"lapsed", "lapsed"}, true, ExecExpired, "", true},
+		{"uncertain wins over sent", []string{"uncertain", "sent"}, false, ExecUncertain, "", true},
+		{"uncertain wins over failed", []string{"uncertain", "failed"}, false, ExecUncertain, "", true},
+		{"a child still sending outranks uncertain", []string{"uncertain", "sending"}, false, ExecSending, "", true},
+		{"a child still waiting outranks uncertain", []string{"uncertain", "waiting"}, false, ExecSending, "", true},
+		{"sent and sending", []string{"sent", "sending"}, false, ExecSending, "", true},
+		{"sent and retrying", []string{"sent", "retrying"}, false, ExecSending, "", true},
+		{"failed and sending", []string{"failed", "sending"}, false, ExecSending, "", true},
+		{"sending beside a lapsed child, batch lapsed", []string{"sending", "lapsed"}, true, ExecSending, "", true},
+		{"retrying only", []string{"retrying", "retrying"}, false, ExecSending, "", true},
+		{"sent and waiting", []string{"sent", "waiting"}, false, ExecSending, "", true},
+		{"all waiting", []string{"waiting", "waiting"}, false, ExecWaitingForAgent, "", true},
+		{"a child past retention is skipped", []string{"sent", "gone"}, false, ExecSent, "", true},
+		{"only unreadable children wait for the agent", []string{"gone"}, false, ExecWaitingForAgent, "", true},
+		{"only unreadable children, batch lapsed", []string{"gone"}, true, ExecExpired, "", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			ctx := context.Background()
+			mk := func(id, kind string, payload []byte, lapsed bool) {
+				_, _, err := r.st.CreateRequest(ctx, store.Request{ID: id, Owner: testOwner, Kind: kind, IdempotencyKey: id, PayloadSHA256: strings.Repeat("ab", 32),
+					Payload: payload, Created: testNow, Expires: testNow.Add(time.Hour)}, []byte(`{}`))
+				if err != nil {
+					t.Fatal(err)
+				}
+				exp := testNow.Add(10 * time.Minute)
+				if lapsed {
+					exp = testNow.Add(-time.Minute)
+				}
+				sign := func(store.Request) (receipt.Receipt, error) {
+					return receipt.Receipt{Body: receipt.Body{ExpiresAt: exp}}, nil
+				}
+				if _, err := r.st.Approve(ctx, id, testNow, false, sign); err != nil {
+					t.Fatal(err)
+				}
+			}
+			out := func(id, state string, seq int64, why string) {
+				if _, err := r.st.ApplyOutcome(ctx, id, store.OutcomeReport{State: state, Seq: seq, Reason: why}, testNow); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var items []api.BatchItem
+			canChange := false
+			for i, k := range c.children {
+				id := "child" + string(rune('a'+i))
+				items = append(items, api.BatchItem{RequestID: id, PayloadSHA256: strings.Repeat("ab", 32)})
+				if k == "gone" {
+					continue
+				}
+				mk(id, api.KindEmailSend, []byte(`{}`), k == "lapsed")
+				switch k {
+				case "sent", "failed", "uncertain", "would_send", "expired":
+					out(id, map[string]string{"sent": store.OutcomeSent, "failed": store.OutcomeFailed, "uncertain": store.OutcomeUncertain, "would_send": store.OutcomeWouldSend, "expired": store.OutcomeExpired}[k], 1, "")
+				case "sending":
+					out(id, store.OutcomeExecuting, 1, "")
+					canChange = true
+				case "retrying":
+					out(id, store.OutcomeFailed, 0, "rate_limited")
+					canChange = true
+				case "waiting":
+					canChange = true
+				}
+			}
+			payload, _ := json.Marshal(api.BatchPayload{Owner: testOwner, AccountID: "acc_work", FromAddress: "alice@example.com", Items: items})
+			mk("batch", api.KindEmailSendBatch, payload, c.parentLapsed)
+			rec := r.do(http.MethodGet, "/approve/r/batch/state", "", nil)
+			var body map[string]string
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != http.StatusOK {
+				t.Fatalf("state %d %s", rec.Code, rec.Body)
+			}
+			if body["execution"] != c.want {
+				t.Errorf("execution %q, want %q (%s)", body["execution"], c.want, rec.Body)
+			}
+			if got := body["sent"] + "," + body["dry_run"] + "," + body["not_sent"]; c.counts != "" && got != c.counts {
+				t.Errorf("counts %q, want %q", got, c.counts)
+			}
+			// All children only gone: the parent's own state decides whether to poll.
+			if c.children[0] != "gone" || len(c.children) > 1 {
+				if ExecTerminal(body["execution"]) == canChange {
+					t.Errorf("execution %q: terminal=%v but a child can still change=%v", body["execution"], ExecTerminal(body["execution"]), canChange)
+				}
+			}
+		})
+	}
+}
+
+// A read that fails is not an answer: the state read is an error without an
+// execution, so the page keeps polling, instead of a guessed terminal value.
+func TestStateBatchReadFailureIsTransient(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	sign := func(store.Request) (receipt.Receipt, error) {
+		return receipt.Receipt{Body: receipt.Body{ExpiresAt: testNow.Add(-time.Minute)}}, nil
+	}
+	item := api.BatchItem{RequestID: "childa", PayloadSHA256: strings.Repeat("ab", 32)}
+	payload, _ := json.Marshal(api.BatchPayload{Owner: testOwner, AccountID: "acc_work", FromAddress: "alice@example.com", Items: []api.BatchItem{item}})
+	for id, kind := range map[string]string{"childa": api.KindEmailSend, "batch": api.KindEmailSendBatch} {
+		p := []byte(`{}`)
+		if kind == api.KindEmailSendBatch {
+			p = payload
+		}
+		if _, _, err := r.st.CreateRequest(ctx, store.Request{ID: id, Owner: testOwner, Kind: kind, IdempotencyKey: id, PayloadSHA256: strings.Repeat("ab", 32),
+			Payload: p, Created: testNow, Expires: testNow.Add(time.Hour)}, []byte(`{}`)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.st.Approve(ctx, id, testNow, false, sign); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A store that cannot open the sealed batch content (a KMS failure).
+	key := make([]byte, 32)
+	_, _ = rand.Read(key)
+	seal, err := envelope.NewLocal(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	broken := &Server{Store: store.NewWithClock(r.b, seal, func() time.Time { return testNow }), Owner: testOwner, Now: func() time.Time { return testNow }}
+	req := httptest.NewRequest(http.MethodGet, "/approve/r/batch/state", nil)
+	rec := httptest.NewRecorder()
+	broken.Handler().ServeHTTP(rec, req)
+	if rec.Code == http.StatusOK || strings.Contains(rec.Body.String(), "execution") {
+		t.Errorf("a failed read answered %d %s", rec.Code, rec.Body)
 	}
 }

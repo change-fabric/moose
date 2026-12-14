@@ -251,7 +251,7 @@ func TestUpdateDraftChangesOnlyTheNamedFields(t *testing.T) {
 func TestRequestSendRefusals(t *testing.T) {
 	e := newSendEnv(t, true)
 	e.sender("acc_a", "a@x.com")
-	ro := e.account("acc_ro", "ro@x.com", store.StatusOK) // send not enabled
+	e.account("acc_ro", "ro@x.com", store.StatusOK) // send not enabled
 	d := e.draft("acc_a", "a@x.com", nil)
 
 	for name, args := range map[string]map[string]any{
@@ -273,12 +273,98 @@ func TestRequestSendRefusals(t *testing.T) {
 		t.Fatal("a refusal created an approval request")
 	}
 
-	// Send refused while send_enabled is false, though a draft can be made.
+	// A draft can be made while send_enabled is false; the request is not
+	// refused with an error but answered with the enable link (see
+	// TestRequestSendOnSendOffReturnsNeedsEnable).
+}
+
+func TestRequestSendOnSendOffReturnsNeedsEnable(t *testing.T) {
+	e := newSendEnv(t, true)
+	ro := e.account("acc_ro", "ro@x.com", store.StatusOK) // send not enabled
 	raw, _ := mailmsg.Build(mailmsg.Message{From: "ro@x.com", To: []string{"c@x.com"}, Subject: "s", Body: "b"}, now)
 	rd, _ := ro.CreateDraft(context.Background(), provider.DraftInput{Raw: raw})
-	res := e.call(tools.ToolRequestSend, map[string]any{"account_id": "acc_ro", "from_address": "ro@x.com", "draft_id": "acc_ro:" + rd.ID}, nil)
-	if !res.IsError || !strings.HasPrefix(errText(res), "send_disabled:") || !strings.Contains(errText(res), "email_account_enable_send") {
-		t.Errorf("send while disabled: %q", errText(res))
+	args := map[string]any{"account_id": "acc_ro", "from_address": "ro@x.com", "draft_id": "acc_ro:" + rd.ID}
+	var out tools.RequestSendOut
+	if res := e.call(tools.ToolRequestSend, args, &out); res.IsError {
+		t.Fatalf("a send-off account must get needs_enable, not an error: %s", errText(res))
+	}
+	if out.Status != "needs_enable" || out.EnableApprovalURL == "" || out.EnableRequestID == "" || out.ApprovalURL != "" || out.RequestID != "" {
+		t.Fatalf("out = %+v", out)
+	}
+	if out.WatchURL != out.EnableApprovalURL+"/state" || !strings.Contains(out.Note, "call email_request_send again") {
+		t.Fatalf("watch_url = %q, note = %q", out.WatchURL, out.Note)
+	}
+	if kind, _, _ := e.ap.Request(out.EnableRequestID); kind != api.KindAccountSendEnable {
+		t.Fatalf("the request made is %q, want the enable; no send request may exist while send is off (R11)", kind)
+	}
+	if e.ap.Creates != 1 {
+		t.Fatalf("creates = %d, want only the enable", e.ap.Creates)
+	}
+	// Asked again inside the window: the same enable.
+	var again tools.RequestSendOut
+	e.call(tools.ToolRequestSend, args, &again)
+	if again.Status != "needs_enable" || again.EnableRequestID != out.EnableRequestID {
+		t.Fatalf("second call = %+v", again)
+	}
+	// Once the enable is approved the next call makes the send request.
+	e.ap.Approve(out.EnableRequestID)
+	var sent tools.RequestSendOut
+	if res := e.call(tools.ToolRequestSend, args, &sent); res.IsError {
+		t.Fatal(errText(res))
+	}
+	if sent.Status != "pending" || sent.ApprovalURL == "" || sent.RequestID == "" {
+		t.Fatalf("after the enable: %+v", sent)
+	}
+}
+
+// sendAwaitingEnable makes an approved send whose account then lost send, so
+// the send is approved while the enable is not.
+func sendAwaitingEnable(t *testing.T) (*sendEnv, tools.RequestSendOut) {
+	t.Helper()
+	e := newSendEnv(t, false)
+	e.sender("acc_a", "a@x.com")
+	d := e.draft("acc_a", "a@x.com", nil)
+	var req tools.RequestSendOut
+	if res := e.call(tools.ToolRequestSend, map[string]any{"account_id": "acc_a", "from_address": "a@x.com", "draft_id": d.DraftID}, &req); res.IsError {
+		t.Fatal(errText(res))
+	}
+	e.ap.Approve(req.RequestID)
+	if err := e.st.UpdateAccount(context.Background(), "pat", "acc_a", store.AccountPatch{SendEnabled: store.Ptr(false)}); err != nil {
+		t.Fatal(err)
+	}
+	return e, req
+}
+
+func TestSendStatusPendingWhileEnableUnapproved(t *testing.T) {
+	e, req := sendAwaitingEnable(t)
+	var en tools.EnableSendOut
+	e.call(tools.ToolEnableSend, map[string]any{"account_id": "acc_a", "from_address": "a@x.com", "enable": true}, &en)
+	var st sendflow.StatusOut
+	if res := e.call(tools.ToolSendStatus, map[string]any{"request_id": req.RequestID}, &st); res.IsError {
+		t.Fatal(errText(res))
+	}
+	if st.Status != "pending" || strings.Contains(st.Status, "fail") {
+		t.Fatalf("status = %+v, want pending while the enable is unapproved", st)
+	}
+	if _, err := e.st.GetSend(context.Background(), req.RequestID); err == nil {
+		t.Fatal("a ledger row was claimed while send was off")
+	}
+}
+
+func TestSendStatusAppliesApprovedEnable(t *testing.T) {
+	e, req := sendAwaitingEnable(t)
+	var en tools.EnableSendOut
+	e.call(tools.ToolEnableSend, map[string]any{"account_id": "acc_a", "from_address": "a@x.com", "enable": true}, &en)
+	e.ap.Approve(en.RequestID)
+	var st sendflow.StatusOut
+	if res := e.call(tools.ToolSendStatus, map[string]any{"request_id": req.RequestID}, &st); res.IsError {
+		t.Fatal(errText(res))
+	}
+	if st.Status != "would_send" {
+		t.Fatalf("status = %+v, want the send to proceed once the enable is approved", st)
+	}
+	if a, _ := e.st.GetAccount(context.Background(), "pat", "acc_a"); !a.SendEnabled {
+		t.Fatal("email_send_status did not apply the approved enable")
 	}
 }
 
@@ -600,4 +686,30 @@ func (e *env) toolDescription(name string) string {
 		return tl.Description
 	}
 	return ""
+}
+
+func TestRequestSendOnSendOffReportsAnUnreachableApprover(t *testing.T) {
+	for name, prepare := range map[string]func(e *sendEnv, args map[string]any){
+		"no enable was asked yet, so creating one fails": func(e *sendEnv, _ map[string]any) {},
+		"an enable is waiting, so checking it fails": func(e *sendEnv, args map[string]any) {
+			if res := e.call(tools.ToolRequestSend, args, nil); res.IsError {
+				e.t.Fatal(errText(res))
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newSendEnv(t, true)
+			ro := e.account("acc_ro", "ro@x.com", store.StatusOK) // send not enabled
+			raw, _ := mailmsg.Build(mailmsg.Message{From: "ro@x.com", To: []string{"c@x.com"}, Subject: "s", Body: "b"}, now)
+			rd, _ := ro.CreateDraft(context.Background(), provider.DraftInput{Raw: raw})
+			args := map[string]any{"account_id": "acc_ro", "from_address": "ro@x.com", "draft_id": "acc_ro:" + rd.ID}
+			prepare(e, args)
+			e.ap.Down = true
+			var out tools.RequestSendOut
+			res := e.call(tools.ToolRequestSend, args, &out)
+			if !res.IsError || out.Status == "needs_enable" || out.EnableApprovalURL != "" {
+				t.Fatalf("an unreachable approver must be an error, not needs_enable: %+v %q", out, errText(res))
+			}
+		})
+	}
 }

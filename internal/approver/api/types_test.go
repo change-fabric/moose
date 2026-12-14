@@ -70,3 +70,17 @@ func TestFromKinds(t *testing.T) {
 		}
 	}
 }
+
+func TestIsSendKindIsTrueOnlyForMailSends(t *testing.T) {
+	for kind, want := range map[string]bool{
+		KindEmailSend:         true,
+		KindEmailSendBatch:    true,
+		KindAccountSendEnable: false,
+		"":                    false,
+		"email.send.other":    false,
+	} {
+		if got := IsSendKind(kind); got != want {
+			t.Errorf("IsSendKind(%q) = %v, want %v", kind, got, want)
+		}
+	}
+}

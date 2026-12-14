@@ -1,13 +1,17 @@
 package pages
 
 import (
+	"context"
 	"encoding/json"
 	"html"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/change-fabric/moose/internal/approver/api"
+	"github.com/change-fabric/moose/internal/approver/store"
 	"github.com/change-fabric/moose/internal/approver/view"
 )
 
@@ -158,5 +162,77 @@ func TestBannerLeadsWithAddress(t *testing.T) {
 	v.From.ShowNick = false
 	if body := page(t, v); strings.Contains(body, `class="nick"`) || !strings.Contains(body, `class="addr lead"`) {
 		t.Error("a nickname equal to the address must stay hidden while the address still leads")
+	}
+}
+
+// An approved send tells the owner to say done in the chat and carries the
+// line the page script fills in from /state; a sign-in approval does not.
+func TestApprovedPageSaysSayDone(t *testing.T) {
+	build := func(kind string) *view.ApprovalView {
+		v, err := view.Build(context.Background(), nil, store.Request{ID: "apr_1", Kind: kind, Status: store.StatusApproved}, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	body := page(t, build(api.KindEmailSend))
+	for _, want := range []string{"<h1>Approved</h1>", html.EscapeString("Approved. Say 'done' in your chat."), `id="execution"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the approved send page lacks %q", want)
+		}
+	}
+	if body := page(t, build(api.KindDashboardSession)); strings.Contains(body, `id="execution"`) || strings.Contains(body, "Say 'done'") {
+		t.Error("a sign-in approval must not tell the owner to say done")
+	}
+}
+
+// A send the agent's shell watcher already consumed still shows the execution
+// line and polls, so a reload after the consume does not hide it.
+func TestConsumedSendKeepsExecutionTracker(t *testing.T) {
+	for _, c := range []struct {
+		state, kind string
+		want        bool
+	}{
+		{view.StateApproved, api.KindEmailSend, true},
+		{view.StateConsumed, api.KindEmailSend, true},
+		{view.StateConsumed, api.KindEmailSendBatch, true},
+		{view.StateConsumed, api.KindAccountSendEnable, false},
+		{view.StatePending, api.KindEmailSend, false},
+		{view.StateDenied, api.KindEmailSend, false},
+	} {
+		if got := approvalPage(&view.ApprovalView{State: c.state, Kind: c.kind}).Exec; got != c.want {
+			t.Errorf("%s %s: Exec = %v, want %v", c.state, c.kind, got, c.want)
+		}
+	}
+}
+
+// The tracker keeps polling through a transient /state error (a 500 carries no
+// execution) and stops only on a terminal execution.
+func TestScriptPollsThroughTransientStateErrors(t *testing.T) {
+	for _, want := range []string{"r.ok", "backoff", "expired: ", "uncertain: ", "would_send: "} {
+		if !strings.Contains(script, want) {
+			t.Errorf("the page script lacks %q", want)
+		}
+	}
+	if strings.Contains(script, `|| !e) return`) {
+		t.Error("the tracker still stops when /state answers without an execution")
+	}
+}
+
+// The script stops polling on exactly the executions the server calls
+// terminal, and has words for every value.
+func TestScriptTerminalListMatchesServer(t *testing.T) {
+	i := strings.Index(script, "var terminal = {")
+	if i < 0 {
+		t.Fatal("the script has no terminal list")
+	}
+	list := script[i : i+strings.Index(script[i:], "};")]
+	for _, e := range []string{ExecWaitingForAgent, ExecWaitingForEnable, ExecSending, ExecSent, ExecFailed, ExecUncertain, ExecWouldSend, ExecExpired, ExecRetrying, ExecPartial} {
+		if got := strings.Contains(list, " "+e+": 1"); got != ExecTerminal(e) {
+			t.Errorf("%s: the script treats it as terminal=%v, the server as %v", e, got, ExecTerminal(e))
+		}
+		if !strings.Contains(script, e+": \"") {
+			t.Errorf("the script has no words for %s", e)
+		}
 	}
 }

@@ -34,6 +34,9 @@ const (
 	PushSent      = "sent"
 	PushFailed    = "failed"
 	PushUncertain = "uncertain"
+	// PushWouldSend reports a dry run (email.send.live is off): terminal, and
+	// nothing was sent.
+	PushWouldSend = "would_send"
 	PushExpired   = "expired"
 )
 
@@ -113,9 +116,9 @@ func outboxPut(row OutboxRow, cond Cond) Op {
 	}}
 }
 
-// sendOutcome maps a send ledger state to the outcome it reports. claimed and
-// would_send report nothing: the first is not execution yet, the second is a
-// dry run that stays "authorized".
+// sendOutcome maps a send ledger state to the outcome it reports. claimed
+// reports nothing: it is not execution yet. would_send reports its own
+// terminal outcome so the approval page can stop following a dry run.
 func sendOutcome(state string) (string, bool) {
 	switch state {
 	case SendStaging, SendDispatching, SendSubmitted:
@@ -126,6 +129,8 @@ func sendOutcome(state string) (string, bool) {
 		return PushFailed, true
 	case SendUnknown, SendSentMismatch:
 		return PushUncertain, true
+	case SendWouldSend:
+		return PushWouldSend, true
 	}
 	return "", false
 }

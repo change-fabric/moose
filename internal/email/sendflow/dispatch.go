@@ -198,6 +198,16 @@ func (s *Service) statusLedger(ctx context.Context, ap store.Approval) (StatusOu
 	case store.ApprovalExpired:
 		return s.out(ap, StatusExpired, "The approval expired before it was decided. Request the send again."), nil
 	}
+	// An enable the owner approved since the last call is applied first, so a
+	// send that waited on it can go ahead. A failure leaves the account as it
+	// was; the send then stays pending below.
+	if !a.SendEnabled && a.Status == store.StatusOK {
+		if fresh, applied, err := s.ApplyEnable(ctx, a); err != nil {
+			s.logf("apply enable", "request", ap.ID, "err", err.Error())
+		} else if applied {
+			a = fresh
+		}
+	}
 	st, err := s.Approver.Status(ctx, ap.ID)
 	if err != nil {
 		s.logf("approver status", "err", err.Error())
@@ -233,7 +243,14 @@ func (s *Service) statusLedger(ctx context.Context, ap store.Approval) (StatusOu
 		return s.out(ap, StatusReceiptInvalid, "The approval's receipt did not verify against the stored request, so nothing was sent."), nil
 	}
 
-	// 4. Recheck the kill switch, send_enabled and the account status.
+	// 4. Recheck the kill switch, send_enabled and the account status. Send
+	// being off on a healthy account is not a failure: the send waits, still
+	// pending, for the enable approval.
+	if !a.SendEnabled && a.Status == store.StatusOK {
+		o := s.out(ap, StatusPending, "The send is approved, but sending is not enabled for "+a.Address+" yet. It stays pending, nothing was claimed. Once the owner approves the enable (email_account_enable_send gives the link), call this again.")
+		o.FromAddress = a.Address
+		return o, nil
+	}
 	if e := s.blocked(ctx, a); e != nil {
 		s.reportEarly(ctx, ap.ID, "blocked")
 		o := s.out(ap, StatusBlocked, e.Msg)
@@ -959,7 +976,10 @@ func (s *Service) pushOutcomes(ctx context.Context, requestID string) {
 
 // reportEarly queues a failed outcome for an approval that was refused before
 // the ledger claimed it (receipt invalid, blocked, rate limited). A later send
-// that does go through reports a higher outcome, which replaces it.
+// that does go through reports a higher outcome, which replaces it. The
+// approver page reads sequence 0 with reason "rate_limited" or "blocked" as
+// retryable (nothing was claimed, the same approval can still be sent) and any
+// other early reason as terminal, so those two strings are a contract.
 func (s *Service) reportEarly(ctx context.Context, requestID, reason string) {
 	row := store.OutboxRow{RequestID: requestID, Seq: 0, State: store.PushFailed, Reason: reason}
 	if err := s.Store.EnqueueOutcome(ctx, row, s.now()); err != nil {

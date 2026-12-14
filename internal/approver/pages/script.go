@@ -111,6 +111,55 @@ const script = `
     if (action === "approve" && main && main.dataset.from) body.confirm_from = [main.dataset.from];
     ceremony(base + "/begin", base + "/finish", body, get, assertion, action === "approve" ? approvedNext : reload);
   }
+  // After an approved send the page follows what happens to it: it asks
+  // /state again after Retry-After (5 s when absent) until the send is sent,
+  // failed, uncertain, expired or would_send (a dry run), and only ever writes fixed text. An answer without an
+  // execution (a 500 {"error":"internal"}, a dropped connection) is transient:
+  // it backs off, 5 s doubling to 60 s, and asks again. Only a 404 ends it.
+  var ex = $("execution");
+  if (ex && ex.dataset.poll) {
+    var words = {
+      waiting_for_agent: "Waiting for your chat. Say 'done' there.",
+      waiting_for_enable: "Waiting for sending to be enabled.",
+      sending: "Sending...",
+      sent: "Sent.",
+      failed: "The send failed. Ask Claude what happened.",
+      uncertain: "The send may have gone out. Check your Sent folder before anything else. It will not be retried.",
+      would_send: "Sending is in dry-run mode (email.send.live is off), so nothing was sent.",
+      expired: "The approval expired before it was sent. Ask Claude to request the send again.",
+      partial: "Some messages went out and some did not.",
+      retrying: "Not sent yet. It can still go out: say 'done' in your chat to try again."
+    };
+    // Keep this list equal to ExecTerminal in state.go (a test holds them to it).
+    var terminal = { sent: 1, failed: 1, uncertain: 1, would_send: 1, expired: 1, partial: 1 };
+    var misses = 0;
+    var poll = function () {
+      fetch(base + "/state", { credentials: "same-origin", cache: "no-store" }).then(function (r) {
+        var wait = parseInt(r.headers.get("Retry-After"), 10);
+        if (r.status === 404) return { stop: true };
+        return r.json().then(function (j) { return { j: j, wait: wait, ok: r.ok }; });
+      }).then(function (x) {
+        if (x.stop) return;
+        // A request that left approved (denied, expired) has nothing to follow.
+        if (x.ok && x.j.state && x.j.state !== "approved" && x.j.state !== "consumed") return;
+        var e = x.ok && x.j.execution;
+        if (!e || !words[e]) throw new Error("no execution");
+        misses = 0;
+        ex.textContent = words[e];
+        if (e === "partial") {
+          var n = function (k) { return parseInt(x.j[k], 10) || 0; };
+          ex.textContent = n("sent") + " sent, " + n("dry_run") + " dry-run (live sending is off), " + n("not_sent") + " not sent. Nothing else is pending.";
+        }
+        if (terminal[e]) return;
+        setTimeout(poll, (x.wait > 0 ? x.wait : 5) * 1000);
+      }).catch(function () {
+        misses++;
+        var backoff = Math.min(5 * Math.pow(2, misses - 1), 60);
+        setTimeout(poll, backoff * 1000);
+      });
+    };
+    poll();
+  }
   var ap = $("approve"), dn = $("deny");
   if (ap) ap.addEventListener("click", function () { decide("approve"); });
   if (dn) dn.addEventListener("click", function () { decide("deny"); });

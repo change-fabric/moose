@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/change-fabric/moose/internal/accounts/palette"
+	"github.com/change-fabric/moose/internal/approver/api"
 	"github.com/change-fabric/moose/internal/approver/view"
 	"github.com/change-fabric/moose/internal/webui"
 )
@@ -116,11 +117,15 @@ type pageView struct {
 	SignOutPending bool
 	// Continue is where a sign-in approval forwards once approved.
 	Continue string
+	// Exec shows the execution line of an approved send; the page script
+	// polls /state and fills it in.
+	Exec bool
 }
 
 // approvalPage lays an ApprovalView out as a page.
 func approvalPage(v *view.ApprovalView) pageView {
 	pv := pageView{Title: v.Title, Heading: v.Heading, Kind: v.Kind, V: v, Message: v.Message, Pending: v.State == view.StatePending}
+	pv.Exec = (v.State == view.StateApproved || v.State == view.StateConsumed) && api.IsSendKind(v.Kind)
 	if v.ExpiresAt != nil {
 		pv.Expires = v.ExpiresAt.UTC().Format("15:04:05 UTC")
 	}
@@ -229,6 +234,7 @@ var pageTmpl = template.Must(template.New("page").Funcs(funcs).Parse(`{{define "
 {{if .Notice}}<p class="note">{{.Notice}}</p>{{end}}
 {{if .V}}{{if .Pending}}{{template "banner" .V}}{{end}}{{end}}
 {{if .Message}}<div class="card"><p>{{.Message}}</p></div>{{end}}
+{{if .Exec}}<p id="execution" class="note" role="status" aria-live="polite" data-poll="state">Waiting for your chat. Say 'done' there.</p>{{end}}
 {{if .V}}{{if not .Pending}}<p class="way-back"><a href="/approve/queue">Back to approvals</a></p>{{end}}{{end}}
 {{if .Pending}}{{if .V.Mail}}<div class="card">{{template "send" .V.Mail}}</div>{{end}}
 {{if eq .V.Kind "account-send-enable"}}<div class="card"><p>Approving lets moose send email from the account above, after a separate approval for each message. You can turn sending off again at any time without a passkey.</p></div>{{end}}

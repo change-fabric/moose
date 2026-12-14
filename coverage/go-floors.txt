@@ -29,7 +29,7 @@ github.com/change-fabric/moose/internal/accounts/store/dynamo 86.2
 github.com/change-fabric/moose/internal/accounts/store/sqlite 81.9
 github.com/change-fabric/moose/internal/approvalsweep 76.3
 github.com/change-fabric/moose/internal/approver/api 37.8
-github.com/change-fabric/moose/internal/approver/pages 42.9
+github.com/change-fabric/moose/internal/approver/pages 47.8
 github.com/change-fabric/moose/internal/approver/receipt 80.9
 github.com/change-fabric/moose/internal/approver/store 80.6
 github.com/change-fabric/moose/internal/approver/view 78.6

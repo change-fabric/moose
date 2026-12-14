@@ -121,13 +121,14 @@ func TestOutboxWrittenWithLedgerTransition(t *testing.T) {
 		t.Errorf("outbox grew to %d rows", len(rows))
 	}
 
-	// would_send is a dry run and stays "authorized": nothing to report.
+	// would_send is a dry run: it reports its own terminal outcome so the
+	// approval page can stop following it.
 	claim(t, st, "apr_3")
 	if _, err := st.AdvanceSend(ctx, "apr_3", store.SendClaimed, store.SendWouldSend, "", t0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.GetOutbox(ctx, "apr_3", 1); !errors.Is(err, store.ErrNotFound) {
-		t.Errorf("a dry run reported an outcome: %v", err)
+	if ob, err := st.GetOutbox(ctx, "apr_3", 1); err != nil || ob.State != store.PushWouldSend {
+		t.Errorf("a dry run reports would_send: %+v, %v", ob, err)
 	}
 
 	// FailSend and PatchSend write one too; an operator's failed after unknown is a reconcile.

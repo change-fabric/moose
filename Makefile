@@ -301,7 +301,7 @@ webfixture:
 	CGO_ENABLED=0 $(GO) build -trimpath -o dist/webfixture ./test/web/fixture
 
 e2e-install:
-	MOOSE_PLAYWRIGHT_NETWORK=1 $(PLAYWRIGHT) npm ci
+	MOOSE_PLAYWRIGHT_NETWORK=1 $(PLAYWRIGHT) npm ci --fetch-timeout=60000 --fetch-retries=5
 
 # Every flow, in every project. Results land in test/web/results and
 # test/web/test-results (traces and failure screenshots).
