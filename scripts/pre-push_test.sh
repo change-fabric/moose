@@ -94,5 +94,18 @@ got="$(cd "$repo" && PRE_PUSH_BASE=HEAD ./scripts/pre-push --changed | tr '\n' '
 [[ "$got" == "untracked file.txt|" ]] || { echo "--changed (no commits ahead): got '$got'" >&2; fail=1; }
 expect "new name.spec.ts" "test/web/new name.spec.ts"
 
+# --project is variadic in Playwright, so no spec path may follow a bare
+# --project; each project is one --project=NAME token and specs keep one argv
+# each, including names with spaces.
+args="$(cd "$repo" && ./scripts/pre-push --e2e-args send.spec.ts "new name.spec.ts")"
+want=$'send.spec.ts\nnew name.spec.ts\n--project=chromium-google\n--project=chromium-microsoft'
+[[ "$args" == "$want" ]] || { echo "e2e_args: want '$want', got '$args'" >&2; fail=1; }
+if grep -qx -- '--project' <<<"$args"; then echo "e2e_args: bare --project" >&2; fail=1; fi
+args="$(cd "$repo" && ./scripts/pre-push --e2e-args)"
+[[ "$args" == $'--project=chromium-google\n--project=chromium-microsoft' ]] ||
+  { echo "e2e_args (no specs): got '$args'" >&2; fail=1; }
+# The Makefile layer must not emit a bare --project either.
+if grep -n 'addprefix --project ' Makefile >&2; then echo "Makefile: bare --project" >&2; fail=1; fi
+
 [[ "$fail" == 0 ]] && echo "pre-push mapping, install guard and changed paths: ok"
 exit "$fail"
