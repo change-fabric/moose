@@ -421,7 +421,8 @@ func TestProtonBridge(t *testing.T) {
 		}
 		from := pbEnv("SMTP_USERNAME")
 		subject := "moose proton bridge test " + time.Now().UTC().Format("20060102T150405Z")
-		raw := []byte("From: " + from + "\r\nTo: " + to + "\r\nSubject: " + subject +
+		wantID := "<moose-bridge-test-" + time.Now().UTC().Format("20060102T150405.000000000") + "@moose.invalid>"
+		raw := []byte("From: " + from + "\r\nTo: " + to + "\r\nSubject: " + subject + "\r\nMessage-ID: " + wantID +
 			"\r\nDate: " + time.Now().Format(time.RFC1123Z) +
 			"\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" +
 			"Test message from the moose Proton Bridge acceptance harness. No action needed.\r\n")
@@ -429,7 +430,7 @@ func TestProtonBridge(t *testing.T) {
 		if err != nil {
 			t.Fatalf("SendDraft: %v", err)
 		}
-		t.Logf("sent; returned message id has the approved-bytes digest form: %v", strings.HasSuffix(sent.MessageID, "@smtpimap.moose>"))
+		t.Logf("sent; SendDraft returned the submitted Message-ID: %v", sent.MessageID == wantID)
 		// Bridge indexes its own Sent copy after about 30 s.
 		time.Sleep(40 * time.Second)
 		res, err := p.Search(ctx, provider.Query{Mailbox: provider.MailboxSent, Subject: subject, Limit: 10})
@@ -438,7 +439,7 @@ func TestProtonBridge(t *testing.T) {
 		}
 		t.Logf("Sent holds %d message(s) with the test subject (1 means no duplicate; 2 means Bridge files its own copy and appendSent adds another)", len(res.Messages))
 		for i, m := range res.Messages {
-			t.Logf("  sent copy %d: rfc message-id present %v", i+1, m.RFCMessageID != "")
+			t.Logf("  sent copy %d: Message-ID preserved %v, present %v", i+1, m.RFCMessageID == wantID, m.RFCMessageID != "")
 		}
 	})
 }
