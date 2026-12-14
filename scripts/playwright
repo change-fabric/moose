@@ -36,13 +36,13 @@ fi
 
 # Pull the image under a timeout, retrying: a stalled registry layer download
 # otherwise blocks `docker run` until the CI job limit. MOOSE_PLAYWRIGHT_PULL_TIMEOUT
-# is the seconds allowed per attempt (default 180, three attempts).
+# is the seconds allowed per attempt (default 300, three attempts).
 if ! docker image inspect "$PW_IMAGE" >/dev/null 2>&1; then
   tmo=()
   if command -v timeout >/dev/null 2>&1; then
-    tmo=(timeout "${MOOSE_PLAYWRIGHT_PULL_TIMEOUT:-180}")
+    tmo=(timeout "${MOOSE_PLAYWRIGHT_PULL_TIMEOUT:-300}")
   elif command -v gtimeout >/dev/null 2>&1; then
-    tmo=(gtimeout "${MOOSE_PLAYWRIGHT_PULL_TIMEOUT:-180}")
+    tmo=(gtimeout "${MOOSE_PLAYWRIGHT_PULL_TIMEOUT:-300}")
   fi
   for attempt in 1 2 3; do
     if ${tmo[@]+"${tmo[@]}"} docker pull "$PW_IMAGE" >&2; then break; fi

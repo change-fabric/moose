@@ -226,7 +226,7 @@ jobs:
       # A stalled mcr.microsoft.com layer download once held a job to the 30
       # minute limit; scripts/playwright retries the pull under a timeout.
       - name: Pull the Playwright image
-        timeout-minutes: 10
+        timeout-minutes: 16
         run: ./scripts/playwright true
       - name: Flows, keyboard, forms, layout and p95
         timeout-minutes: 15
