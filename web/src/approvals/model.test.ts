@@ -140,3 +140,17 @@ describe("history rows", () => {
     expect(TYPE_LABEL.other).toBe("Account settings");
   });
 });
+
+describe("account facets", () => {
+  it("facets key by account id, so two accounts at one address stay apart", () => {
+    const a = entry("enable-send");
+    const mk = (id: string, nick: string) =>
+      historyRow({ ...a, view: { ...a.view!, from: { ...a.view!.from!, account_id: id, nickname: nick, address: "pat@example.com" } } });
+    const x = mk("acc_mail", "pat-proton");
+    const y = mk("acc_cal", "pat-google");
+    expect(x.accountKey).toBe("acc_mail");
+    expect(y.accountKey).toBe("acc_cal");
+    expect(x.accountLabel).toBe("pat-proton (pat@example.com)");
+    expect(applyFilters([x, y], { ...NO_FILTERS, accounts: ["acc_cal"] }, true, Date.now()).map((r) => r.accountKey)).toEqual(["acc_cal"]);
+  });
+});

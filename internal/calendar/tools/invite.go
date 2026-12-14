@@ -149,14 +149,10 @@ func (d Deps) enableInvites(ctx context.Context, req *sdk.CallToolRequest, in En
 	if ref == "" {
 		return mcpkit.ErrorResult(ctx, "needs_account", "name the account (account: an id or exact address); candidates: "+strings.Join(fanout.Candidates(accts), ", ")), EnableInvitesOut{}, nil
 	}
-	picked, err := fanout.Resolve(accts, []string{ref})
+	a, err := fanout.ResolveOne(calendarFirst(accts, ref), ref)
 	if err != nil {
 		return resolveError(ctx, err), EnableInvitesOut{}, nil
 	}
-	if len(picked) != 1 {
-		return mcpkit.ErrorResult(ctx, "invalid_input", "name exactly one account by id or address"), EnableInvitesOut{}, nil
-	}
-	a := picked[0]
 	if !inviteflow.FromMatches(a, in.FromAddress) {
 		return mcpkit.ErrorResult(ctx, "from_mismatch",
 			"from_address "+quoted(in.FromAddress)+" is not the address of account "+a.ID+" ("+a.Address+"); restate the account's exact address"), EnableInvitesOut{}, nil

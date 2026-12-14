@@ -17,6 +17,15 @@ const CAP_BLURB: Record<CapabilityId, { now: string; then: string }> = {
 };
 
 // States that mean the capability works, as opposed to one that is off or needs you.
+// capsFor hides the mail capabilities (read, send) on an account that did not
+// grant mail, such as a calendar-only connect. Calendar always stays: on a mail
+// account it is where the owner grants it. A server that does not say what the
+// account granted keeps every capability.
+export function capsFor(account: Pick<Account, "capabilities" | "services">): Capability[] {
+  const s = account.services;
+  return s && !s.includes("mail") ? account.capabilities.filter((c) => c.id === "calendar") : account.capabilities;
+}
+
 const GOOD = new Set(["ok", "on", "granted"]);
 const BAD = new Set(["needs_reconnect", "error", "partial"]);
 
@@ -119,7 +128,7 @@ export function AccountRow({ account, entry, presets, csrf, primary = false, onC
               </span>
             </span>
             <span className="acct-caps">
-              {account.capabilities.map((c) => (
+              {capsFor(account).map((c) => (
                 <span key={c.id} className="cap-ind">
                   {CAP_TITLE[c.id]}: {c.summary}
                 </span>
@@ -163,7 +172,7 @@ export function AccountRow({ account, entry, presets, csrf, primary = false, onC
           )}
 
           <ul className="caps">
-            {account.capabilities.map((c: Capability) => (
+            {capsFor(account).map((c: Capability) => (
               <li key={c.id} className="cap" data-state={c.state}>
                 <div className="cap-text">
                   <h2>{CAP_TITLE[c.id]}</h2>

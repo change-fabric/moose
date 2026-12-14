@@ -3,6 +3,7 @@ package fanout
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -123,6 +124,50 @@ func Resolve(all []store.Account, refs []string) ([]store.Account, error) {
 		}
 	}
 	return out, nil
+}
+
+// ErrNameOne is ResolveOne refusing "all" or a group: a write names one account.
+var ErrNameOne = errors.New("name exactly one account by id or address")
+
+// AmbiguousError says an address names several accounts, as when one address
+// backs a Proton mail account and a Google calendar account. Candidates lists
+// each by id, provider and services so the caller can retry with an id.
+type AmbiguousError struct {
+	Ref        string
+	Candidates []string
+}
+
+func (e *AmbiguousError) Error() string {
+	return fmt.Sprintf("%q matches more than one account; name one by id: %s", e.Ref, strings.Join(e.Candidates, ", "))
+}
+
+// Describe is one account as a candidate line: address, id, provider, services.
+func Describe(a store.Account) string {
+	return fmt.Sprintf("%s (%s; %s; services: %s)", a.Address, a.ID, a.Provider, strings.Join(a.ServiceNames(), "+"))
+}
+
+// ResolveOne is Resolve for a write: exactly one account, never a guess. An
+// address shared by several accounts is an AmbiguousError listing them.
+func ResolveOne(all []store.Account, ref string) (store.Account, error) {
+	if r := strings.ToLower(strings.TrimSpace(ref)); r == "all" || strings.HasPrefix(r, "group:") {
+		return store.Account{}, ErrNameOne
+	}
+	picked, err := Resolve(all, []string{ref})
+	if err != nil {
+		return store.Account{}, err
+	}
+	switch len(picked) {
+	case 1:
+		return picked[0], nil
+	case 0:
+		return store.Account{}, &NotFoundError{Ref: ref, Candidates: Candidates(all)}
+	}
+	c := make([]string, len(picked))
+	for i, a := range picked {
+		c[i] = Describe(a)
+	}
+	sort.Strings(c)
+	return store.Account{}, &AmbiguousError{Ref: ref, Candidates: c}
 }
 
 func Candidates(all []store.Account) []string {

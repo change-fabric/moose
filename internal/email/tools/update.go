@@ -62,11 +62,10 @@ func (d Deps) registerAccountUpdate(s *sdk.Server) {
 		if ref == "" || strings.EqualFold(ref, "all") || strings.HasPrefix(strings.ToLower(ref), "group:") {
 			return mcpkit.ErrorResult(ctx, "invalid_input", "name exactly one account by id or address"), AccountOut{}, nil
 		}
-		picked, err := fanout.Resolve(accts, []string{ref})
+		a, err := fanout.ResolveOne(accts, ref)
 		if err != nil {
 			return resolveError(ctx, err), AccountOut{}, nil
 		}
-		a := picked[0]
 		if in.IsDefault != nil && !*in.IsDefault {
 			if a.IsDefault {
 				return mcpkit.ErrorResult(ctx, "invalid_input", a.Address+" is the default account; make another account the default instead"), AccountOut{}, nil

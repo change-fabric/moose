@@ -101,14 +101,40 @@ func singleAccount(accts []store.Account, ref string) (store.Account, error) {
 	if strings.EqualFold(ref, "all") || strings.HasPrefix(strings.ToLower(ref), "group:") {
 		return store.Account{}, errors.New("name exactly one account by id or address")
 	}
-	picked, err := fanout.Resolve(accts, []string{ref})
+	a, err := fanout.ResolveOne(accts, ref)
 	if err != nil {
 		return store.Account{}, err
 	}
-	if len(picked) != 1 {
-		return store.Account{}, errors.New("name exactly one account by id or address")
+	if !a.Has(store.ServiceMail) {
+		return store.Account{}, &notMailError{Account: a}
 	}
-	return picked[0], nil
+	return a, nil
+}
+
+// notMailError says the named account never granted mail, as a calendar-only
+// connect.
+type notMailError struct{ Account store.Account }
+
+func (e *notMailError) Error() string {
+	return e.Account.Address + " (" + e.Account.ID + ") is connected for calendar only; mail tools cannot use it"
+}
+
+// mailOnly keeps the accounts that granted mail.
+func mailOnly(accts []store.Account) []store.Account {
+	return store.WithService(accts, store.ServiceMail)
+}
+
+// resolveMail is fanout.Resolve over the mail accounts. A reference that names
+// only calendar-only accounts is mail_not_available, not account_not_found.
+func resolveMail(accts []store.Account, refs []string) ([]store.Account, error) {
+	picked, err := fanout.Resolve(mailOnly(accts), refs)
+	var nf *fanout.NotFoundError
+	if errors.As(err, &nf) {
+		if all, err2 := fanout.Resolve(accts, refs); err2 == nil && len(all) > 0 {
+			return nil, &notMailError{Account: all[0]}
+		}
+	}
+	return picked, err
 }
 
 // writeAccount resolves the account of a write tool and checks the restated
@@ -120,12 +146,11 @@ func (d Deps) writeAccount(ctx context.Context, owner, ref, from string) (store.
 		return store.Account{}, mcpkit.ErrorResult(ctx, "internal", "could not list accounts")
 	}
 	if strings.TrimSpace(ref) == "" {
-		return store.Account{}, mcpkit.ErrorResult(ctx, "needs_account", "name the account (account_id: an id or exact address); candidates: "+strings.Join(fanout.Candidates(sendable(accts)), ", "))
+		return store.Account{}, mcpkit.ErrorResult(ctx, "needs_account", "name the account (account_id: an id or exact address); candidates: "+strings.Join(fanout.Candidates(sendable(mailOnly(accts))), ", "))
 	}
 	a, err := singleAccount(accts, ref)
 	if err != nil {
-		var nf *fanout.NotFoundError
-		if errors.As(err, &nf) {
+		if isResolveErr(err) {
 			return store.Account{}, resolveError(ctx, err)
 		}
 		return store.Account{}, mcpkit.ErrorResult(ctx, "invalid_input", err.Error())
@@ -385,8 +410,7 @@ func (d Deps) updateDraft(ctx context.Context, req *sdk.CallToolRequest, in Upda
 		}
 		named, err := singleAccount(accts, ref)
 		if err != nil {
-			var nf *fanout.NotFoundError
-			if errors.As(err, &nf) {
+			if isResolveErr(err) {
 				return resolveError(ctx, err), DraftOut{}, nil
 			}
 			return mcpkit.ErrorResult(ctx, "invalid_input", err.Error()), DraftOut{}, nil

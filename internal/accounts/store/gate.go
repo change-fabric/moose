@@ -1,6 +1,9 @@
 package store
 
-import "context"
+import (
+	"context"
+	"sort"
+)
 
 // GateProviders wraps st so accounts of a switched-off provider read as
 // StatusProviderDisabled. Tools and the send engine use the wrapped store, so
@@ -69,4 +72,32 @@ func (g *gated) FindAccountByAddress(ctx context.Context, owner, address string)
 		return a, err
 	}
 	return g.mark(a), nil
+}
+
+// Has reports whether the account holds a grant for service. A legacy record
+// reads as mail only (see upgrade).
+func (a Account) Has(service string) bool {
+	_, ok := a.Services[service]
+	return ok
+}
+
+// ServiceNames lists the services the account holds, sorted.
+func (a Account) ServiceNames() []string {
+	out := make([]string, 0, len(a.Services))
+	for k := range a.Services {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// WithService keeps the accounts that hold service.
+func WithService(accts []Account, service string) []Account {
+	out := make([]Account, 0, len(accts))
+	for _, a := range accts {
+		if a.Has(service) {
+			out = append(out, a)
+		}
+	}
+	return out
 }

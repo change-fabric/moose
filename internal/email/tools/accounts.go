@@ -44,6 +44,8 @@ type AccountOut struct {
 	HourlyCap    *int                  `json:"hourly_cap,omitempty"`
 	SentThisHour *int                  `json:"sent_this_hour,omitempty"`
 	Capabilities provider.Capabilities `json:"capabilities"`
+	// Services lists what the account granted: "mail", "calendar".
+	Services []string `json:"services"`
 }
 
 // ListAccountsOut is the email_list_accounts output.
@@ -72,7 +74,7 @@ func (d Deps) registerListAccounts(s *sdk.Server) {
 		if err != nil {
 			return mcpkit.ErrorResult(ctx, "internal", "could not list accounts"), ListAccountsOut{}, nil
 		}
-		picked, err := fanout.Resolve(store.Connected(accts), in.Account)
+		picked, err := resolveMail(store.Connected(accts), in.Account)
 		if err != nil {
 			return resolveError(ctx, err), ListAccountsOut{}, nil
 		}
@@ -93,10 +95,25 @@ func (d Deps) registerListAccounts(s *sdk.Server) {
 // resolveError maps a Resolve failure to a tool error.
 func resolveError(ctx context.Context, err error) *sdk.CallToolResult {
 	var nf *fanout.NotFoundError
-	if errors.As(err, &nf) {
+	var amb *fanout.AmbiguousError
+	var nm *notMailError
+	switch {
+	case errors.As(err, &nf):
 		return mcpkit.ErrorResult(ctx, "account_not_found", nf.Error())
+	case errors.As(err, &amb):
+		return mcpkit.ErrorResult(ctx, "ambiguous_account", amb.Error())
+	case errors.As(err, &nm):
+		return mcpkit.ErrorResult(ctx, "mail_not_available", nm.Error())
 	}
 	return mcpkit.ErrorResult(ctx, "internal", "could not resolve the account")
+}
+
+// isResolveErr reports whether resolveError has a specific answer for err.
+func isResolveErr(err error) bool {
+	var nf *fanout.NotFoundError
+	var amb *fanout.AmbiguousError
+	var nm *notMailError
+	return errors.As(err, &nf) || errors.As(err, &amb) || errors.As(err, &nm)
 }
 
 func (d Deps) accountOut(ctx context.Context, a store.Account) (AccountOut, error) {
@@ -116,7 +133,7 @@ func accountOut(a store.Account, sent int) AccountOut {
 	out := AccountOut{
 		AccountID: a.ID, Provider: a.Provider, Address: a.Address, DisplayName: a.DisplayName,
 		Groups: groups, IsDefault: a.IsDefault, ColorIndex: a.ColorIndex, ColorHex: c.Hex, ColorName: c.Name, Status: a.Status,
-		LastSyncAt: a.LastSyncAt, LastError: a.LastError, SendEnabled: a.SendEnabled, Capabilities: a.Caps,
+		LastSyncAt: a.LastSyncAt, LastError: a.LastError, SendEnabled: a.SendEnabled, Capabilities: a.Caps, Services: a.ServiceNames(),
 	}
 	if store.Failing(a) {
 		// Stored ok so calls keep trying it, but its last call failed.

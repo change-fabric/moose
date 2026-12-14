@@ -101,7 +101,7 @@ func (d Deps) contactsList(ctx context.Context, req *sdk.CallToolRequest, in Con
 	if err != nil {
 		return mcpkit.ErrorResult(ctx, "internal", "could not list accounts"), ContactsListOut{}, nil
 	}
-	picked, err := fanout.Resolve(accts, in.Account)
+	picked, err := resolveMail(accts, in.Account)
 	if err != nil {
 		return resolveError(ctx, err), ContactsListOut{}, nil
 	}
@@ -293,12 +293,11 @@ func (d Deps) contactsPropose(ctx context.Context, req *sdk.CallToolRequest, in 
 		return mcpkit.ErrorResult(ctx, "internal", "could not list accounts"), ContactsProposeOut{}, nil
 	}
 	if strings.TrimSpace(in.AccountID) == "" {
-		return mcpkit.ErrorResult(ctx, "needs_account", "name the account whose contacts change (account_id: an id or exact address); candidates: "+strings.Join(fanout.Candidates(accts), ", ")), ContactsProposeOut{}, nil
+		return mcpkit.ErrorResult(ctx, "needs_account", "name the account whose contacts change (account_id: an id or exact address); candidates: "+strings.Join(fanout.Candidates(mailOnly(accts)), ", ")), ContactsProposeOut{}, nil
 	}
 	a, err := singleAccount(accts, in.AccountID)
 	if err != nil {
-		var nf *fanout.NotFoundError
-		if errors.As(err, &nf) {
+		if isResolveErr(err) {
 			return resolveError(ctx, err), ContactsProposeOut{}, nil
 		}
 		return mcpkit.ErrorResult(ctx, "invalid_input", err.Error()), ContactsProposeOut{}, nil

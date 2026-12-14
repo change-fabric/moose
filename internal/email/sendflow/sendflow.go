@@ -610,7 +610,7 @@ func (s *Service) accountPreview(ctx context.Context, a store.Account, action st
 	}
 	enabled := a.SendEnabled
 	pv := api.Preview{
-		Action: action, AccountID: a.ID, Nickname: nick, FromAddress: a.Address, DisplayName: a.DisplayName,
+		Action: action, AccountID: a.ID, Nickname: nick, FromAddress: a.Address, DisplayName: a.DisplayName, Provider: a.Provider, Services: a.ServiceNames(),
 		ColorIndex: a.ColorIndex, Color: a.Color, Pattern: a.Pattern, AccountStatus: a.Status, SendEnabled: &enabled,
 	}
 	accts, err := s.Store.ListAccounts(ctx, a.Owner)
@@ -625,7 +625,7 @@ func (s *Service) accountPreview(ctx context.Context, a store.Account, action st
 		if strings.TrimSpace(on) == "" {
 			on = o.Address
 		}
-		pv.Siblings = append(pv.Siblings, api.Sibling{AccountID: o.ID, Nickname: on, Address: o.Address, DisplayName: o.DisplayName})
+		pv.Siblings = append(pv.Siblings, api.Sibling{AccountID: o.ID, Nickname: on, Address: o.Address, DisplayName: o.DisplayName, Provider: o.Provider, Services: o.ServiceNames()})
 	}
 	if n, err := s.Store.HourlyCount(ctx, a.ID, s.now()); err == nil {
 		pv.HourlyCap, pv.SentThisHour = a.HourlyCap, n

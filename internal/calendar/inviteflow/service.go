@@ -559,7 +559,7 @@ func (s *Service) preview(ctx context.Context, a store.Account, action string) (
 	}
 	inv, cal := a.InviteEnabled, Granted(a)
 	pv := api.Preview{
-		Action: action, AccountID: a.ID, Nickname: nick, FromAddress: a.Address, DisplayName: a.DisplayName,
+		Action: action, AccountID: a.ID, Nickname: nick, FromAddress: a.Address, DisplayName: a.DisplayName, Provider: a.Provider, Services: a.ServiceNames(),
 		ColorIndex: a.ColorIndex, Color: a.Color, Pattern: a.Pattern, AccountStatus: a.Status, InviteEnabled: &inv, CalendarGranted: &cal,
 	}
 	accts, err := s.Store.ListAccounts(ctx, a.Owner)
@@ -574,7 +574,7 @@ func (s *Service) preview(ctx context.Context, a store.Account, action string) (
 		if strings.TrimSpace(on) == "" {
 			on = o.Address
 		}
-		pv.Siblings = append(pv.Siblings, api.Sibling{AccountID: o.ID, Nickname: on, Address: o.Address, DisplayName: o.DisplayName})
+		pv.Siblings = append(pv.Siblings, api.Sibling{AccountID: o.ID, Nickname: on, Address: o.Address, DisplayName: o.DisplayName, Provider: o.Provider, Services: o.ServiceNames()})
 	}
 	return pv, nil
 }

@@ -100,11 +100,15 @@ type From struct {
 	Local       string `json:"local"`
 	Domain      string `json:"domain"`
 	DisplayName string `json:"display_name,omitempty"`
-	Monogram    string `json:"monogram"`
-	Color       string `json:"color"`
-	ColorName   string `json:"color_name"`
-	Pattern     string `json:"pattern"`
-	Tokens      Tokens `json:"tokens"`
+	// Provider and Services are always shown with the account, so two accounts
+	// at one address read as two.
+	Provider  string   `json:"source,omitempty"`
+	Services  []string `json:"services,omitempty"`
+	Monogram  string   `json:"monogram"`
+	Color     string   `json:"color"`
+	ColorName string   `json:"color_name"`
+	Pattern   string   `json:"pattern"`
+	Tokens    Tokens   `json:"tokens"`
 	// ShowNick is false when the nickname is only the address, so the address
 	// is shown once.
 	ShowNick bool `json:"show_nick"`
@@ -363,7 +367,7 @@ func newFrom(pv api.Preview, accountID, address, kind string, now time.Time) (*F
 		mono = strings.ToUpper(string(r[0]))
 	}
 	f := &From{
-		AccountID: accountID, Nickname: nick, Address: address, Local: local, Domain: domain, DisplayName: pv.DisplayName,
+		AccountID: accountID, Nickname: nick, Address: address, Local: local, Domain: domain, DisplayName: pv.DisplayName, Provider: pv.Provider, Services: pv.Services,
 		Monogram: mono, Color: col.Hex, ColorName: col.Name, Pattern: col.Pattern, Tokens: TokensOf(col),
 		ShowNick:     !sameAddress(nick, address),
 		Eyebrow:      eyebrow(kind),
@@ -377,7 +381,7 @@ func newFrom(pv api.Preview, accountID, address, kind string, now time.Time) (*F
 		}
 		f.LastSent = fmt.Sprintf("Last sent from this account %s ago to %d %s", Since(now, pv.LastSent.At), pv.LastSent.Recipients, who)
 	}
-	return f, LookAlikes(Account{Nickname: nick, Address: address, DisplayName: pv.DisplayName}, pv.Siblings)
+	return f, LookAlikes(Account{ID: accountID, Nickname: nick, Address: address, DisplayName: pv.DisplayName}, pv.Siblings)
 }
 
 func sameAddress(a, b string) bool {

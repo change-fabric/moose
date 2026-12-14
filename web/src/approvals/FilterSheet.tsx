@@ -4,7 +4,7 @@ import { Sheet } from "./Sheet";
 
 export interface Facets {
   types: ActionType[];
-  accounts: string[];
+  accounts: { key: string; label: string }[];
   outcomes: string[];
 }
 
@@ -56,9 +56,9 @@ export function FilterSheet({ filters, onChange, facets, history, count, onClose
         <legend>Account</legend>
         {facets.accounts.length === 0 && <p className="hint">No accounts yet.</p>}
         {facets.accounts.map((a) => (
-          <label key={a} className="check">
-            <input type="checkbox" checked={filters.accounts.includes(a)} onChange={() => onChange({ ...filters, accounts: toggle(filters.accounts, a) })} />
-            <span className="addr-text">{a}</span>
+          <label key={a.key} className="check">
+            <input type="checkbox" checked={filters.accounts.includes(a.key)} onChange={() => onChange({ ...filters, accounts: toggle(filters.accounts, a.key) })} />
+            <span className="addr-text">{a.label}</span>
           </label>
         ))}
       </fieldset>

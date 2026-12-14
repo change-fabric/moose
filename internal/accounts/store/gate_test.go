@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -63,5 +64,21 @@ func TestGateProvidersHidesAccountsOfASwitchedOffProvider(t *testing.T) {
 	microsoftOn = true
 	if got := status(gated); got["acc_m"] != store.StatusOK {
 		t.Fatalf("after enabling: %v", got)
+	}
+}
+
+func TestServiceHelpers(t *testing.T) {
+	g := store.ServiceGrant{}
+	mail := store.Account{ID: "m", Services: map[string]store.ServiceGrant{store.ServiceMail: g}}
+	both := store.Account{ID: "b", Services: map[string]store.ServiceGrant{store.ServiceMail: g, store.ServiceCalendar: g}}
+	cal := store.Account{ID: "c", Services: map[string]store.ServiceGrant{store.ServiceCalendar: g}}
+	if !mail.Has(store.ServiceMail) || mail.Has(store.ServiceCalendar) {
+		t.Error("Has")
+	}
+	if got := strings.Join(both.ServiceNames(), ","); got != "calendar,mail" {
+		t.Errorf("ServiceNames = %q", got)
+	}
+	if got := store.WithService([]store.Account{mail, both, cal}, store.ServiceCalendar); len(got) != 2 || got[0].ID != "b" || got[1].ID != "c" {
+		t.Errorf("WithService = %+v", got)
 	}
 }

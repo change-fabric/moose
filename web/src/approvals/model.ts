@@ -70,8 +70,9 @@ export interface Row {
   id: string;
   kind: string;
   type: ActionType;
-  accountKey: string; // facet value: the account's address
+  accountKey: string; // facet value: the account id (the address only when the request names no account)
   accountLabel: string;
+  facetLabel: string; // nickname first, address second: the filter and its pill
   paint?: Paint;
   title: string;
   created: string;
@@ -111,14 +112,23 @@ export function plainText(v: ApprovalView): string {
   return parts.join("\n").toLowerCase();
 }
 
+// accountLabelOf names an account for a filter or row: nickname first, address
+// second. Two accounts may share an address, so the address alone is never the
+// whole name when a nickname is known.
+export function accountLabelOf(nick: string | undefined, addr: string): string {
+  const n = (nick ?? "").trim();
+  return n && addr && n.toLowerCase() !== addr.toLowerCase() ? `${n} (${addr})` : addr || n;
+}
+
 export function queueRow(it: QueueItem): Row {
   const addr = it.from?.address ?? "";
   return {
     id: it.id ?? "",
     kind: it.kind ?? "",
     type: typeOf(it.kind),
-    accountKey: addr || it.trust?.account || "",
+    accountKey: it.from?.account_id || addr || it.trust?.account || "",
     accountLabel: addr || it.trust?.account || "No account",
+    facetLabel: accountLabelOf(it.from?.nickname, addr) || it.trust?.account || "No account",
     paint: paintOf(it),
     title: titleOf(it),
     created: it.created,
@@ -179,8 +189,9 @@ export function historyRow(e: HistoryEntry): Row {
     id: e.id,
     kind: e.kind,
     type: typeOf(e.kind),
-    accountKey: addr || e.account_id || "",
-    accountLabel: nick && addr ? `${nick} (${addr})` : addr || nick || (e.account_id ? `Account ${e.account_id}` : "No account"),
+    accountKey: v?.from?.account_id || e.account_id || addr || "",
+    accountLabel: accountLabelOf(nick, addr) || (e.account_id ? `Account ${e.account_id}` : "No account"),
+    facetLabel: accountLabelOf(nick, addr) || (e.account_id ? `Account ${e.account_id}` : "No account"),
     paint: paintOf(v, e),
     title: v ? titleOf(v) : kindTitle(e.kind),
     created: e.created,
