@@ -4,11 +4,59 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Nightly full matrix, including the Microsoft e2e projects.
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+# A newer push to the same PR cancels the older run. Never cancels main,
+# schedule or manual runs.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  # Decides which jobs a pull request can affect. Plain git, no third-party
+  # action. Anything that is not a pull_request runs everything. The go job
+  # always runs (docs-check, license and coverage ratchets read the whole repo).
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ui: ${{ steps.f.outputs.ui }}
+      ms: ${{ steps.f.outputs.ms }}
+      qamail: ${{ steps.f.outputs.qamail }}
+      terraform: ${{ steps.f.outputs.terraform }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: f
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" != "pull_request" ]; then
+            printf 'ui=true\nms=true\nqamail=true\nterraform=true\n' | tee -a "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files="$(git diff --name-only "$BASE"...HEAD)"
+          echo "$files"
+          any() { if grep -Eq "$1" <<<"$files"; then echo true; else echo false; fi; }
+          # The e2e fixture builds real Go binaries, so any shared Go package counts.
+          common='^(\.github/|Makefile$|go\.mod$|go\.sum$|scripts/)'
+          ui="$(any "$common|^(web/|test/web/|internal/webui/|internal/approver/|internal/email/|internal/accounts/|internal/calendar/|internal/mcpkit/|internal/oauthas/|cmd/)")"
+          qamail="$(any "$common|^(deploy/qa-mail/|test/qamail/|cmd/|internal/email/)")"
+          terraform="$(any '^(\.github/|Makefile$|deploy/terraform/|scripts/(terraform|tfplan|tfvars))')"
+          ms="$(any "$common|^(internal/email/graph/|internal/email/provider/|internal/calendar/graph/|internal/calendar/provider/|internal/accounts/|test/web/(fixture/|lib\.ts|playwright\.config\.ts|package)|web/package)|[Mm]icrosoft")"
+          if [ "$ms" = false ] && git diff -U0 "$BASE"...HEAD -- web test/web | grep -Eiq '^[+-].*microsoft'; then ms=true; fi
+          printf 'ui=%s\nms=%s\nqamail=%s\nterraform=%s\n' "$ui" "$ms" "$qamail" "$terraform" | tee -a "$GITHUB_OUTPUT"
+
   go:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -45,6 +93,8 @@ jobs:
         run: make license-check
 
   qa-mail:
+    needs: changes
+    if: ${{ needs.changes.outputs.qamail == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -64,6 +114,8 @@ jobs:
         run: make qa-mail-down
 
   qa-mail-host:
+    needs: changes
+    if: ${{ needs.changes.outputs.qamail == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -74,6 +126,8 @@ jobs:
         run: make qa-mail-host-test && bash -n scripts/qa-mail
 
   a11y:
+    needs: changes
+    if: ${{ needs.changes.outputs.ui == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -91,6 +145,8 @@ jobs:
         run: make a11y-web
 
   web:
+    needs: changes
+    if: ${{ needs.changes.outputs.ui == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -116,14 +172,22 @@ jobs:
   # (test/web/fixture): every flow, then the screenshot matrix. Playwright runs in
   # the pinned image through scripts/playwright; the host needs only Docker.
   web-e2e:
+    needs: changes
+    if: ${{ needs.changes.outputs.ui == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         browser: [chromium, webkit]
+        shard: ['1/2', '2/2']
     env:
       GO: go
+      # The microsoft projects run only when Microsoft-related paths changed
+      # (and always on main and nightly).
+      E2E_PROJECTS: ${{ matrix.browser }}-google${{ needs.changes.outputs.ms == 'true' && format(' {0}-microsoft', matrix.browser) || '' }}
+      E2E_SHARD: ${{ matrix.shard }}
+      MOOSE_PLAYWRIGHT_NPM_CACHE: ${{ github.workspace }}/.cache/playwright-npm
     steps:
       - uses: actions/checkout@v4
         with:
@@ -131,34 +195,46 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Flows, keyboard, forms, layout and p95 (Google-only and microsoft.enabled)
-        run: make e2e-web E2E_PROJECTS="${{ matrix.browser }}-google ${{ matrix.browser }}-microsoft"
+      # The npm download cache of the Playwright container's npm ci. npm
+      # verifies every cached tarball against package-lock integrity.
+      - uses: actions/cache@v4
+        with:
+          path: .cache/playwright-npm
+          key: playwright-npm-${{ hashFiles('test/web/package-lock.json') }}
+          restore-keys: playwright-npm-
+      - name: Flows, keyboard, forms, layout and p95
+        timeout-minutes: 20
+        run: make e2e-web
       - name: Upload the report, p95 results and failure traces
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-results-${{ matrix.browser }}-${{ github.sha }}
+          name: e2e-results-${{ matrix.browser }}-${{ strategy.job-index }}-${{ github.sha }}
           path: |
             test/web/results
             test/web/test-results
           if-no-files-found: ignore
           retention-days: 14
       - name: Deployed project compiles and lists
-        if: ${{ matrix.browser == 'chromium' }}
+        if: ${{ matrix.browser == 'chromium' && matrix.shard == '1/2' }}
+        timeout-minutes: 3
         run: MOOSE_E2E_BASE_URL=https://example.invalid ./scripts/playwright npx playwright test --list --project chromium-deployed
       - name: Screenshot matrix
         if: ${{ !cancelled() }}
-        run: make screens E2E_PROJECTS="${{ matrix.browser }}-google ${{ matrix.browser }}-microsoft"
+        timeout-minutes: 15
+        run: make screens
       - name: Upload screenshots
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: screenshots-${{ matrix.browser }}-${{ github.sha }}
+          name: screenshots-${{ matrix.browser }}-${{ strategy.job-index }}-${{ github.sha }}
           path: test/web/screenshots
           if-no-files-found: warn
           retention-days: 14
 
   terraform:
+    needs: changes
+    if: ${{ needs.changes.outputs.terraform == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
