@@ -192,6 +192,9 @@ func buildConnect(ctx context.Context, cfg config.Config, log *slog.Logger, load
 	gated := store.GateProviders(st, enabledProviders(*e))
 	w := &wiring{store: st, tools: gated, guard: guard, bundle: deps.Bundle,
 		providers: &accountprov.Source{Store: st, Seal: seal, OAuth: google, Configs: configs, Log: log}}
+	if w.providers.ProtonDialer, err = buildProtonDialer(e.Proton, needAWS); err != nil {
+		return fail(err)
+	}
 	var cursorBase []byte
 	if e.OAuthEnabled() {
 		if w.oauth, err = buildOAuth(*e, key, st, seal, guard, log, base.Scheme != "https"); err != nil {

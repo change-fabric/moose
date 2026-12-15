@@ -83,7 +83,11 @@ type Source struct {
 	// the trusted roots (nil means the system pool) and how TCP is opened.
 	SMTPIMAPRootCAs *x509.CertPool
 	SMTPIMAPDialer  func(ctx context.Context, network, addr string) (net.Conn, error)
-	Now             func() time.Time
+	// ProtonDialer opens TCP for proton accounts only (the tailnet dialer in
+	// production). It wins over SMTPIMAPDialer for proton; other providers
+	// never see it. Nil falls back to SMTPIMAPDialer, then a direct dial.
+	ProtonDialer func(ctx context.Context, network, addr string) (net.Conn, error)
+	Now          func() time.Time
 	// Log receives write-back failures and the codes of refused refreshes and
 	// Graph requests. Nil discards them. It never receives a token.
 	Log *slog.Logger
@@ -123,6 +127,9 @@ func (s *Source) Provider(ctx context.Context, a store.Account) (provider.Provid
 		cfg, err := s.smtpimapConfig(ctx, a)
 		if err != nil {
 			return nil, err
+		}
+		if s.ProtonDialer != nil {
+			cfg.Dialer = s.ProtonDialer
 		}
 		return proton.New(cfg)
 	}

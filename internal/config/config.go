@@ -193,6 +193,22 @@ type EmailSMTPIMAP struct {
 // coming soon.
 type EmailProton struct {
 	Enabled bool `yaml:"enabled"`
+	// Tailnet reaches Bridge through the owner's tailnet (MOOSE_EMAIL_PROTON_TAILNET).
+	// It needs the two SSM parameter names below and limits the dialer to the
+	// two gateway endpoints named here. It does not turn Proton on.
+	Tailnet bool `yaml:"tailnet"`
+	// TailnetIDParam and TailnetSecretParam name the SSM SecureString
+	// parameters holding the tailnet OAuth client (MOOSE_EMAIL_PROTON_TAILNET_*_PARAM).
+	TailnetIDParam     string `yaml:"tailnet_id_param"`
+	TailnetSecretParam string `yaml:"tailnet_secret_param"`
+	// The gateway endpoints (MOOSE_EMAIL_PROTON_{IMAP,SMTP}_{HOST,PORT,SECURITY}).
+	// Ports are strings so an unset value stays distinguishable.
+	IMAPHost     string `yaml:"imap_host"`
+	IMAPPort     string `yaml:"imap_port"`
+	IMAPSecurity string `yaml:"imap_security"`
+	SMTPHost     string `yaml:"smtp_host"`
+	SMTPPort     string `yaml:"smtp_port"`
+	SMTPSecurity string `yaml:"smtp_security"`
 }
 
 // ProtonEnabled reports whether the Proton Mail provider is on.
@@ -426,6 +442,15 @@ func applyEnv(cfg *Config, getenv func(string) string) error {
 		set(&cfg.Email.Microsoft.ClientSecret, "MOOSE_MICROSOFT_CLIENT_SECRET")
 		setBool(&cfg.Email.Send.Live, "MOOSE_EMAIL_SEND_LIVE")
 		setBool(&cfg.Email.Proton.Enabled, "MOOSE_EMAIL_PROTON_ENABLED")
+		setBool(&cfg.Email.Proton.Tailnet, "MOOSE_EMAIL_PROTON_TAILNET")
+		set(&cfg.Email.Proton.TailnetIDParam, "MOOSE_EMAIL_PROTON_TAILNET_ID_PARAM")
+		set(&cfg.Email.Proton.TailnetSecretParam, "MOOSE_EMAIL_PROTON_TAILNET_SECRET_PARAM")
+		set(&cfg.Email.Proton.IMAPHost, "MOOSE_EMAIL_PROTON_IMAP_HOST")
+		set(&cfg.Email.Proton.IMAPPort, "MOOSE_EMAIL_PROTON_IMAP_PORT")
+		set(&cfg.Email.Proton.IMAPSecurity, "MOOSE_EMAIL_PROTON_IMAP_SECURITY")
+		set(&cfg.Email.Proton.SMTPHost, "MOOSE_EMAIL_PROTON_SMTP_HOST")
+		set(&cfg.Email.Proton.SMTPPort, "MOOSE_EMAIL_PROTON_SMTP_PORT")
+		set(&cfg.Email.Proton.SMTPSecurity, "MOOSE_EMAIL_PROTON_SMTP_SECURITY")
 		setBool(&cfg.Email.Calendar.Invite.Live, "MOOSE_CALENDAR_INVITE_LIVE")
 		if getenv("MOOSE_EMAIL_SMTPIMAP_ENABLED") != "" || getenv("MOOSE_EMAIL_SMTPIMAP_ALLOWED_HOSTS") != "" {
 			if cfg.Email.SMTPIMAP == nil {
