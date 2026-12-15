@@ -178,3 +178,11 @@ func TestExtractedTextShowsContentAStylesheetCanUnhide(t *testing.T) {
 		t.Error("the hidden paragraph did not raise the mismatch flag")
 	}
 }
+
+func TestStyleContentRefusedButContentSizingKept(t *testing.T) {
+	for _, ok := range []string{`<div style="align-content:center;width:max-content">x</div>`, `<style>td{min-width:fit-content}</style><p>x</p>`} {
+		if err := mailmsg.CheckHTML(ok, nil); err != nil {
+			t.Errorf("%q refused: %v", ok, err)
+		}
+	}
+}

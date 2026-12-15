@@ -21,6 +21,9 @@ import (
 const (
 	MaxHTML      = 96 << 10
 	MaxHTMLDepth = 32
+	// MaxExtracted is the most extracted text an approval shows. HTML that reads
+	// as more is refused, so no part of a message is beyond the approver.
+	MaxExtracted = 16 << 10
 	maxHTMLTags  = 4000
 	maxStyle     = 4 << 10
 	maxOffences  = 12
@@ -59,6 +62,7 @@ var tagAttrs = map[string]map[string]bool{
 func allowedAttr(tag, attr string) bool { return globalAttrs[attr] || tagAttrs[tag][attr] }
 
 var cssEscape = regexp.MustCompile(`\\([0-9a-fA-F]{1,6}[ \t\r\n\f]?|[^\n])`)
+var styleContent = regexp.MustCompile(`(^|[;{}])content:`)
 var cssComment = regexp.MustCompile(`(?s)/\*.*?(\*/|$)`)
 
 // styleBanned are the CSS substrings that load something or run code. They are
@@ -97,6 +101,10 @@ func styleOffence(css string) string {
 		if strings.Contains(flat, w) {
 			return "a style uses " + strconv.Quote(w)
 		}
+	}
+	// Generated content (p::after{content:"..."}) adds text no preview can show.
+	if styleContent.MatchString(flat) {
+		return `a style uses "content:"`
 	}
 	return ""
 }
@@ -201,6 +209,9 @@ loop:
 		if o := styleOffence(styleText.String()); o != "" {
 			add("a <style> block is refused: %s", strings.TrimPrefix(o, "a style "))
 		}
+	}
+	if len(offences) == 0 && len(htmltext.ConvertShowingHidden(s)) > MaxExtracted {
+		add("the HTML reads as more than %d KB of text, more than an approval can show in full", MaxExtracted>>10)
 	}
 	if len(offences) == 0 {
 		return nil
@@ -339,8 +350,8 @@ var urlRun = regexp.MustCompile(`(?i)(https?://|mailto:)\S+`)
 // the approval page.
 func ExtractedText(h string) string {
 	t := htmltext.ConvertShowingHidden(h)
-	if len(t) > 16<<10 {
-		t = strings.ToValidUTF8(t[:16<<10], "") + "\n[cut]"
+	if len(t) > MaxExtracted {
+		t = strings.ToValidUTF8(t[:MaxExtracted], "") + "\n[cut]"
 	}
 	return t
 }
