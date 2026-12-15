@@ -69,6 +69,9 @@ type Options struct {
 	JoinTimeout       time.Duration
 	PeerLookupTimeout time.Duration
 	DialTimeout       time.Duration
+	// RetireDelay is how long a replaced node stays open for connections other
+	// callers still hold (default 5 minutes).
+	RetireDelay time.Duration
 }
 
 // Tailnet is a Dialer that joins lazily and reuses one node. It is safe for
@@ -77,8 +80,9 @@ type Tailnet struct {
 	newNode NodeFactory
 	opt     Options
 
-	mu   sync.Mutex
-	node Node
+	mu      sync.Mutex
+	node    Node
+	joining *join
 }
 
 var _ Dialer = (*Tailnet)(nil)
@@ -94,19 +98,50 @@ func New(newNode NodeFactory, opt Options) *Tailnet {
 	if opt.DialTimeout <= 0 {
 		opt.DialTimeout = defaultDialTimeout
 	}
+	if opt.RetireDelay <= 0 {
+		opt.RetireDelay = 5 * time.Minute
+	}
 	return &Tailnet{newNode: newNode, opt: opt}
 }
 
+// join is one in-flight join that every waiting caller shares.
+type join struct {
+	done chan struct{}
+	node Node
+	err  error
+}
+
 // ensure returns the joined node, joining if there is none. A failed join is
-// not cached, so the next call tries again. Concurrent callers wait on the
-// same join.
+// not cached, so the next call tries again. The join runs on its own context
+// (bounded by JoinTimeout), so callers wait on it without holding the lock and
+// each returns as soon as its own ctx ends.
 func (t *Tailnet) ensure(ctx context.Context) (Node, error) {
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	if t.node != nil {
-		return t.node, nil
+		n := t.node
+		t.mu.Unlock()
+		return n, nil
 	}
-	jctx, cancel := context.WithTimeout(ctx, t.opt.JoinTimeout)
+	j := t.joining
+	if j == nil {
+		j = &join{done: make(chan struct{})}
+		t.joining = j
+		go t.runJoin(j)
+	}
+	t.mu.Unlock()
+	select {
+	case <-j.done:
+		if j.err != nil {
+			return nil, j.err
+		}
+		return j.node, nil
+	case <-ctx.Done():
+		return nil, fmt.Errorf("%w: gave up waiting to join the tailnet: %v", ErrTailnetUnavailable, ctx.Err())
+	}
+}
+
+func (t *Tailnet) runJoin(j *join) {
+	jctx, cancel := context.WithTimeout(context.Background(), t.opt.JoinTimeout)
 	defer cancel()
 	type res struct {
 		n   Node
@@ -123,23 +158,29 @@ func (t *Tailnet) ensure(ctx context.Context) (Node, error) {
 		}
 		ch <- res{n, err}
 	}()
+	var r res
 	select {
-	case r := <-ch:
-		if r.err != nil {
-			return nil, fmt.Errorf("%w: join the tailnet: %v", ErrTailnetUnavailable, r.err)
-		}
-		t.node = r.n
-		return t.node, nil
+	case r = <-ch:
 	case <-jctx.Done():
 		// The goroutine may still finish; close what it built so a late node
 		// does not leak.
 		go func() {
-			if r := <-ch; r.n != nil {
-				_ = r.n.Close()
+			if late := <-ch; late.n != nil {
+				_ = late.n.Close()
 			}
 		}()
-		return nil, fmt.Errorf("%w: joining the tailnet took longer than %s", ErrTailnetUnavailable, t.opt.JoinTimeout)
+		r.err = fmt.Errorf("joining the tailnet took longer than %s", t.opt.JoinTimeout)
 	}
+	t.mu.Lock()
+	if r.err != nil {
+		j.err = fmt.Errorf("%w: join the tailnet: %v", ErrTailnetUnavailable, r.err)
+	} else {
+		j.node = r.n
+		t.node = r.n
+	}
+	t.joining = nil
+	t.mu.Unlock()
+	close(j.done)
 }
 
 func (t *Tailnet) joined() bool {
@@ -148,19 +189,22 @@ func (t *Tailnet) joined() bool {
 	return t.node != nil
 }
 
-// drop forgets n (if it is still current) and closes it.
-func (t *Tailnet) drop(n Node) {
+// retire forgets n (if it is still current) so the next call rejoins. It does
+// not close n at once: connections other callers already hold ride on it. It
+// closes after RetireDelay.
+func (t *Tailnet) retire(n Node) {
 	t.mu.Lock()
 	if t.node == n {
 		t.node = nil
 	}
 	t.mu.Unlock()
-	_ = n.Close()
+	time.AfterFunc(t.opt.RetireDelay, func() { _ = n.Close() })
 }
 
 // Dial connects to addr (host:port) through the tailnet. The host is a peer
-// name looked up in the peer list. A failed dial on a reused node rejoins once
-// and retries. The whole call stays inside RequestBudget.
+// name looked up in the peer list. A failed dial on a reused node (not a
+// cancelled caller) rejoins once and retries. The whole call stays inside
+// RequestBudget.
 func (t *Tailnet) Dial(ctx context.Context, network, addr string) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(ctx, RequestBudget)
 	defer cancel()
@@ -174,9 +218,9 @@ func (t *Tailnet) Dial(ctx context.Context, network, addr string) (net.Conn, err
 		return nil, err
 	}
 	conn, err := t.dialOn(ctx, n, network, host, port)
-	if err != nil && reused {
+	if err != nil && reused && ctx.Err() == nil {
 		// The reused node may be stale (the container was frozen and thawed).
-		t.drop(n)
+		t.retire(n)
 		if n, err = t.ensure(ctx); err != nil {
 			return nil, err
 		}

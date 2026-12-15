@@ -17,7 +17,7 @@ import (
 
 type fakeNode struct {
 	upErr   error
-	upBlock bool
+	upBlock atomic.Bool
 	peerErr error
 	dialErr error
 	closed  atomic.Int32
@@ -26,7 +26,7 @@ type fakeNode struct {
 }
 
 func (n *fakeNode) Up(ctx context.Context) error {
-	if n.upBlock {
+	if n.upBlock.Load() {
 		<-ctx.Done()
 		return ctx.Err()
 	}
@@ -87,7 +87,7 @@ func TestTailnetNodeReusedAcrossCalls(t *testing.T) {
 }
 
 func TestTailnetJoinTimeout(t *testing.T) {
-	n := &fakeNode{upBlock: true}
+	n := blockedNode()
 	f, _ := factory(n)
 	d := New(f, Options{JoinTimeout: 50 * time.Millisecond})
 	start := time.Now()
@@ -99,7 +99,7 @@ func TestTailnetJoinTimeout(t *testing.T) {
 		t.Fatalf("join did not stop at its timeout: %s", time.Since(start))
 	}
 	// A failed join is not cached: the next call tries again.
-	n.upBlock = false
+	n.upBlock.Store(false)
 	if c, err := d.Dial(context.Background(), "tcp", "gw:1143"); err != nil {
 		t.Fatalf("retry after a failed join: %v", err)
 	} else {
@@ -137,7 +137,7 @@ func TestTailnetRejoinsOnceWhenReusedNodeFails(t *testing.T) {
 	stale := &fakeNode{dialErr: errors.New("stale")}
 	fresh := &fakeNode{}
 	f, built := factory(stale, fresh)
-	d := New(f, Options{})
+	d := New(f, Options{RetireDelay: 50 * time.Millisecond})
 	if _, err := d.Dial(context.Background(), "tcp", "gw:1143"); !errors.Is(err, ErrGatewayUnreachable) {
 		t.Fatalf("first dial on a new node should not retry: %v", err)
 	}
@@ -147,8 +147,18 @@ func TestTailnetRejoinsOnceWhenReusedNodeFails(t *testing.T) {
 		t.Fatalf("rejoin: %v", err)
 	}
 	c.Close()
-	if built.Load() != 2 || stale.closed.Load() == 0 {
-		t.Fatalf("built=%d staleClosed=%d, want a second node and the stale one closed", built.Load(), stale.closed.Load())
+	if built.Load() != 2 {
+		t.Fatalf("built=%d, want a second node", built.Load())
+	}
+	if stale.closed.Load() != 0 {
+		t.Fatal("the replaced node was closed at once, which would cut connections other callers hold")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for stale.closed.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if stale.closed.Load() == 0 {
+		t.Fatal("the replaced node was never closed")
 	}
 	if err := d.Close(); err != nil || fresh.closed.Load() != 1 {
 		t.Fatalf("close: %v closed=%d", err, fresh.closed.Load())
@@ -206,4 +216,55 @@ func TestSSMCredentialsReadOnceAndNamedPathsOnly(t *testing.T) {
 	if _, _, err := SSMCredentials(f, "/p/id", "/missing")(context.Background()); err == nil {
 		t.Fatal("missing parameter did not fail")
 	}
+}
+
+// TestTailnetCallerCancelDuringSharedJoin: a caller whose own context ends
+// returns at once even while another caller's join is still running.
+func TestTailnetCallerCancelDuringSharedJoin(t *testing.T) {
+	n := blockedNode()
+	f, _ := factory(n)
+	d := New(f, Options{JoinTimeout: 5 * time.Second})
+	go d.Dial(context.Background(), "tcp", "gw:1143") // starts the join
+	time.Sleep(50 * time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := d.Dial(ctx, "tcp", "gw:1143")
+	if !errors.Is(err, ErrTailnetUnavailable) || time.Since(start) > time.Second {
+		t.Fatalf("err=%v after %s, want a prompt tailnet_unavailable", err, time.Since(start))
+	}
+}
+
+// TestTailnetFailedDialDoesNotCloseSharedNode: a cancelled caller never
+// retires the shared node, and a failed dial does not close it at once.
+func TestTailnetFailedDialDoesNotCloseSharedNode(t *testing.T) {
+	n := &fakeNode{}
+	f, _ := factory(n)
+	d := New(f, Options{RetireDelay: time.Hour})
+	c, err := d.Dial(context.Background(), "tcp", "gw:1143")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+	n.dialErr = errors.New("smtp port closed")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := d.Dial(ctx, "tcp", "gw:1025"); err == nil {
+		t.Fatal("cancelled dial succeeded")
+	}
+	if n.closed.Load() != 0 || !d.joined() {
+		t.Fatal("a cancelled caller retired the shared node")
+	}
+	if _, err := d.Dial(context.Background(), "tcp", "gw:1025"); err == nil {
+		t.Fatal("failing dial succeeded")
+	}
+	if n.closed.Load() != 0 {
+		t.Fatal("a failed dial closed the node at once")
+	}
+}
+
+func blockedNode() *fakeNode {
+	n := &fakeNode{}
+	n.upBlock.Store(true)
+	return n
 }
