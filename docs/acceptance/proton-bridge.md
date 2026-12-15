@@ -6,7 +6,7 @@ ships off and flips only in its own PR after this page says `passed`.
 
 Run on a machine that has Proton Mail Bridge on loopback, with no AWS and no prod:
 
-    MOOSE_PROTON_ENV_FILE=<file with the ten PROTON_BRIDGE_* values> \
+    MOOSE_PROTON_ENV_FILE=<file with the ten PROTON_BRIDGE_* values, plus an optional PROTON_BRIDGE_CERT_SHA256> \
       scripts/proton-env-run make proton-bridge-test
 
 `PROTON_BRIDGE_PROFILE=<name>` reads `PROTON_<NAME>_BRIDGE_*` instead, so one file can hold two hosts.
@@ -60,7 +60,7 @@ Unknown means conservative.
 
 ## Step 9: real send over Bridge SMTP (added after the first run)
 
-Not run yet. It submits one message through `SendDraft`, the function the approved-send path uses, when `PROTON_BRIDGE_REAL_SEND_TO` is set (recipient from the environment, never committed; the user is present). It records the Message-ID Bridge keeps and whether Sent ends up with a duplicate after about 40 s. It does NOT prove the approved-send flow: Bridge keeps no custom IMAP keywords on Drafts, so that flow needs the no-draft proton send route (the lead's Phase 2).
+Run once on the Mini on 2026-12-14 (result in table row 9). It submits one message through `SendDraft`, the function the approved-send path uses, when `PROTON_BRIDGE_REAL_SEND_TO` is set (recipient from the environment, never committed; the user is present). It records the Message-ID Bridge keeps and whether Sent ends up with a duplicate after about 40 s. It does NOT prove the approved-send flow: Bridge keeps no custom IMAP keywords on Drafts, so that flow needs the no-draft proton send route (the lead's Phase 2).
 
 ## Mini results (recorded 2026-12-14 from the lead session)
 

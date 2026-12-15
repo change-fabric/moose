@@ -225,13 +225,16 @@ func TestProtonBridge(t *testing.T) {
 			if err != nil {
 				t.Fatalf("search by subject: %v", err)
 			}
-			found := false
+			// Every hit must carry the subject (IMAP SUBJECT matches substrings), so a
+			// Search that ignored the subject would fail here.
+			want := strings.ToLower(first.Subject)
+			allHaveSubject := len(byText.Messages) > 0
 			for _, m := range byText.Messages {
-				found = found || m.ID == first.ID || m.Subject == first.Subject
+				allHaveSubject = allHaveSubject && strings.Contains(strings.ToLower(m.Subject), want)
 			}
-			t.Logf("search by a message's subject returns a message with that subject: %v (%d hits)", found, len(byText.Messages))
-			if !found {
-				t.Error("a subject search did not return a message with the subject it was built from")
+			t.Logf("every subject-search hit carries the subject: %v (%d hits)", allHaveSubject, len(byText.Messages))
+			if !allHaveSubject {
+				t.Error("a subject search returned no hits, or a hit without the subject it was built from")
 			}
 		}
 	})

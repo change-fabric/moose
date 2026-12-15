@@ -402,12 +402,14 @@ remote-ci:
 # renamed here.
 PROTON_DIAL_HOST ?= host.docker.internal
 
-# PROTON_BRIDGE_PROFILE picks which set of ten values to read: unset reads
+# PROTON_BRIDGE_PROFILE picks which set of values to read (ten, plus an optional
+# CERT_SHA256 whose absence skips the captured-pin cross-check): unset reads
 # PROTON_BRIDGE_*, a name such as mini reads PROTON_MINI_BRIDGE_*. Profile
 # names come from the environment, never from this file.
 proton-bridge-test:
 	@set -e; \
 	pfx=PROTON_BRIDGE_; \
+	case "$${PROTON_BRIDGE_PROFILE:-}" in *[!A-Za-z0-9_]*) echo "PROTON_BRIDGE_PROFILE must match [A-Za-z0-9_]+" >&2; exit 2;; esac; \
 	if [ -n "$${PROTON_BRIDGE_PROFILE:-}" ]; then pfx="PROTON_$$(printf %s "$$PROTON_BRIDGE_PROFILE" | tr a-z A-Z)_BRIDGE_"; fi; \
 	eval "h=\$${$${pfx}IMAP_HOST:-}"; \
 	test -n "$$h" || { echo "run through scripts/proton-env-run with $${pfx}* set" >&2; exit 2; }; \
