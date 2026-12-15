@@ -1,6 +1,7 @@
 package smtpimap
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/tls"
@@ -8,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/mail"
+	"net/textproto"
 	"sort"
 	"strings"
 	"time"
@@ -28,10 +30,16 @@ const (
 	threadFetchCap = 256 << 10
 )
 
+// rawFallbackCap bounds the whole-message read (BODY.PEEK[]) used when the
+// server's body structure cannot be parsed: room for one MaxAttachment in
+// base64 plus messageFetchCap for the rest. A var so tests can lower it.
+var rawFallbackCap int64 = provider.MaxAttachment*4/3 + messageFetchCap
+
 type mailboxInfo struct{ name, role string }
 
 // session is one logged-in IMAPS connection.
 type session struct {
+	p       *Provider
 	c       *imapclient.Client
 	ctx     context.Context
 	release func()
@@ -62,7 +70,7 @@ func (p *Provider) open(ctx context.Context) (*session, error) {
 		}
 		c = imapclient.New(tc, nil)
 	}
-	s := &session{c: c, ctx: ctx, release: release}
+	s := &session{p: p, c: c, ctx: ctx, release: release}
 	if err := c.WaitGreeting(); err != nil {
 		s.close()
 		return nil, mapIMAP(ctx, err)
@@ -364,6 +372,13 @@ func (p *Provider) Search(ctx context.Context, q provider.Query) (provider.Searc
 // only (a search result); otherwise it reads up to bodyCap bytes of each
 // message and fills the body and attachment list. The result is newest first
 // in the order of uids.
+//
+// It asks for the basic BODY structure, not BODYSTRUCTURE: Proton Bridge
+// sends extension data the imap library cannot parse. The basic form has no
+// Content-Disposition, so a full read takes disposition and filename from the
+// raw part headers. When even the basic structure fails to parse, the
+// connection is gone; fetchMessages reconnects and reads each message whole
+// with BODY.PEEK[] (see fetchRawMessages).
 func (s *session) fetchMessages(name string, validity uint32, uids []imap.UID, bodyCap uint32) ([]provider.Message, error) {
 	if len(uids) == 0 {
 		return nil, nil
@@ -376,9 +391,12 @@ func (s *session) fetchMessages(name string, validity uint32, uids []imap.UID, b
 	}
 	bufs, err := s.c.Fetch(set, &imap.FetchOptions{
 		UID: true, Flags: true, InternalDate: true,
-		BodyStructure: &imap.FetchItemBodyStructure{Extended: true},
+		BodyStructure: &imap.FetchItemBodyStructure{Extended: false},
 		BodySection:   []*imap.FetchItemBodySection{section},
 	}).Collect()
+	if isStructureErr(err) {
+		return s.fetchRawMessages(name, validity, uids, bodyCap > 0)
+	}
 	if err != nil {
 		return nil, s.err(err)
 	}
@@ -392,9 +410,106 @@ func (s *session) fetchMessages(name string, validity uint32, uids []imap.UID, b
 		if b == nil || len(b.BodySection) == 0 {
 			continue
 		}
-		m, err := s.buildMessage(name, validity, b, bodyCap > 0)
+		raw := b.BodySection[0].Bytes
+		parts := structureParts(b.BodyStructure)
+		if bodyCap > 0 {
+			fromRaw, _ := rawParts(raw) // a truncated read still names its early parts
+			parts = withHeaders(parts, fromRaw)
+		}
+		m, err := s.buildMessage(name, validity, fetched{uid: b.UID, flags: b.Flags, date: b.InternalDate, raw: raw}, parts, bodyCap > 0)
 		if err != nil {
 			continue // an unparseable message is skipped, not fatal
+		}
+		out = append(out, m)
+	}
+	return out, nil
+}
+
+// isStructureErr reports a failure to parse a BODY or BODYSTRUCTURE response.
+// The imap library has no typed error for it, so this matches the grammar
+// names its decoder wraps the failure in ("in body-type-mpart: ...").
+func isStructureErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "body-type-") || strings.Contains(msg, "body-ext-") || strings.Contains(msg, "body-fld-")
+}
+
+// reconnect replaces a connection the client closed after a parse error and
+// selects name read-only again.
+func (s *session) reconnect(name string) error {
+	_ = s.c.Close()
+	s.release()
+	s.release = func() {}
+	ns, err := s.p.open(s.ctx)
+	if err != nil {
+		return err
+	}
+	s.c, s.release = ns.c, ns.release
+	_, err = s.selectBox(name, true)
+	return err
+}
+
+// fetched is what buildMessage needs from a FETCH.
+type fetched struct {
+	uid   imap.UID
+	flags []imap.Flag
+	date  time.Time
+	raw   []byte
+}
+
+// fetchRaw reads one whole message with BODY.PEEK[] (never BODY[], so \Seen
+// is left alone) after checking its RFC822.SIZE against rawFallbackCap.
+func (s *session) fetchRaw(uid imap.UID) (fetched, error) {
+	var set imap.UIDSet
+	set.AddNum(uid)
+	info, err := s.c.Fetch(set, &imap.FetchOptions{UID: true, Flags: true, InternalDate: true, RFC822Size: true}).Collect()
+	if err != nil {
+		return fetched{}, s.err(err)
+	}
+	if len(info) == 0 {
+		return fetched{}, fmt.Errorf("%w: uid %d", provider.ErrNotFound, uid)
+	}
+	if info[0].RFC822Size > rawFallbackCap {
+		return fetched{}, fmt.Errorf("%w: message is %d bytes, over the %d byte limit for reading it whole (its body structure could not be parsed)",
+			provider.ErrTooLarge, info[0].RFC822Size, rawFallbackCap)
+	}
+	got, err := s.c.Fetch(set, &imap.FetchOptions{UID: true, BodySection: []*imap.FetchItemBodySection{{Peek: true}}}).Collect()
+	if err != nil {
+		return fetched{}, s.err(err)
+	}
+	if len(got) == 0 || len(got[0].BodySection) == 0 {
+		return fetched{}, fmt.Errorf("%w: uid %d", provider.ErrNotFound, uid)
+	}
+	return fetched{uid: uid, flags: info[0].Flags, date: info[0].InternalDate, raw: got[0].BodySection[0].Bytes}, nil
+}
+
+// fetchRawMessages is the fallback for a body structure the client cannot
+// parse: each message is read whole and its parts come from net/mail and
+// mime/multipart, numbered as the server numbers them. A message over
+// rawFallbackCap fails a single-message read with ErrTooLarge and is skipped
+// in a search or thread.
+func (s *session) fetchRawMessages(name string, validity uint32, uids []imap.UID, full bool) ([]provider.Message, error) {
+	if err := s.reconnect(name); err != nil {
+		return nil, err
+	}
+	var out []provider.Message
+	for _, u := range uids {
+		f, err := s.fetchRaw(u)
+		if errors.Is(err, provider.ErrTooLarge) && len(uids) > 1 {
+			continue
+		}
+		if errors.Is(err, provider.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		parts, _ := rawParts(f.raw)
+		m, err := s.buildMessage(name, validity, f, parts, full)
+		if err != nil {
+			continue
 		}
 		out = append(out, m)
 	}
@@ -410,25 +525,24 @@ func hasFlag(flags []imap.Flag, f imap.Flag) bool {
 	return false
 }
 
-func (s *session) buildMessage(name string, validity uint32, b *imapclient.FetchMessageBuffer, full bool) (provider.Message, error) {
-	raw := b.BodySection[0].Bytes
-	hdr, err := mail.ReadMessage(bytes.NewReader(raw))
+func (s *session) buildMessage(name string, validity uint32, f fetched, parts []mimePart, full bool) (provider.Message, error) {
+	hdr, err := mail.ReadMessage(bytes.NewReader(f.raw))
 	if err != nil {
 		return provider.Message{}, err
 	}
 	h := hdr.Header
 	date, err := h.Date()
 	if err != nil {
-		date = b.InternalDate
+		date = f.date
 	}
 	from := parseAddresses(h, "From")
 	var fromAddr provider.Address
 	if len(from) > 0 {
 		fromAddr = from[0]
 	}
-	atts := attachments(b.BodyStructure)
+	atts := attachments(parts)
 	m := provider.Message{
-		ID:             messageID(name, validity, b.UID),
+		ID:             messageID(name, validity, f.uid),
 		ThreadID:       threadIDFromHeader(h),
 		Mailboxes:      []string{s.neutral(name)},
 		From:           fromAddr,
@@ -438,11 +552,12 @@ func (s *session) buildMessage(name string, validity uint32, b *imapclient.Fetch
 		Date:           date,
 		RFCMessageID:   strings.TrimSpace(h.Get("Message-Id")),
 		References:     strings.TrimSpace(h.Get("References")),
-		Unread:         !hasFlag(b.Flags, imap.FlagSeen),
+		Unread:         !hasFlag(f.flags, imap.FlagSeen),
 		HasAttachments: len(atts) > 0,
 	}
 	if full {
-		m.BodyText, m.BodyHTML = bodies(raw)
+		m.BodyText, m.BodyHTML = bodies(f.raw)
+		m.Snippet = snippet(m.BodyText)
 		m.Attachments = atts
 	}
 	return m, nil
@@ -568,30 +683,63 @@ func (p *Provider) OpenAttachment(ctx context.Context, messageID, attachmentID s
 	}
 	var set imap.UIDSet
 	set.AddNum(uid)
-	bufs, err := s.c.Fetch(set, &imap.FetchOptions{UID: true, BodyStructure: &imap.FetchItemBodyStructure{Extended: true}}).Collect()
-	if err != nil {
+	bufs, err := s.c.Fetch(set, &imap.FetchOptions{UID: true, BodyStructure: &imap.FetchItemBodyStructure{Extended: false}}).Collect()
+	var sp *mimePart
+	var body []byte
+	switch {
+	case isStructureErr(err):
+		// The client dropped the connection; read the message whole and
+		// find the part by the same path numbering.
+		if err := s.reconnect(name); err != nil {
+			return nil, provider.AttachmentMeta{}, err
+		}
+		f, err := s.fetchRaw(uid)
+		if err != nil {
+			return nil, provider.AttachmentMeta{}, err
+		}
+		parts, _ := rawParts(f.raw)
+		if sp = findPart(parts, path); sp != nil {
+			body = sp.body
+		}
+	case err != nil:
 		return nil, provider.AttachmentMeta{}, s.err(err)
-	}
-	if len(bufs) == 0 {
+	case len(bufs) == 0:
 		return nil, provider.AttachmentMeta{}, fmt.Errorf("%w: message %s", provider.ErrNotFound, messageID)
+	default:
+		sp = findPart(structureParts(bufs[0].BodyStructure), path)
+		if sp == nil {
+			break
+		}
+		if sp.size > provider.MaxAttachment {
+			return nil, provider.AttachmentMeta{ID: attachmentID, Filename: sp.filename, MIMEType: sp.mediaType, Size: sp.size},
+				fmt.Errorf("%w: %d bytes", provider.ErrTooLarge, sp.size)
+		}
+		// The basic structure has no Content-Disposition: read the part's
+		// MIME header with its body.
+		mimeHdr := &imap.FetchItemBodySection{Part: path, Specifier: imap.PartSpecifierMIME, Peek: true}
+		part := &imap.FetchItemBodySection{Part: path, Peek: true}
+		got, err := s.c.Fetch(set, &imap.FetchOptions{UID: true, BodySection: []*imap.FetchItemBodySection{mimeHdr, part}}).Collect()
+		if err != nil {
+			return nil, provider.AttachmentMeta{}, s.err(err)
+		}
+		if len(got) == 0 {
+			return nil, provider.AttachmentMeta{}, fmt.Errorf("%w: attachment %q", provider.ErrNotFound, attachmentID)
+		}
+		for _, sec := range got[0].BodySection {
+			if sec.Section.Specifier == imap.PartSpecifierMIME {
+				if h, err := textproto.NewReader(bufio.NewReader(bytes.NewReader(sec.Bytes))).ReadMIMEHeader(); err == nil || len(h) > 0 {
+					*sp = withHeaders([]mimePart{*sp}, []mimePart{partFromHeader(h, sp.path, nil)})[0]
+				}
+			} else {
+				body = sec.Bytes
+			}
+		}
 	}
-	sp := findPart(bufs[0].BodyStructure, path)
-	if sp == nil || !isAttachment(sp) {
+	if sp == nil || !isAttachment(*sp) || body == nil {
 		return nil, provider.AttachmentMeta{}, fmt.Errorf("%w: attachment %q", provider.ErrNotFound, attachmentID)
 	}
-	meta := provider.AttachmentMeta{ID: attachmentID, Filename: sp.Filename(), MIMEType: sp.MediaType(), Size: decodedSize(sp)}
-	if meta.Size > provider.MaxAttachment {
-		return nil, meta, fmt.Errorf("%w: %d bytes", provider.ErrTooLarge, meta.Size)
-	}
-	part := &imap.FetchItemBodySection{Part: path, Peek: true}
-	got, err := s.c.Fetch(set, &imap.FetchOptions{UID: true, BodySection: []*imap.FetchItemBodySection{part}}).Collect()
-	if err != nil {
-		return nil, meta, s.err(err)
-	}
-	if len(got) == 0 || len(got[0].BodySection) == 0 {
-		return nil, meta, fmt.Errorf("%w: attachment %q", provider.ErrNotFound, attachmentID)
-	}
-	data, err := io.ReadAll(io.LimitReader(decodePart(sp.Encoding, got[0].BodySection[0].Bytes), provider.MaxAttachment+1))
+	meta := provider.AttachmentMeta{ID: attachmentID, Filename: sp.filename, MIMEType: sp.mediaType, Size: sp.size}
+	data, err := io.ReadAll(io.LimitReader(decodePart(sp.encoding, body), provider.MaxAttachment+1))
 	if err != nil {
 		return nil, meta, fmt.Errorf("smtpimap: decode attachment: %w", err)
 	}
