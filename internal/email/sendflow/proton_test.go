@@ -455,3 +455,36 @@ func TestProtonApprovedSendBlockedWhenFlagTurnedOff(t *testing.T) {
 		t.Fatal("SMTP received the message while proton is off")
 	}
 }
+
+// TestRequestSendNoDraftWhitespaceEditCreatesNewRequest: the body is keyed
+// exactly, so a corrected indentation or an added blank line is a new
+// message, never the old approval.
+func TestRequestSendNoDraftWhitespaceEditCreatesNewRequest(t *testing.T) {
+	r, _ := protonRig(t)
+	m := hello
+	m.Body = "func f() {\nreturn\n}"
+	first := r.requestMessage(m)
+	seen := map[string]bool{first.RequestID: true}
+	for name, body := range map[string]string{
+		"leading indentation": "func f() {\n\treturn\n}",
+		"trailing blank line": "func f() {\nreturn\n}\n\n",
+	} {
+		e := m
+		e.Body = body
+		it := r.requestMessage(e)
+		if seen[it.RequestID] {
+			t.Errorf("%s: reused request %s", name, it.RequestID)
+		}
+		seen[it.RequestID] = true
+		got, err := mailmsg.Parse(r.snapshot(it.RequestID))
+		if err != nil || !strings.HasPrefix(got.Body, body[:len(body)-2]) {
+			t.Errorf("%s: snapshot body %q does not carry the edit %q (%v)", name, got.Body, body, err)
+		}
+	}
+	// A line-ending-only difference is the same message.
+	e := m
+	e.Body = strings.ReplaceAll(m.Body, "\n", "\r\n")
+	if it := r.requestMessage(e); it.RequestID != first.RequestID {
+		t.Errorf("CRLF body made a new request %s", it.RequestID)
+	}
+}

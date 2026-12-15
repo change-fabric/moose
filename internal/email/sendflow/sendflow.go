@@ -413,7 +413,8 @@ func (s *Service) requestMessage(ctx context.Context, a store.Account, p provide
 }
 
 // composeKey is a canonical hash of the composed fields: addresses trimmed,
-// lowercased and sorted per list, subject and body trimmed. It keys a
+// lowercased and sorted per list, subject trimmed, body exact (only CRLF is
+// read as LF), so any edit to the body, whitespace included, is a new message. It keys a
 // draft-less request instead of the raw sha, because the bytes carry a Date
 // that changes every second: a retry of the same message while its request
 // is alive must find that request, not create a second approval.
@@ -431,7 +432,7 @@ func composeKey(m Compose) string {
 	b, _ := json.Marshal(struct {
 		To, Cc, Bcc   []string
 		Subject, Body string
-	}{norm(m.To), norm(m.Cc), norm(m.Bcc), strings.TrimSpace(m.Subject), strings.TrimSpace(m.Body)})
+	}{norm(m.To), norm(m.Cc), norm(m.Bcc), strings.TrimSpace(m.Subject), strings.ReplaceAll(m.Body, "\r\n", "\n")})
 	sum := sha256.Sum256(b)
 	return "compose:" + hex.EncodeToString(sum[:])
 }
