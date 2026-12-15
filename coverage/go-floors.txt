@@ -78,4 +78,4 @@ github.com/change-fabric/moose/internal/textextract 85.1
 github.com/change-fabric/moose/internal/webui 83.8
 github.com/change-fabric/moose/internal/workspace/session 57.9
 github.com/change-fabric/moose/tools/coverfloor 84.0
-github.com/change-fabric/moose/internal/tailnetdial 75.8
+github.com/change-fabric/moose/internal/tailnetdial 84.3
