@@ -158,11 +158,10 @@ func (c *Client) sendJSON(ctx context.Context, method, path string, body []byte,
 
 // CreateDraft stores raw as a draft. The id is the ImmutableId, so it survives
 // moves and edits. Graph cannot set In-Reply-To or References on a created
-// draft, so a reply (raw names an In-Reply-To this mailbox holds) is made with
-// POST /me/messages/{id}/createReply, which puts it in the original's
-// conversation, and then patched to carry exactly moose's fields. Anything
-// else, including a reply to a message this mailbox does not hold, is a plain
-// POST /me/messages. DraftInput.ThreadID is not used: Graph assigns the
+// draft, so a reply (raw names an In-Reply-To this mailbox holds outside its
+// drafts) is made with POST /me/messages/{id}/createReply, which puts it in the
+// original's conversation. Anything else, including a reply to a message this
+// mailbox does not hold, is a plain POST /me/messages. DraftInput.ThreadID is not used: Graph assigns the
 // conversation itself.
 func (c *Client) CreateDraft(ctx context.Context, in provider.DraftInput) (provider.Draft, error) {
 	body, err := draftJSON(in.Raw)
@@ -192,14 +191,15 @@ func (c *Client) CreateDraft(ctx context.Context, in provider.DraftInput) (provi
 
 // findByInternetMessageID returns the ImmutableId of a message in this mailbox
 // whose internetMessageId is msgID, or "" when there is none (or msgID is
-// empty).
+// empty). Drafts are skipped: one can share the Message-ID (an earlier draft
+// of the same reply, a staging copy) and is never the message answered.
 func (c *Client) findByInternetMessageID(ctx context.Context, msgID string) (string, error) {
 	msgID = strings.TrimSpace(msgID)
 	if msgID == "" {
 		return "", nil
 	}
 	q := url.Values{
-		"$filter": {"internetMessageId eq " + odataString(clean(msgID))},
+		"$filter": {"internetMessageId eq " + odataString(clean(msgID)) + " and isDraft eq false"},
 		"$top":    {"1"},
 		"$select": {"id"},
 	}
@@ -217,13 +217,19 @@ func (c *Client) findByInternetMessageID(ctx context.Context, msgID string) (str
 	return res.Value[0].ID, nil
 }
 
-// createReply makes a reply draft to origID and replaces what Graph pre-fills
-// (the original sender as To, an RE: subject, the quoted original as an HTML
-// body) with body, the full draftJSON. If that PATCH fails the reply draft is
-// deleted, so no draft moose did not write is left behind.
+// createReply makes a reply draft to origID that already carries moose's
+// fields (body is the full draftJSON, sent as createReply's message parameter),
+// so Graph never holds a reply with only the quoted original. The docs do not
+// say whether message.body replaces the quoted original or is combined with
+// it, so the draft is then patched with the same fields, which makes the body
+// exactly moose's. If that PATCH fails the reply draft is deleted.
 func (c *Client) createReply(ctx context.Context, origID string, body []byte) (provider.Draft, error) {
+	req, err := json.Marshal(map[string]json.RawMessage{"message": body})
+	if err != nil {
+		return provider.Draft{}, err
+	}
 	var r draftMsg
-	if err := c.sendJSON(ctx, http.MethodPost, messagePath(origID)+"/createReply", []byte("{}"), &r); err != nil {
+	if err := c.sendJSON(ctx, http.MethodPost, messagePath(origID)+"/createReply", req, &r); err != nil {
 		return provider.Draft{}, err
 	}
 	if r.ID == "" {

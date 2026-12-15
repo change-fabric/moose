@@ -42,6 +42,8 @@ type stub struct {
 	mutateSent func(*stubMsg)
 	// failPatch makes every PATCH of a message answer 500.
 	failPatch bool
+	// replyIn is the message parameter of the last createReply call.
+	replyIn *inMessage
 }
 
 type stubMsg struct {
@@ -280,6 +282,7 @@ func (s *stub) list(w http.ResponseWriter, r *http.Request, folder string) {
 		imid = rest[:strings.Index(rest, "'")]
 	}
 	unread := strings.Contains(filter, "isRead eq false")
+	sent := strings.Contains(filter, "isDraft eq false")
 	needle := ""
 	if search != "" {
 		needle = strings.ToLower(strings.ReplaceAll(strings.TrimSuffix(strings.TrimPrefix(search, `"`), `"`), `\"`, ""))
@@ -288,7 +291,7 @@ func (s *stub) list(w http.ResponseWriter, r *http.Request, folder string) {
 	for _, m := range s.msgs {
 		switch {
 		case folder != "" && m.folder != folder, conv != "" && m.conv != conv, unread && !m.unread,
-			imid != "" && s.render(m, false)["internetMessageId"] != imid:
+			imid != "" && s.render(m, false)["internetMessageId"] != imid, sent && m.isDraft:
 			continue
 		case needle != "" && !strings.Contains(strings.ToLower(m.subject+" "+m.body), needle):
 			continue

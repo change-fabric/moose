@@ -368,6 +368,20 @@ func TestCreateDraftReplyUsesCreateReplyAndJoinsTheConversation(t *testing.T) {
 	if !created || !patched {
 		t.Fatalf("requests = %v, want createReply on %s then a PATCH of the new draft", s.Requests(), orig.ID)
 	}
+	// createReply itself carries moose's fields, so Graph never holds a draft
+	// with only the quoted original.
+	s.mu.Lock()
+	in := s.replyIn
+	s.mu.Unlock()
+	if in == nil {
+		t.Fatal("createReply was called without the message parameter")
+	}
+	if in.Subject != "Re: Quarterly plan" || in.Body == nil || in.Body.Content != "Sounds good.\n" || in.Body.ContentType != "text" ||
+		len(in.ToRecipients) != 1 || in.ToRecipients[0].EmailAddress.Address != "you@example.com" ||
+		len(in.CcRecipients) != 1 || in.CcRecipients[0].EmailAddress.Address != "cc@example.com" ||
+		in.BccRecipients == nil || in.From == nil || in.From.EmailAddress.Address != "me@example.com" {
+		t.Errorf("createReply message = %+v, want moose's subject, text body, from and recipients", in)
+	}
 	// The PATCH replaces what createReply pre-filled (sender as To, RE: subject,
 	// quoted HTML body) with moose's fields.
 	raw, err := c.GetDraftRaw(ctx, d.ID)
@@ -490,5 +504,33 @@ func TestCreateDraftReplyFailureAnswers(t *testing.T) {
 				t.Fatalf("err = %v, want one containing %q", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+// A draft can share the Message-ID it names (an earlier draft of the same
+// reply, or a staging copy). It is never the original: with no received or
+// sent match, the reply is a plain draft.
+func TestCreateDraftReplyNeverAnswersADraft(t *testing.T) {
+	c, s := newGraph(t)
+	ctx := context.Background()
+	first, err := c.CreateDraft(ctx, provider.DraftInput{Raw: approved(t)})
+	if err != nil || first.MessageID == "" {
+		t.Fatalf("draft = %+v, %v", first, err)
+	}
+	n := len(s.Requests())
+	if _, err := c.CreateDraft(ctx, provider.DraftInput{Raw: reply(t, first.MessageID)}); err != nil {
+		t.Fatal(err)
+	}
+	reqs := s.Requests()[n:]
+	for _, r := range reqs {
+		if strings.Contains(r, "createReply") {
+			t.Errorf("createReply on a draft: %v", reqs)
+		}
+	}
+	if !strings.Contains(reqs[0], "isDraft%20eq%20false") {
+		t.Errorf("lookup %s does not exclude drafts", reqs[0])
+	}
+	if last := reqs[len(reqs)-1]; last != "POST /v1.0/me/messages" {
+		t.Errorf("last request = %s, want POST /me/messages", last)
 	}
 }
