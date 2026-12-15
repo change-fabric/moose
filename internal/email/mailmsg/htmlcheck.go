@@ -74,6 +74,15 @@ func styleOffence(css string) string {
 	if len(css) > maxStyle {
 		return "a style is longer than " + strconv.Itoa(maxStyle) + " bytes"
 	}
+	// A comment delimiter inside a CSS string is not a comment, so the check
+	// runs both with comments removed and with them left in; either refuses.
+	if o := styleOffenceMode(css, true); o != "" {
+		return o
+	}
+	return styleOffenceMode(css, false)
+}
+
+func styleOffenceMode(css string, stripComments bool) string {
 	prev := ""
 	for css != prev { // decode until stable so a doubled escape cannot hide a word
 		prev = css
@@ -87,7 +96,9 @@ func styleOffence(css string) string {
 			}
 			return m[1:]
 		})
-		css = cssComment.ReplaceAllString(css, "")
+		if stripComments {
+			css = cssComment.ReplaceAllString(css, "")
+		}
 	}
 	var b strings.Builder
 	for _, r := range strings.ToLower(css) {
