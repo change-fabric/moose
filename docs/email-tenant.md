@@ -151,6 +151,48 @@ When a history row looks wrong, read it; never write or delete prod rows.
 A row without content shows a title from its kind and the account id; that is
 rendering, not missing data.
 
+## Proton Mail through Bridge
+
+moose-email runs as a Lambda with no VPC, and Proton Bridge listens only on a
+machine you own, so the Lambda reaches it over your tailnet. The Lambda joins
+as an ephemeral node tagged `tag:moose-lambda` and dials a gateway on the
+Bridge host (tagged `tag:proton-bridge`) at IMAP port 1143 and SMTP submission
+port 1025. Only provider `proton` uses this path; Google, Microsoft and
+SMTP/IMAP accounts dial as before.
+
+1. Tailnet policy. Add both tags to `tagOwners`, and one grant letting
+   `tag:moose-lambda` reach `tcp:1143` and `tcp:1025` on `tag:proton-bridge`
+   and nothing else. You paste it in the admin console; moose never edits it.
+2. OAuth client. Create a Tailscale OAuth client allowed to mint auth keys for
+   `tag:moose-lambda`. Put its id and secret in two SSM Parameter Store
+   SecureString parameters (default names
+   `/moose/tailscale/TAILSCALE_LAMBDA_OAUTH_CLIENT_ID` and
+   `/moose/tailscale/TAILSCALE_LAMBDA_OAUTH_CLIENT_SECRET`) with
+   `aws ssm put-parameter --type SecureString --name <name> --value <value>`,
+   so the values stay out of Terraform state and the function environment.
+3. Gateway. Run the Bridge gateway on the Bridge host as a tailnet node tagged
+   `tag:proton-bridge`, listening on 1143 and 1025.
+4. Terraform. In `env/prod.tfvars` set `proton_bridge_enabled = true` and
+   `proton_bridge_imap_host` / `proton_bridge_smtp_host` to the gateway's
+   tailnet name (see `env/prod.tfvars.example`; ports and `starttls` default
+   to 1143, 1025 and `starttls`). If a customer managed KMS key encrypts the
+   parameters, also set `proton_bridge_ssm_kms_key_arn`. The plan then adds
+   `ssm:GetParameter` on those two parameters only and the
+   `MOOSE_EMAIL_PROTON_*` variables to moose-email. With the flag false
+   (the default) the plan adds nothing.
+5. Switch. `email.proton.enabled` in `deploy/lambda/moose-email.yaml` is its own
+   PR, after `docs/acceptance/proton-bridge.md` passes.
+
+Errors you may see: `tailnet_unavailable` (the Lambda could not join the
+tailnet or did not find the gateway in the peer list; check the OAuth
+parameters and the tags) and `proton_gateway_unreachable` (the gateway was
+found but did not answer; the Bridge host is off or asleep). Neither retries
+forever: join is capped at 10 seconds, peer lookup and dial at 5 seconds each,
+and the whole connection attempt at 30 seconds. The dialer refuses any address
+other than the two configured gateway endpoints. A warm Lambda reuses one
+tailnet node, so only the first Proton request after a cold start pays the
+join (about a second in a measured run).
+
 ## Operating it
 
 Kill switch: `moose-email kill-switch on [reason]`, `off`, `status`. Every

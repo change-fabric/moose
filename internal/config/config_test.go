@@ -385,6 +385,31 @@ func TestShippedProtonFlagOff(t *testing.T) {
 	}
 }
 
+// TestProtonTailnetEnvNames proves each MOOSE_EMAIL_PROTON_* name Terraform
+// sets (deploy/terraform/email/proton_bridge.tf) fills its config field.
+func TestProtonTailnetEnvNames(t *testing.T) {
+	cfg, err := Load(env(map[string]string{
+		"MOOSE_CONFIG": "../../deploy/lambda/moose-email.yaml", "MOOSE_DYNAMO_TABLE": "t",
+		"MOOSE_EMAIL_PROTON_TAILNET":              "true",
+		"MOOSE_EMAIL_PROTON_TAILNET_ID_PARAM":     "/p/id",
+		"MOOSE_EMAIL_PROTON_TAILNET_SECRET_PARAM": "/p/secret",
+		"MOOSE_EMAIL_PROTON_IMAP_HOST":            "gw", "MOOSE_EMAIL_PROTON_IMAP_PORT": "1143", "MOOSE_EMAIL_PROTON_IMAP_SECURITY": "starttls",
+		"MOOSE_EMAIL_PROTON_SMTP_HOST": "gw2", "MOOSE_EMAIL_PROTON_SMTP_PORT": "1025", "MOOSE_EMAIL_PROTON_SMTP_SECURITY": "ssl",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := cfg.Email.Proton
+	if !p.Tailnet || p.TailnetIDParam != "/p/id" || p.TailnetSecretParam != "/p/secret" ||
+		p.IMAPHost != "gw" || p.IMAPPort != "1143" || p.IMAPSecurity != "starttls" ||
+		p.SMTPHost != "gw2" || p.SMTPPort != "1025" || p.SMTPSecurity != "ssl" {
+		t.Fatalf("proton config = %+v", p)
+	}
+	if p.Enabled {
+		t.Fatal("the tailnet settings turned Proton on")
+	}
+}
+
 // TestProtonFlagFromEnv proves MOOSE_EMAIL_PROTON_ENABLED turns the provider on.
 func TestProtonFlagFromEnv(t *testing.T) {
 	cfg, err := Load(env(map[string]string{"MOOSE_CONFIG": "../../deploy/lambda/moose-email.yaml", "MOOSE_DYNAMO_TABLE": "t"}))

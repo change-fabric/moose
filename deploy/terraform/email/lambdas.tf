@@ -45,6 +45,27 @@ data "aws_iam_policy_document" "email" {
     actions   = ["sqs:SendMessage"]
     resources = [aws_sqs_queue.approval_events_dlq.arn]
   }
+
+  # Proton Bridge over the tailnet (proton_bridge.tf): read exactly the two
+  # OAuth parameters, and decrypt them only when a customer managed key seals
+  # them. No statement while proton_bridge_enabled is false.
+  dynamic "statement" {
+    for_each = var.proton_bridge_enabled ? [1] : []
+    content {
+      sid       = "TailnetOAuthParameters"
+      actions   = ["ssm:GetParameter"]
+      resources = local.proton_bridge_param_arns
+    }
+  }
+
+  dynamic "statement" {
+    for_each = var.proton_bridge_enabled && var.proton_bridge_ssm_kms_key_arn != "" ? [1] : []
+    content {
+      sid       = "TailnetOAuthParametersKey"
+      actions   = ["kms:Decrypt"]
+      resources = [var.proton_bridge_ssm_kms_key_arn]
+    }
+  }
 }
 
 # Send on approval: the approver invokes moose-email asynchronously with the
@@ -96,10 +117,11 @@ module "email" {
     MOOSE_EMAIL_SMTPIMAP_ALLOWED_HOSTS = var.qa_mail_enabled ? local.qa_mail_host : ""
     },
     var.microsoft_client_id == "" ? {} : { MOOSE_MICROSOFT_CLIENT_ID = var.microsoft_client_id },
+    local.proton_bridge_env,
   )
 }
 
-# moose-calendar serves /calendar/mcp. The OAuth authorization server (and the
+#moose-calendar serves /calendar/mcp. The OAuth authorization server (and the
 # protected-resource metadata for /calendar/mcp) stays in moose-email, so this
 # role holds the account table, the data key that opens stored refresh tokens
 # and the secrets the token refresh and the approver client need, and nothing
