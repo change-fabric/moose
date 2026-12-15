@@ -27,11 +27,18 @@ Docker, Terraform 1.11 or later, and a phone with a passkey authenticator.
 
 ## 2. Microsoft Entra app (optional)
 
-Microsoft stays off (`email.microsoft.enabled: false` in
-`deploy/lambda/moose-email.yaml`) until `docs/acceptance/microsoft-mail.md`
-passes. Registering the app does not turn it on. When you turn it on, also set
-`microsoft_enabled = true` in your tfvars: that schedules moose-email's
-staged-send sweep every 15 minutes and adds the `staged-sends-account-unavailable` and `staged-sends-errors` alarms.
+Microsoft is off by default, and the committed yaml keeps it off until
+`docs/acceptance/microsoft-mail.md` passes. Registering the app does not turn it
+on. To turn it on for your tenant, set `microsoft_enabled = true` in your tfvars,
+then plan and apply; do not edit the yaml. Set `microsoft_client_id` and store
+the client secret first (section 5), or both MCP servers fail at startup.
+
+The variable sets `MOOSE_EMAIL_MICROSOFT_ENABLED` on moose-email and
+moose-calendar, which overrides `email.microsoft.enabled` in both directions: if
+you turned Microsoft on by editing the yaml, set the variable too or the next
+apply turns it off. True also schedules moose-email's staged-send sweep every 15
+minutes and adds the `staged-sends-account-unavailable`, `staged-sends-errors`
+and `staged-sweep-silent` alarms.
 
 1. App registrations, New registration, account types "any organizational
    directory and personal Microsoft accounts".
@@ -179,10 +186,12 @@ SMTP/IMAP accounts dial as before.
    parameters, also set `proton_bridge_ssm_kms_key_arn`. The plan then adds
    `ssm:GetParameter` on those two parameters only and the
    `MOOSE_EMAIL_PROTON_*` variables to moose-email. With the flag false
-   (the default) the plan adds nothing.
-5. Switch. `email.proton.enabled` in `deploy/lambda/moose-email.yaml` is true in
-   prod. To turn it off, set it false and redeploy: existing requests stay, but
-   approved Proton sends are blocked.
+   (the default) the only variable is `MOOSE_EMAIL_PROTON_ENABLED=false`, which
+   keeps Proton off: moose-email does not start with Proton on and no gateway.
+5. Switch. With the gateway on, `email.proton.enabled` in
+   `deploy/lambda/moose-email.yaml` decides, and it is true. To turn Proton off,
+   set it false and redeploy: existing requests stay, but approved Proton sends
+   are blocked.
 
 Errors you may see: `tailnet_unavailable` (the Lambda could not join the
 tailnet or did not find the gateway in the peer list; check the OAuth

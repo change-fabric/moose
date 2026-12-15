@@ -359,6 +359,37 @@ func TestEnvOverridesInviteLive(t *testing.T) {
 		func(c Config) bool { return c.Email.Calendar.Invite.Live })
 }
 
+// TestEnvOverridesMicrosoftEnabled: one deployment turns Microsoft on without
+// editing the shipped yaml, the same way in both servers.
+func TestEnvOverridesMicrosoftEnabled(t *testing.T) {
+	const key = "MOOSE_EMAIL_MICROSOFT_ENABLED"
+	liveOverrideCases(t, "email: {provider: gmail, providers: [google, microsoft], microsoft: {enabled: LIVE}}\n", key,
+		func(c Config) bool { return c.Email.MicrosoftEnabled() })
+
+	for _, path := range []string{"../../deploy/lambda/moose-email.yaml", "../../deploy/lambda/moose-calendar.yaml"} {
+		for _, tc := range []struct {
+			env, providers string
+			on             bool
+		}{{"", "google", false}, {"false", "google", false}, {"true", "google,microsoft", true}} {
+			cfg, err := Load(env(map[string]string{"MOOSE_CONFIG": path, "MOOSE_DYNAMO_TABLE": "t", key: tc.env}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Join(cfg.Email.ProviderList(), ","); got != tc.providers || cfg.Email.MicrosoftEnabled() != tc.on {
+				t.Errorf("%s with %q: providers %s, on %v; want %s, %v", path, tc.env, got, cfg.Email.MicrosoftEnabled(), tc.providers, tc.on)
+			}
+		}
+	}
+
+	// A provider the file already lists is not added twice, and a file that turns
+	// Microsoft on without listing it is still refused when the variable is unset.
+	if cfg := load(t, "email: {provider: gmail, providers: [microsoft]}\n", map[string]string{key: "true"}); strings.Join(cfg.Email.ProviderList(), ",") != "microsoft" {
+		t.Errorf("providers = %v, want [microsoft]", cfg.Email.ProviderList())
+	}
+	unlisted := "email: {provider: gmail, providers: [google], microsoft: {enabled: true}}\n"
+	wantErr(t, load(t, unlisted, map[string]string{key: " "}).ValidateEmail(), "does not list microsoft")
+}
+
 // TestShippedProtonFlags pins the owner's Proton go-live: moose-email.yaml
 // turns email.proton.enabled on and every other committed Lambda config
 // keeps it off.

@@ -161,8 +161,9 @@ type Email struct {
 }
 
 // EmailMicrosoft configures the Microsoft provider. Enabled defaults to false
-// and stays false in the production config until Graph drafts and send land and
-// the tenant acceptance run is recorded. While false, Microsoft accounts that
+// and stays false in the committed config until the acceptance run is recorded.
+// MOOSE_EMAIL_MICROSOFT_ENABLED overrides it for one deployment, and true also
+// adds microsoft to email.providers. While false, Microsoft accounts that
 // are already connected are hidden from tools (status provider_disabled) with
 // their credentials kept, and the connect routes answer not found.
 type EmailMicrosoft struct {
@@ -440,6 +441,12 @@ func applyEnv(cfg *Config, getenv func(string) string) error {
 		set(&cfg.Email.Microsoft.ClientID, "MOOSE_MICROSOFT_CLIENT_ID")
 		set(&cfg.Email.Microsoft.ClientSecretRef, "MOOSE_MICROSOFT_OAUTH_SECRET_ARN")
 		set(&cfg.Email.Microsoft.ClientSecret, "MOOSE_MICROSOFT_CLIENT_SECRET")
+		setBool(&cfg.Email.Microsoft.Enabled, "MOOSE_EMAIL_MICROSOFT_ENABLED")
+		// The variable alone turns Microsoft on, so it lists the provider too. A
+		// config file that enables it without listing it still fails validation.
+		if strings.TrimSpace(getenv("MOOSE_EMAIL_MICROSOFT_ENABLED")) != "" && cfg.Email.Microsoft.Enabled && !cfg.Email.HasProvider(MailProviderMicrosoft) {
+			cfg.Email.Providers = append(cfg.Email.ProviderList(), MailProviderMicrosoft)
+		}
 		setBool(&cfg.Email.Send.Live, "MOOSE_EMAIL_SEND_LIVE")
 		setBool(&cfg.Email.Proton.Enabled, "MOOSE_EMAIL_PROTON_ENABLED")
 		setBool(&cfg.Email.Proton.Tailnet, "MOOSE_EMAIL_PROTON_TAILNET")

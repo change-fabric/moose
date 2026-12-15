@@ -1,6 +1,17 @@
 # The functions. Each role gets exactly what its service uses; only the
 # approver role holds kms:Sign on the receipt key.
 
+locals {
+  # Merged into both the email and the calendar function: if they disagreed, one
+  # server would hide accounts the other shows.
+  microsoft_switch_env = { MOOSE_EMAIL_MICROSOFT_ENABLED = tostring(var.microsoft_enabled) }
+
+  # The bundled yaml turns Proton on, and moose-email does not start with Proton
+  # on and no gateway ports. Proton cannot work here without the gateway, so turn
+  # it off.
+  proton_switch_env = var.proton_bridge_enabled ? {} : { MOOSE_EMAIL_PROTON_ENABLED = "false" }
+}
+
 data "aws_iam_policy_document" "email" {
   statement {
     sid = "Table"
@@ -94,8 +105,7 @@ module "email" {
   dead_letter_target_arn = aws_sqs_queue.approval_events_dlq.arn
 
   # MOOSE_MICROSOFT_OAUTH_SECRET_ARN is the name internal/config reads. Setting
-  # it does not enable Microsoft: email.microsoft.enabled in the bundled
-  # moose.yaml does.
+  # it does not enable Microsoft: local.microsoft_switch_env does.
   environment = merge({
     MOOSE_CONFIG                     = "/var/task/moose.yaml"
     MOOSE_ENV                        = "prod"
@@ -116,8 +126,10 @@ module "email" {
     MOOSE_EMAIL_SMTPIMAP_ENABLED       = tostring(var.qa_mail_enabled)
     MOOSE_EMAIL_SMTPIMAP_ALLOWED_HOSTS = var.qa_mail_enabled ? local.qa_mail_host : ""
     },
+    local.microsoft_switch_env,
     var.microsoft_client_id == "" ? {} : { MOOSE_MICROSOFT_CLIENT_ID = var.microsoft_client_id },
     local.proton_bridge_env,
+    local.proton_switch_env,
   )
 }
 
@@ -167,8 +179,8 @@ module "calendar" {
   api_execution_arn = aws_apigatewayv2_api.this.execution_arn
   memory_size       = 512
 
-  # The same account table and origin as moose-email. Microsoft and the
-  # calendar resource are switched by the bundled moose.yaml
+  # The same account table, origin and Microsoft switch as moose-email. The
+  # calendar resource is switched by the bundled moose.yaml
   # (deploy/lambda/moose-calendar.yaml), not by these variables.
   environment = merge({
     MOOSE_CONFIG                     = "/var/task/moose.yaml"
@@ -185,6 +197,7 @@ module "calendar" {
     MOOSE_EMAIL_SEND_LIVE            = tostring(var.email_send_live)
     MOOSE_CALENDAR_INVITE_LIVE       = tostring(var.calendar_invite_live)
     },
+    local.microsoft_switch_env,
     var.microsoft_client_id == "" ? {} : { MOOSE_MICROSOFT_CLIENT_ID = var.microsoft_client_id },
   )
 }

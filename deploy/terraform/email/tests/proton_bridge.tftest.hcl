@@ -1,6 +1,6 @@
 # Plan-level checks for the Proton Bridge tailnet wiring: the SSM read access and
-# the MOOSE_EMAIL_PROTON_* environment exist only when proton_bridge_enabled is
-# true. No AWS calls: the provider is mocked.
+# the gateway environment exist only when proton_bridge_enabled is true. The
+# on/off switch itself is in provider_switches.tftest.hcl. No AWS calls: the provider is mocked.
 mock_provider "aws" {
   mock_data "aws_caller_identity" {
     defaults = { account_id = "123456789012" }
@@ -31,7 +31,7 @@ run "disabled_adds_no_iam_and_no_env" {
 
   assert {
     condition     = length(local.proton_bridge_env) == 0
-    error_message = "proton_bridge_enabled=false must add no MOOSE_EMAIL_PROTON_* variable"
+    error_message = "proton_bridge_enabled=false must add no tailnet or gateway variable"
   }
   assert {
     condition     = length([for s in data.aws_iam_policy_document.email.statement : s.sid if startswith(s.sid, "TailnetOAuth")]) == 0
