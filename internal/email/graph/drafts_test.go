@@ -310,3 +310,18 @@ func TestGraphRefusesMultipart(t *testing.T) {
 		t.Fatalf("CreateDraft of a multipart message err = %v, want a mailmsg.Problem", err)
 	}
 }
+
+func TestGraphRefusesHTMLDrafts(t *testing.T) {
+	c, s := newGraph(t)
+	raw, err := mailmsg.Build(mailmsg.Message{From: "me@example.com", To: []string{"you@example.com"}, Subject: "s", Body: "hi", HTML: "<p>hi</p>"},
+		time.Date(2026, 3, 4, 10, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.CreateDraft(context.Background(), provider.DraftInput{Raw: raw}); !mailmsg.IsProblem(err) {
+		t.Fatalf("err = %v, want a mailmsg problem", err)
+	}
+	if n := len(s.Requests()); n != 0 {
+		t.Errorf("%d requests reached Graph for an HTML draft", n)
+	}
+}

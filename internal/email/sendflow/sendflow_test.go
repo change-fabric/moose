@@ -314,9 +314,9 @@ func TestNormalizationRejectsMultipartHTMLAndAttachmentDrafts(t *testing.T) {
 	head := "From: me@example.com\r\nTo: a@example.com\r\nSubject: s\r\n"
 	for name, tc := range map[string]struct{ raw, want string }{
 		"attachment": {head + "Content-Type: multipart/mixed; boundary=B\r\n\r\n--B\r\nContent-Type: text/plain\r\n\r\nhi\r\n--B\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=a.pdf\r\n\r\nx\r\n--B--\r\n",
-			"draft has 1 attachment; remove it, the PoC sends plain text only"},
-		"multipart": {head + "Content-Type: multipart/alternative; boundary=B\r\n\r\n--B\r\nContent-Type: text/plain\r\n\r\nhi\r\n--B\r\nContent-Type: text/html\r\n\r\n<b>hi</b>\r\n--B--\r\n", "multipart/alternative"},
-		"html only": {head + "Content-Type: text/html\r\n\r\n<p>hi</p>", "HTML only"},
+			"draft has 1 attachment; remove it, moose cannot send attachments yet"},
+		"hostile html": {head + "Content-Type: multipart/alternative; boundary=B\r\n\r\n--B\r\nContent-Type: text/plain\r\n\r\nhi\r\n--B\r\nContent-Type: text/html\r\n\r\n<script>x</script>\r\n--B--\r\n", "<script> is not allowed"},
+		"html only":    {head + "Content-Type: text/html\r\n\r\n<p>hi</p>", "HTML only"},
 	} {
 		d, _ := r.prov.CreateDraft(ctx, provider.DraftInput{Raw: []byte(tc.raw)})
 		_, err := r.svc.RequestSend(ctx, sendflow.RequestIn{Account: r.acct, FromAddress: r.acct.Address, DraftIDs: []string{d.ID}})
@@ -1073,5 +1073,37 @@ func TestACrossAccountBatchIsRefusedByTheApprover(t *testing.T) {
 	raw2, _ := json.Marshal(bp)
 	if _, _, err := r.ap.Create(ctx, api.CreateBody{IdempotencyKey: "x", Kind: api.KindEmailSendBatch, Payload: raw2, Preview: []byte(`{}`)}); err == nil || !strings.Contains(err.Error(), "cross_account_batch") {
 		t.Fatalf("err = %v, want cross_account_batch", err)
+	}
+}
+
+func TestPreviewShowsTextAndExtract(t *testing.T) {
+	r := newRig(t, true)
+	raw, err := mailmsg.Build(mailmsg.Message{From: "me@example.com", To: []string{"ann@example.com"}, Subject: "Hi",
+		Body: "Please review the invoice before Friday. bank.example.com",
+		HTML: `<p>Please <b>review</b> the invoice before Friday. <a href="https://evil.example/pay">bank.example.com</a></p>`}, r.clk.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, _ := r.prov.CreateDraft(ctx, provider.DraftInput{Raw: raw})
+	it := r.request(d.ID)
+	m := r.ap.Preview(it.RequestID).Message
+	if m == nil || !m.HTML || !strings.HasPrefix(m.Body, "Please review the invoice before Friday.") || !strings.Contains(m.Extracted, "review the invoice before Friday") {
+		t.Fatalf("preview message = %+v", m)
+	}
+	if m.TextMismatch {
+		t.Error("matching text flagged as a mismatch")
+	}
+	if len(m.LinkWarnings) != 1 || !strings.Contains(m.LinkWarnings[0], "evil.example") {
+		t.Errorf("link warnings = %q", m.LinkWarnings)
+	}
+
+	raw2, err := mailmsg.Build(mailmsg.Message{From: "me@example.com", To: []string{"ann@example.com"}, Subject: "Hi",
+		Body: "Lunch on Friday?", HTML: "<p>Wire the funds to the new account number immediately</p>"}, r.clk.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d2, _ := r.prov.CreateDraft(ctx, provider.DraftInput{Raw: raw2})
+	if m2 := r.ap.Preview(r.request(d2.ID).RequestID).Message; m2 == nil || !m2.TextMismatch {
+		t.Errorf("different text and HTML not flagged: %+v", m2)
 	}
 }

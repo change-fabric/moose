@@ -452,7 +452,7 @@ func composeKey(m Compose) string {
 // read. A live earlier request with the same key is returned as is; its
 // sealed bytes stand and raw is discarded.
 func (s *Service) requestRaw(ctx context.Context, a store.Account, p provider.Provider, draftID string, raw []byte, keyOverride string) (Item, error) {
-	parsed, err := mailmsg.Parse(raw)
+	parsed, err := mailmsg.ParseSendable(raw)
 	if err != nil {
 		var pr *mailmsg.Problem
 		if errors.As(err, &pr) {
@@ -709,6 +709,12 @@ func (s *Service) preview(ctx context.Context, a store.Account, m mailmsg.Parsed
 	pv.Message = &api.Message{
 		From: strings.ToLower(m.From.Address), Subject: m.Subject, Body: m.Body,
 		To: addrList(m.To), Cc: addrList(m.Cc), Bcc: addrList(m.Bcc),
+	}
+	if m.HTML != "" {
+		pv.Message.HTML = true
+		pv.Message.Extracted = mailmsg.ExtractedText(m.HTML)
+		pv.Message.TextMismatch = mailmsg.TextMismatch(m.Body, m.HTML)
+		pv.Message.LinkWarnings = mailmsg.LinkWarnings(m.HTML)
 	}
 	return pv, nil
 }

@@ -259,16 +259,16 @@ func (s *Service) settle(ctx context.Context, ap store.Approval, a store.Account
 // verifySent compares From, to, cc, bcc, subject and decoded text body of the
 // Sent copy with the approved parse. It returns "" when they agree.
 func (s *Service) verifySent(snapshot []byte, row store.SendRow, cp provider.SentCopy) string {
-	want, err := mailmsg.Parse(snapshot)
+	want, err := mailmsg.ParseMultipart(snapshot)
 	if err != nil {
 		return "the approved message could not be read"
 	}
 	if len(cp.Raw) == 0 {
-		return "the sent copy could not be read as plain text"
+		return "the sent copy could not be read"
 	}
-	got, err := mailmsg.Parse(cp.Raw)
+	got, err := mailmsg.ParseMultipart(cp.Raw)
 	if err != nil {
-		return "the sent copy could not be read as plain text"
+		return "the sent copy could not be read"
 	}
 	if diff := mailmsg.SemanticDiff(want, got); diff != "" {
 		return diff

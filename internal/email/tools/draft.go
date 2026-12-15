@@ -31,6 +31,8 @@ type CreateDraftIn struct {
 	Bcc         []string `json:"bcc,omitempty"`
 	Subject     string   `json:"subject,omitempty"`
 	Body        string   `json:"body,omitempty"`
+	// HTML is an optional HTML body. It needs Body as its plain-text alternative.
+	HTML string `json:"html,omitempty"`
 	// InReplyTo is the composite id of the message being answered.
 	InReplyTo string `json:"in_reply_to,omitempty"`
 }
@@ -73,8 +75,8 @@ func (d Deps) registerCreateDraft(s *sdk.Server) {
 	str := func(desc string) *jsonschema.Schema { return &jsonschema.Schema{Type: "string", Description: desc} }
 	mcpkit.AddTool(s, &sdk.Tool{
 		Name: ToolCreateDraft,
-		Description: "Create a plain-text draft in one account's mailbox. Nothing is sent. Name the account (account_id: its id or exact address) and restate " +
-			"its address exactly as from_address; a mismatch is an error. Plain text only: no attachments, no HTML. " +
+		Description: "Create a draft in one account's mailbox: plain text, or HTML with a required plain-text alternative. Nothing is sent. Name the account (account_id: its id or exact address) and restate " +
+			"its address exactly as from_address; a mismatch is an error. No attachments yet. " +
 			"To answer a message pass in_reply_to (its composite id); without account_id you get needs_account with the receiving account " +
 			"as `suggested` and the send-enabled accounts as `candidates`, and nothing is created. A reply from a different account than the one that " +
 			"received the message works but returns the warning reply_from_differs, and the approval page flags it. " + WriteGuidance,
@@ -88,7 +90,8 @@ func (d Deps) registerCreateDraft(s *sdk.Server) {
 				"cc":           strList("Cc addresses."),
 				"bcc":          strList("Bcc addresses."),
 				"subject":      str("Subject. For a reply it defaults to \"Re: \" and the original subject."),
-				"body":         str("Plain-text body."),
+				"body":         str("Plain-text body. Required when html is set: it is the text alternative."),
+				"html":         str("Optional HTML body, sent with body as its text alternative. Strict allow-list: text, table and inline formatting tags, https and mailto links, cid: images naming a part of the message. Scripts, forms, iframes, event handlers, external resources and url()/@import styles are refused, never rewritten."),
 				"in_reply_to":  str("Composite id (acc_...:message) of the message being answered. To defaults to its sender."),
 			},
 		},
@@ -258,7 +261,7 @@ func (d Deps) createDraft(ctx context.Context, req *sdk.CallToolRequest, in Crea
 		return bad, DraftOut{}, nil
 	}
 
-	m := mailmsg.Message{From: fromHeader(a), To: in.To, Cc: in.Cc, Bcc: in.Bcc, Subject: in.Subject, Body: in.Body}
+	m := mailmsg.Message{From: fromHeader(a), To: in.To, Cc: in.Cc, Bcc: in.Bcc, Subject: in.Subject, Body: in.Body, HTML: in.HTML}
 	var threadID string
 	if isReply {
 		if len(m.To) == 0 && len(m.Cc) == 0 && len(m.Bcc) == 0 {
@@ -338,7 +341,7 @@ func draftProblem(ctx context.Context, err error) *sdk.CallToolResult {
 
 // draftOut describes a saved draft by re-reading the bytes that were stored.
 func (d Deps) draftOut(ctx context.Context, status string, a store.Account, draftID string, raw []byte) (DraftOut, *sdk.CallToolResult) {
-	p, err := mailmsg.Parse(raw)
+	p, err := mailmsg.ParseMultipart(raw)
 	if err != nil {
 		return DraftOut{}, draftProblem(ctx, err)
 	}
@@ -368,13 +371,15 @@ type UpdateDraftIn struct {
 	Bcc         *[]string `json:"bcc,omitempty"`
 	Subject     *string   `json:"subject,omitempty"`
 	Body        *string   `json:"body,omitempty"`
+	// HTML replaces the HTML body; "" removes it and leaves a plain-text draft.
+	HTML *string `json:"html,omitempty"`
 }
 
 func (d Deps) registerUpdateDraft(s *sdk.Server) {
 	str := func(desc string) *jsonschema.Schema { return &jsonschema.Schema{Type: "string", Description: desc} }
 	mcpkit.AddTool(s, &sdk.Tool{
 		Name: ToolUpdateDraft,
-		Description: "Change a plain-text draft made with email_create_draft: only the fields you pass change. Nothing is sent. " +
+		Description: "Change a draft made with email_create_draft: only the fields you pass change. Nothing is sent. " +
 			"A send that was already requested for the old text stays tied to that old text; request the send again for the new text. " + WriteGuidance,
 		InputSchema: &jsonschema.Schema{
 			Type:     "object",
@@ -387,7 +392,8 @@ func (d Deps) registerUpdateDraft(s *sdk.Server) {
 				"cc":           strList("Replace the Cc list. [] clears it."),
 				"bcc":          strList("Replace the Bcc list. [] clears it."),
 				"subject":      str("New subject."),
-				"body":         str("New plain-text body."),
+				"body":         str("New plain-text body (the text alternative when the draft has html)."),
+				"html":         str("New HTML body under the same strict allow-list as email_create_draft. \"\" removes the HTML and keeps a plain-text draft."),
 			},
 		},
 	}, mcpkit.Write(), d.updateDraft)
@@ -440,7 +446,7 @@ func (d Deps) updateDraft(ctx context.Context, req *sdk.CallToolRequest, in Upda
 		}
 		return d.providerError(ctx, a, err), DraftOut{}, nil
 	}
-	cur, err := mailmsg.Parse(raw)
+	cur, err := mailmsg.ParseMultipart(raw)
 	if err != nil {
 		return draftProblem(ctx, err), DraftOut{}, nil
 	}
@@ -460,6 +466,9 @@ func (d Deps) updateDraft(ctx context.Context, req *sdk.CallToolRequest, in Upda
 	}
 	if in.Body != nil {
 		m.Body = *in.Body
+	}
+	if in.HTML != nil {
+		m.HTML = *in.HTML
 	}
 	next, err := mailmsg.Build(m, d.Now())
 	if err != nil {
