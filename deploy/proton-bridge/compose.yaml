@@ -1,0 +1,32 @@
+# Mac Mini side of the Proton path. No ports are published: tsnet only dials
+# out to the tailnet. Bridge runs on the host; the gateway reaches it through
+# host.docker.internal.
+name: moose-gateway
+services:
+  moose-gateway:
+    build:
+      context: ../..
+      dockerfile: deploy/proton-bridge/Dockerfile
+    image: moose/moose-gateway:local
+    restart: unless-stopped
+    env_file:
+      - path: proton.env
+        required: false
+    environment:
+      MOOSE_GATEWAY_STATE_DIR: /data/tsnet
+      MOOSE_GATEWAY_TS_AUTHKEY_FILE: /run/secrets/ts_authkey
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - gateway-data:/data
+    secrets: [ts_authkey]
+    healthcheck:
+      test: ["CMD", "/moose-gateway", "-healthcheck"]
+      interval: 60s
+      timeout: 8s
+      retries: 3
+volumes:
+  gateway-data: {}
+secrets:
+  ts_authkey:
+    file: ./secrets/ts-authkey
