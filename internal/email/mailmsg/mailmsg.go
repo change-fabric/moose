@@ -191,7 +191,7 @@ func buildBody(m Message) ([]byte, error) {
 	for _, a := range m.Attachments {
 		fmt.Fprintf(h, "\x00%q\x00%q\x00%x", a.Name, a.MIME, sha256.Sum256(a.Bytes))
 	}
-	seed := hex.EncodeToString(h.Sum(nil))[:24]
+	seed := hex.EncodeToString(h.Sum(nil))[:16]
 
 	// inner is the text, or the text and HTML alternatives, as headers+body.
 	inner, err := textPart("text/plain", m.Body)
