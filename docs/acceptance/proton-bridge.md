@@ -2,7 +2,7 @@
 
 Status: PARTIAL on 2026-12-14 (Bridge 3.27.2; MacBook and Mac Mini, loopback). Steps 1 to 6 pass and one real send was received; drafts (steps 7 and 8) are unsupported on Bridge. The harness is `internal/email/smtpimap/protonbridge_test.go`
 (build tag `protonbridge`, not in CI). Nothing here gates prod: `email.proton.enabled`
-ships off and flips only in its own PR after this page says `passed`.
+was turned on in prod by the owner's go-live decision of 2026-12-15, ahead of a full `passed`.
 
 Run on a machine that has Proton Mail Bridge on loopback, with no AWS and no prod:
 

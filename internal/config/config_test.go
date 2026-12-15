@@ -359,10 +359,10 @@ func TestEnvOverridesInviteLive(t *testing.T) {
 		func(c Config) bool { return c.Email.Calendar.Invite.Live })
 }
 
-// TestShippedProtonFlagOff fails while any committed Lambda config turns
-// email.proton.enabled on: turning Proton on is its own PR after the Bridge
-// acceptance run.
-func TestShippedProtonFlagOff(t *testing.T) {
+// TestShippedProtonFlags pins the owner's Proton go-live: moose-email.yaml
+// turns email.proton.enabled on and every other committed Lambda config
+// keeps it off.
+func TestShippedProtonFlags(t *testing.T) {
 	paths, err := filepath.Glob("../../deploy/lambda/*.yaml")
 	if err != nil || len(paths) == 0 {
 		t.Fatalf("no lambda configs: %v", err)
@@ -372,8 +372,9 @@ func TestShippedProtonFlagOff(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", path, err)
 		}
-		if cfg.Email.ProtonEnabled() {
-			t.Errorf("%s turns email.proton.enabled on", path)
+		want := filepath.Base(path) == "moose-email.yaml"
+		if got := cfg.Email.ProtonEnabled(); got != want {
+			t.Errorf("%s: email.proton.enabled = %v, want %v", path, got, want)
 		}
 	}
 	raw, err := os.ReadFile("../../deploy/lambda/moose-email.yaml")
@@ -390,6 +391,7 @@ func TestShippedProtonFlagOff(t *testing.T) {
 func TestProtonTailnetEnvNames(t *testing.T) {
 	cfg, err := Load(env(map[string]string{
 		"MOOSE_CONFIG": "../../deploy/lambda/moose-email.yaml", "MOOSE_DYNAMO_TABLE": "t",
+		"MOOSE_EMAIL_PROTON_ENABLED":              "false",
 		"MOOSE_EMAIL_PROTON_TAILNET":              "true",
 		"MOOSE_EMAIL_PROTON_TAILNET_ID_PARAM":     "/p/id",
 		"MOOSE_EMAIL_PROTON_TAILNET_SECRET_PARAM": "/p/secret",
@@ -410,20 +412,23 @@ func TestProtonTailnetEnvNames(t *testing.T) {
 	}
 }
 
-// TestProtonFlagFromEnv proves MOOSE_EMAIL_PROTON_ENABLED turns the provider on.
+// TestProtonFlagFromEnv proves the shipped YAML turns Proton on and
+// MOOSE_EMAIL_PROTON_ENABLED=false turns it off again.
 func TestProtonFlagFromEnv(t *testing.T) {
-	cfg, err := Load(env(map[string]string{"MOOSE_CONFIG": "../../deploy/lambda/moose-email.yaml", "MOOSE_DYNAMO_TABLE": "t"}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.Email.ProtonEnabled() {
-		t.Fatal("proton is on by default")
-	}
-	cfg, err = Load(env(map[string]string{"MOOSE_CONFIG": "../../deploy/lambda/moose-email.yaml", "MOOSE_DYNAMO_TABLE": "t", "MOOSE_EMAIL_PROTON_ENABLED": "true"}))
+	base := map[string]string{"MOOSE_CONFIG": "../../deploy/lambda/moose-email.yaml", "MOOSE_DYNAMO_TABLE": "t"}
+	cfg, err := Load(env(base))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !cfg.Email.ProtonEnabled() {
-		t.Fatal("MOOSE_EMAIL_PROTON_ENABLED=true left proton off")
+		t.Fatal("proton is off in the shipped moose-email.yaml")
+	}
+	base["MOOSE_EMAIL_PROTON_ENABLED"] = "false"
+	cfg, err = Load(env(base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Email.ProtonEnabled() {
+		t.Fatal("MOOSE_EMAIL_PROTON_ENABLED=false left proton on")
 	}
 }
