@@ -8,6 +8,7 @@
 //	fixture -listen 127.0.0.1:8101 -providers google
 //	fixture -listen 127.0.0.1:8102 -providers google,microsoft -corpus large
 //	fixture -listen 127.0.0.1:8103 -providers google,smtpimap
+//	fixture -listen 127.0.0.1:8104 -providers google,proton
 //
 // Control routes (all under /__fixture/, POST unless noted):
 //
@@ -224,7 +225,7 @@ func checkOrigin(origin string) error {
 func main() {
 	listen := flag.String("listen", "127.0.0.1:8101", "address to serve on")
 	originFlag := flag.String("origin", "", "public origin; default http://localhost:<port>")
-	providers := flag.String("providers", "google", "google, google,microsoft or google,smtpimap")
+	providers := flag.String("providers", "google", "google, google,microsoft, google,smtpimap or google,proton")
 	corpus := flag.String("corpus", "small", "small, large or empty")
 	flag.Parse()
 	_, port, err := net.SplitHostPort(*listen)

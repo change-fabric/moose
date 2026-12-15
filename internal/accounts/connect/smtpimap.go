@@ -32,6 +32,10 @@ const SMTPIMAPPath = Prefix + "smtpimap/connect"
 // instead of an OAuth redirect.
 const ConnectKindCredentials = "credentials"
 
+// ConnectKindPinned marks a catalog entry that connects with a form that also
+// has the owner confirm the server certificate fingerprint (Proton Bridge).
+const ConnectKindPinned = "credentials_pinned"
+
 // SMTPIMAPDeps turns the SMTP and IMAP provider on (Deps.SMTPIMAP non-nil).
 type SMTPIMAPDeps struct {
 	// AllowedHost reports whether a host may be named for SMTP or IMAP

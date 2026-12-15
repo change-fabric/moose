@@ -32,6 +32,7 @@ import (
 	"github.com/change-fabric/moose/internal/approver/webauthn"
 	"github.com/change-fabric/moose/internal/approver/webauthn/webauthntest"
 	"github.com/change-fabric/moose/internal/email/sendflow"
+	"github.com/change-fabric/moose/internal/email/smtpimap"
 	"github.com/change-fabric/moose/internal/email/smtpimap/smtpimaptest"
 	"github.com/change-fabric/moose/internal/oauthas"
 	"github.com/change-fabric/moose/internal/webui"
@@ -43,8 +44,10 @@ const owner = "pat"
 // Options pick what a stack is seeded with.
 type Options struct {
 	// Providers is "google" (a Google-only deployment), "google,microsoft"
-	// (email.microsoft.enabled) or "google,smtpimap" (email.smtpimap.enabled,
-	// with in-process SMTP and IMAP servers), all with fake adapters.
+	// (email.microsoft.enabled), "google,smtpimap" (email.smtpimap.enabled,
+	// with in-process SMTP and IMAP servers) or "google,proton"
+	// (email.proton.enabled, in front of an in-process fake Bridge), all with
+	// fake adapters.
 	Providers string `json:"providers"`
 	// Corpus is "small", "large" (600 history items) or "empty".
 	Corpus string `json:"corpus"`
@@ -66,6 +69,15 @@ type Info struct {
 	// SMTPIMAP is the in-process mail server a "google,smtpimap" stack runs,
 	// for the connect form's host and port fields. Nil on other stacks.
 	SMTPIMAP *SMTPIMAPInfo `json:"smtpimap,omitempty"`
+	// Proton is the fake Bridge a "google,proton" stack runs. Nil on other stacks.
+	Proton *ProtonInfo `json:"proton,omitempty"`
+}
+
+// ProtonInfo says who may log in to the fake Bridge and the fingerprint of the
+// self-signed certificate it presents. The form never carries its host or ports.
+type ProtonInfo struct {
+	Fingerprint string            `json:"fingerprint"`
+	Users       map[string]string `json:"users"` // Bridge username to Bridge password
 }
 
 // SMTPIMAPInfo says where the in-process mail server listens and who may log in.
@@ -98,6 +110,7 @@ type stack struct {
 	provs   *fakeProviders
 	seal    envelope.Sealer
 	mail    *smtpimaptest.Server
+	bridge  *smtpimaptest.Server
 	handler http.Handler
 	closers []func()
 
@@ -132,8 +145,8 @@ func newStack(opts Options, origin string) (*stack, error) {
 	if opts.Corpus == "" {
 		opts.Corpus = "small"
 	}
-	if opts.Providers != "google" && opts.Providers != "google,microsoft" && opts.Providers != "google,smtpimap" {
-		return nil, fmt.Errorf("providers %q: want google, google,microsoft or google,smtpimap", opts.Providers)
+	if opts.Providers != "google" && opts.Providers != "google,microsoft" && opts.Providers != "google,smtpimap" && opts.Providers != "google,proton" {
+		return nil, fmt.Errorf("providers %q: want google, google,microsoft, google,smtpimap or google,proton", opts.Providers)
 	}
 	dir, err := os.MkdirTemp("", "moose-webfixture-")
 	if err != nil {
@@ -202,6 +215,14 @@ func newStack(opts Options, origin string) (*stack, error) {
 		// in-process ones: the dialer refuses anything but loopback.
 		s.provs.smtp = &accountprov.Source{Store: s.emailSt, Seal: seal, SMTPIMAPRootCAs: s.mail.Roots, SMTPIMAPDialer: smtpimaptest.Dial}
 	}
+	if opts.Providers == "google,proton" {
+		// A self-signed STARTTLS server stands in for the Mac Mini gateway: it
+		// is reachable only with the pin, and the dialer refuses non-loopback.
+		if s.bridge, err = smtpimaptest.NewWithOptions(map[string]string{aliceAddress: "bridge-fixture-password"}, smtpimaptest.Options{IMAPStartTLS: true, SelfSigned: true}); err != nil {
+			return fail(err)
+		}
+		s.closers = append(s.closers, s.bridge.Close)
+	}
 	s.send = &sendflow.Service{Store: s.emailSt, Seal: seal, Approver: s.client, Providers: s.provs,
 		ReceiptKey: pub, RPID: rpID, Live: true, Now: s.clk.Now, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 
@@ -218,6 +239,14 @@ func newStack(opts Options, origin string) (*stack, error) {
 		deps.SMTPIMAP = &connect.SMTPIMAPDeps{
 			AllowedHost: func(h string) bool { return h == smtpimaptest.Host },
 			RootCAs:     s.mail.Roots, Dialer: smtpimaptest.Dial,
+		}
+	}
+	if s.bridge != nil {
+		deps.Proton = true
+		deps.ProtonConnect = &connect.ProtonDeps{
+			IMAPHost: smtpimaptest.Host, IMAPPort: s.bridge.IMAPPort, IMAPSecurity: smtpimap.SecuritySTARTTLS,
+			SMTPHost: smtpimaptest.Host, SMTPPort: s.bridge.SMTPPort, SMTPSecurity: smtpimap.SecuritySTARTTLS,
+			Dialer: smtpimaptest.Dial,
 		}
 	}
 	cs, err := connect.New(deps)
@@ -354,6 +383,9 @@ func (s *stack) info(commit string) Info {
 	if s.mail != nil {
 		accts["acct-smtpimap"] = aliceAddress
 		inf.SMTPIMAP = &SMTPIMAPInfo{Host: smtpimaptest.Host, SMTPPort: s.mail.SMTPPort, IMAPPort: s.mail.IMAPPort, Users: smtpUsers}
+	}
+	if s.bridge != nil {
+		inf.Proton = &ProtonInfo{Fingerprint: s.bridge.Fingerprint, Users: map[string]string{aliceAddress: "bridge-fixture-password"}}
 	}
 	return inf
 }

@@ -2,10 +2,16 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent
 import type { CatalogEntry } from "./types";
 import { ProviderMark } from "./ProviderMark";
 import { SmtpImapForm } from "./SmtpImapForm";
+import { ProtonForm } from "./ProtonForm";
 
 function offers(e: CatalogEntry): string {
   if (e.availability !== "active") return "Coming soon";
   return e.capabilities.calendar ? "Mail and calendar" : "Mail";
+}
+
+// Form is the credential form a catalog entry asks for.
+function Form(props: { entry: CatalogEntry; csrf: string; onBack: () => void }) {
+  return props.entry.connect === "credentials_pinned" ? <ProtonForm {...props} /> : <SmtpImapForm {...props} />;
 }
 
 // The connect picker: a centered dialog on desktop, a bottom sheet on mobile
@@ -60,7 +66,7 @@ export function ProviderPicker({ catalog, csrf, onClose }: { catalog: CatalogEnt
           {filling ? `Connect ${filling.label}` : "Connect an account"}
         </h2>
         {filling ? (
-          <SmtpImapForm
+          <Form
             entry={filling}
             csrf={csrf}
             onBack={() => {
@@ -74,7 +80,7 @@ export function ProviderPicker({ catalog, csrf, onClose }: { catalog: CatalogEnt
         <ul className="providers">
           {catalog.map((e) => (
             <li key={e.id}>
-              {e.availability === "active" && e.connect === "credentials" ? (
+              {e.availability === "active" && (e.connect === "credentials" || e.connect === "credentials_pinned") ? (
                 <button type="button" className="provider-row" onClick={() => setFilling(e)}>
                   <ProviderMark name={e.mark} />
                   <span className="provider-text">

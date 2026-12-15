@@ -160,6 +160,9 @@ type Deps struct {
 	// Proton turns on the Proton Mail row in the picker (email.proton.enabled).
 	// False leaves it coming soon.
 	Proton bool
+	// ProtonConnect is where Bridge is reached (email.proton.*). With Proton on
+	// it turns on POST /connect/proton/connect; nil leaves the route a 404.
+	ProtonConnect *ProtonDeps
 	// CalendarEnabled offers Grant calendar on each account (email.calendar.enabled).
 	CalendarEnabled bool
 	// CalendarProfile turns on the Google calendar-only entry in the picker
@@ -255,6 +258,11 @@ func New(d Deps) (*Server, error) {
 	}
 	if d.Proton {
 		adapters.Register(protonAdapter{})
+		if d.ProtonConnect != nil {
+			if err := d.ProtonConnect.Validate(); err != nil {
+				return nil, err
+			}
+		}
 	}
 	s := &Server{d: d, adapters: adapters, order: adapters.Names(), baseURL: u, origin: u.Scheme + "://" + u.Host}
 	if d.Bundle != nil {
@@ -270,6 +278,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+PagePath, s.page)
 	mux.HandleFunc("POST "+SMTPIMAPPath, s.connectSMTPIMAP)
+	mux.HandleFunc("POST "+ProtonPath, s.connectProton)
 	mux.HandleFunc("POST "+Prefix+"{provider}/start", s.start)
 	mux.HandleFunc("GET "+Prefix+"{provider}/callback", s.callback)
 	mux.HandleFunc("POST "+Prefix+"accounts/{id}/enable-send", s.enableSend)

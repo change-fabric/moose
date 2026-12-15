@@ -238,6 +238,90 @@ test.describe("accounts: SMTP and IMAP", () => {
   });
 });
 
+test.describe("accounts: Proton Mail through Bridge", () => {
+  test.use({ viewport: { width: WIDE, height: 900 } });
+
+  async function openForm(page: import("@playwright/test").Page) {
+    await openAccounts(page);
+    await page.getByRole("button", { name: "Connect", exact: true }).click();
+    await page.getByRole("dialog", { name: "Connect an account" }).getByRole("button", { name: /Proton/ }).click();
+    const dialog = page.getByRole("dialog", { name: "Connect Proton Mail" });
+    await expect(dialog).toBeVisible();
+    return dialog;
+  }
+
+  test("with email.proton.enabled off the row is disabled and the route does not exist", async ({ page, stack }) => {
+    test.skip(stack.proton, "the proton stack has its own cases");
+    await stack.signIn();
+    await openAccounts(page);
+    await page.getByRole("button", { name: "Connect", exact: true }).click();
+    const row = page.getByRole("dialog", { name: "Connect an account" }).getByRole("button", { name: /Proton/ });
+    await expect(row).toHaveAttribute("aria-disabled", "true");
+    await expect(row).toContainText("Coming soon");
+    const csrf = ((await (await page.request.get("/connect/api/accounts")).json()) as { csrf: string }).csrf;
+    const res = await page.request.post("/connect/proton/connect", { form: { username: "alice@qa.test", password: "x", csrf } });
+    expect(res.status()).toBe(404);
+  });
+
+  test("@proton with the flag on the row is enabled and the form has no server fields", async ({ page, stack }) => {
+    await stack.signIn();
+    await openAccounts(page);
+    await page.getByRole("button", { name: "Connect", exact: true }).click();
+    const row = page.getByRole("dialog", { name: "Connect an account" }).getByRole("button", { name: /Proton/ });
+    await expect(row).not.toHaveAttribute("aria-disabled", "true");
+    await expect(row).toContainText("Mail");
+    await row.click();
+    const dialog = page.getByRole("dialog", { name: "Connect Proton Mail" });
+    await expect(dialog.getByLabel("Bridge username")).toBeVisible();
+    await expect(dialog.getByLabel("Bridge password")).toHaveAttribute("type", "password");
+    await expect(dialog.locator("input:not([type=hidden])")).toHaveCount(2);
+    await expect(dialog.getByLabel(/server|port|host/i)).toHaveCount(0);
+  });
+
+  test("@proton the owner confirms the fingerprint, then the mailbox connects pinned", async ({ page, stack }) => {
+    await stack.signIn();
+    const dialog = await openForm(page);
+    const login = "alice@qa.test";
+    const password = stack.info.proton!.users[login];
+    await dialog.getByLabel("Bridge username").fill(login);
+    await dialog.getByLabel("Bridge password").fill(password);
+    await dialog.getByRole("button", { name: "Continue" }).click();
+    const fp = stack.info.proton!.fingerprint.toUpperCase().match(/.{2}/g)!.join(":");
+    await expect(dialog.getByTestId("fingerprint")).toHaveText(fp);
+    // Nothing is stored until the owner confirms.
+    const before = (await (await page.request.get("/connect/api/accounts")).json()) as { accounts: { address: string }[] };
+    expect(before.accounts.some((a) => a.address === login && a.address !== "")).toBe(false);
+    await dialog.getByRole("button", { name: "Trust this certificate and connect" }).click();
+    await expect(page.getByRole("status").filter({ hasText: `Connected ${login}.` })).toBeVisible();
+    const api = await (await page.request.get("/connect/api/accounts")).text();
+    expect(api).not.toContain(password);
+    expect(await page.content()).not.toContain(password);
+  });
+
+  test("@proton a wrong Bridge password stores nothing and says so", async ({ page, stack }) => {
+    await stack.signIn();
+    const dialog = await openForm(page);
+    await dialog.getByLabel("Bridge username").fill("alice@qa.test");
+    await dialog.getByLabel("Bridge password").fill("not-the-bridge-password");
+    await dialog.getByRole("button", { name: "Continue" }).click();
+    await dialog.getByRole("button", { name: "Trust this certificate and connect" }).click();
+    await expect(page.getByRole("heading", { name: "Could not log in" })).toBeVisible();
+    await expect(page.getByText("Nothing was saved.")).toBeVisible();
+    expect(await page.content()).not.toContain("not-the-bridge-password");
+  });
+
+  test("@proton a form with nothing in it names the fields and posts nothing", async ({ page, stack }) => {
+    await stack.signIn();
+    const dialog = await openForm(page);
+    const posts: string[] = [];
+    page.on("request", (r) => r.method() === "POST" && posts.push(r.url()));
+    await dialog.getByRole("button", { name: "Continue" }).click();
+    await expect(dialog.getByRole("alert")).toContainText("2 fields need attention.");
+    await expect(dialog.getByLabel("Bridge username")).toBeFocused();
+    expect(posts).toEqual([]);
+  });
+});
+
 test.describe("accounts: disconnect and reconnect", () => {
   test.use({ viewport: { width: WIDE, height: 900 } });
 

@@ -359,6 +359,22 @@ func TestSMTPIMAPStackHasARealMailServerAndOnlyReachesIt(t *testing.T) {
 	}
 }
 
+func TestProtonStackIsAnActiveRowInFrontOfAFakeBridge(t *testing.T) {
+	f := newServer(t, Options{Providers: "google,proton", Corpus: "empty", Enrolled: true})
+	inf := f.stack().info("t")
+	if inf.Proton == nil || len(inf.Proton.Fingerprint) != 64 || inf.Proton.Users["alice@qa.test"] == "" || inf.SMTPIMAP != nil {
+		t.Fatalf("info = %+v", inf)
+	}
+	list := call(t, f, http.MethodGet, "/connect/api/accounts", nil, signedIn(t, f))
+	if !strings.Contains(list.Body, `"id":"proton","label":"Proton Mail","availability":"active"`) || !strings.Contains(list.Body, `"connect":"credentials_pinned"`) {
+		t.Fatalf("accounts = %.800s", list.Body)
+	}
+	g := newServer(t, Options{Providers: "google", Corpus: "empty", Enrolled: true})
+	if g.stack().info("t").Proton != nil {
+		t.Error("a Google-only stack runs a fake Bridge")
+	}
+}
+
 // A mail sent from the smtpimap account goes through the real send engine, an
 // approval and a real SMTP submission, and lands in the recipient's inbox.
 func TestSMTPIMAPSendReachesTheRecipientsMailbox(t *testing.T) {
