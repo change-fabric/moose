@@ -157,6 +157,9 @@ type Deps struct {
 	// SMTPIMAP turns on the SMTP and IMAP provider (email.smtpimap.enabled): its
 	// row in the picker and POST /connect/smtpimap/connect. Nil leaves both off.
 	SMTPIMAP *SMTPIMAPDeps
+	// Proton turns on the Proton Mail row in the picker (email.proton.enabled).
+	// False leaves it coming soon.
+	Proton bool
 	// CalendarEnabled offers Grant calendar on each account (email.calendar.enabled).
 	CalendarEnabled bool
 	// CalendarProfile turns on the Google calendar-only entry in the picker
@@ -249,6 +252,9 @@ func New(d Deps) (*Server, error) {
 	}
 	if d.SMTPIMAP != nil {
 		adapters.Register(smtpimapAdapter{})
+	}
+	if d.Proton {
+		adapters.Register(protonAdapter{})
 	}
 	s := &Server{d: d, adapters: adapters, order: adapters.Names(), baseURL: u, origin: u.Scheme + "://" + u.Host}
 	if d.Bundle != nil {

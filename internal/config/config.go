@@ -115,6 +115,8 @@ type Email struct {
 	// connect form does not exist and connected smtpimap accounts read as
 	// provider_disabled.
 	SMTPIMAP *EmailSMTPIMAP `yaml:"smtpimap"`
+	// Proton configures the Proton Mail provider (Bridge over SMTP and IMAP).
+	Proton EmailProton `yaml:"proton"`
 	// Calendar configures the calendar service that shares this account store.
 	Calendar EmailCalendar `yaml:"calendar"`
 	// BaseURL is the public origin of this deployment (https://moose.example.org).
@@ -183,6 +185,18 @@ type EmailSMTPIMAP struct {
 	Enabled      bool     `yaml:"enabled"`
 	AllowedHosts []string `yaml:"allowed_hosts"`
 }
+
+// EmailProton configures the Proton Mail provider (MOOSE_EMAIL_PROTON_ENABLED
+// overrides it). Enabled defaults to false and ships false in every committed
+// config until the Proton Bridge acceptance run passes; while false, connected
+// proton accounts read as provider_disabled and the picker shows Proton as
+// coming soon.
+type EmailProton struct {
+	Enabled bool `yaml:"enabled"`
+}
+
+// ProtonEnabled reports whether the Proton Mail provider is on.
+func (e *Email) ProtonEnabled() bool { return e != nil && e.Proton.Enabled }
 
 // SMTPIMAPEnabled reports whether the SMTP and IMAP provider is on.
 func (e *Email) SMTPIMAPEnabled() bool { return e.SMTPIMAP != nil && e.SMTPIMAP.Enabled }
@@ -411,6 +425,7 @@ func applyEnv(cfg *Config, getenv func(string) string) error {
 		set(&cfg.Email.Microsoft.ClientSecretRef, "MOOSE_MICROSOFT_OAUTH_SECRET_ARN")
 		set(&cfg.Email.Microsoft.ClientSecret, "MOOSE_MICROSOFT_CLIENT_SECRET")
 		setBool(&cfg.Email.Send.Live, "MOOSE_EMAIL_SEND_LIVE")
+		setBool(&cfg.Email.Proton.Enabled, "MOOSE_EMAIL_PROTON_ENABLED")
 		setBool(&cfg.Email.Calendar.Invite.Live, "MOOSE_CALENDAR_INVITE_LIVE")
 		if getenv("MOOSE_EMAIL_SMTPIMAP_ENABLED") != "" || getenv("MOOSE_EMAIL_SMTPIMAP_ALLOWED_HOSTS") != "" {
 			if cfg.Email.SMTPIMAP == nil {

@@ -130,6 +130,12 @@ type Capabilities struct {
 	// No provider reports it now that Microsoft Graph has drafts and send; the
 	// field stays for accounts stored while Graph was read-only.
 	ReadOnly bool `json:"read_only,omitempty"`
+	// NoDraft reports that the provider cannot keep drafts (Proton Mail
+	// Bridge drops the custom IMAP keywords drafts need). A send request then
+	// carries a composed message instead of draft ids, and the approved bytes
+	// are submitted with RawSubmitter.SubmitRaw: no draft is created, read or
+	// deleted at any step.
+	NoDraft bool `json:"no_draft,omitempty"`
 }
 
 // Query is the neutral search request. Zero fields are unset. Text fields are
@@ -287,6 +293,15 @@ type NativeSender interface {
 	// draft: a message that has moved to Sent Items is never deleted. A missing
 	// message is ErrNotFound.
 	DeleteStaging(ctx context.Context, stagingID string) error
+}
+
+// RawSubmitter is implemented by providers with Capabilities.NoDraft. SubmitRaw
+// submits exactly raw (Bcc removed from the header, kept in the envelope) and
+// files no Sent copy: the provider files its own. A definite refusal wraps
+// ErrSendRejected; anything else may have been delivered and must be treated
+// as unknown.
+type RawSubmitter interface {
+	SubmitRaw(ctx context.Context, raw []byte) (SentMessage, error)
 }
 
 // Provider is one connected mailbox account.

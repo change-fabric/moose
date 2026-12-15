@@ -81,7 +81,10 @@ const (
 	ProviderMicrosoft = "microsoft"
 	// ProviderSMTPIMAP is the general SMTP submission and IMAP provider. Its
 	// secret is a sealed JSON blob (smtpimap.Credential), not an OAuth token.
-	ProviderSMTPIMAP    = "smtpimap"
+	ProviderSMTPIMAP = "smtpimap"
+	// ProviderProton is Proton Mail through Bridge. Its secret is the same
+	// sealed smtpimap.Credential; the provider keeps no drafts.
+	ProviderProton      = "proton"
 	providerLegacyGmail = "gmail"
 )
 

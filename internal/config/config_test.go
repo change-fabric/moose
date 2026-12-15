@@ -358,3 +358,47 @@ func TestEnvOverridesInviteLive(t *testing.T) {
 	liveOverrideCases(t, "email: {provider: gmail, calendar: {enabled: true, invite: {live: LIVE}}}\n", "MOOSE_CALENDAR_INVITE_LIVE",
 		func(c Config) bool { return c.Email.Calendar.Invite.Live })
 }
+
+// TestShippedProtonFlagOff fails while any committed Lambda config turns
+// email.proton.enabled on: turning Proton on is its own PR after the Bridge
+// acceptance run.
+func TestShippedProtonFlagOff(t *testing.T) {
+	paths, err := filepath.Glob("../../deploy/lambda/*.yaml")
+	if err != nil || len(paths) == 0 {
+		t.Fatalf("no lambda configs: %v", err)
+	}
+	for _, path := range paths {
+		cfg, err := Load(env(map[string]string{"MOOSE_CONFIG": path, "MOOSE_DYNAMO_TABLE": "t", "MOOSE_EMAIL_BASE_URL": "https://moose.example.org"}))
+		if err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		if cfg.Email.ProtonEnabled() {
+			t.Errorf("%s turns email.proton.enabled on", path)
+		}
+	}
+	raw, err := os.ReadFile("../../deploy/lambda/moose-email.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "proton:\n    # ") {
+		t.Error("deploy/lambda/moose-email.yaml does not name email.proton explicitly")
+	}
+}
+
+// TestProtonFlagFromEnv proves MOOSE_EMAIL_PROTON_ENABLED turns the provider on.
+func TestProtonFlagFromEnv(t *testing.T) {
+	cfg, err := Load(env(map[string]string{"MOOSE_CONFIG": "../../deploy/lambda/moose-email.yaml", "MOOSE_DYNAMO_TABLE": "t"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Email.ProtonEnabled() {
+		t.Fatal("proton is on by default")
+	}
+	cfg, err = Load(env(map[string]string{"MOOSE_CONFIG": "../../deploy/lambda/moose-email.yaml", "MOOSE_DYNAMO_TABLE": "t", "MOOSE_EMAIL_PROTON_ENABLED": "true"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Email.ProtonEnabled() {
+		t.Fatal("MOOSE_EMAIL_PROTON_ENABLED=true left proton off")
+	}
+}

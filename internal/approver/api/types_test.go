@@ -84,3 +84,17 @@ func TestIsSendKindIsTrueOnlyForMailSends(t *testing.T) {
 		}
 	}
 }
+
+// TestEmailSendPayloadWithoutDraftID accepts a draft-less send (Proton): the
+// receipt still binds rfc822_sha256, which stays required.
+func TestEmailSendPayloadWithoutDraftID(t *testing.T) {
+	sha := strings.Repeat("a", 64)
+	ok := `{"owner":"o","account_id":"a","from_address":"f@x.y","draft_id":"","rfc822_sha256":"` + sha + `","recipients":["r@x.y"],"soft_flags":[],"trust_changes":[]}`
+	if p, err := ParsePayload(KindEmailSend, []byte(ok)); err != nil || p.Email.DraftID != "" {
+		t.Fatalf("draft-less payload: %+v, %v", p, err)
+	}
+	noSHA := `{"owner":"o","account_id":"a","from_address":"f@x.y","draft_id":"","rfc822_sha256":"","recipients":["r@x.y"],"soft_flags":[],"trust_changes":[]}`
+	if _, err := ParsePayload(KindEmailSend, []byte(noSHA)); err == nil {
+		t.Fatal("a draft-less payload without rfc822_sha256 was accepted")
+	}
+}

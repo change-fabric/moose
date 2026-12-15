@@ -28,6 +28,24 @@ import (
 // is, because the message may have been delivered. A failed Sent copy is logged
 // and does not fail the send.
 func (p *Provider) SendDraft(ctx context.Context, raw []byte, threadID string) (provider.SentMessage, error) {
+	sent, err := p.submitApproved(ctx, raw)
+	if err != nil {
+		return provider.SentMessage{}, err
+	}
+	if err := p.appendSent(ctx, raw); err != nil {
+		id := p.cfg.AccountID
+		if id == "" {
+			id = "unknown"
+		}
+		log.Printf("smtpimap: Sent copy not filed for account %s", id)
+	}
+	return sent, nil
+}
+
+// submitApproved parses raw for its recipients and Message-ID, submits it
+// over SMTP with Bcc stripped from the header, and returns the sent ids. It
+// files no Sent copy; SendDraft and SubmitRaw share it.
+func (p *Provider) submitApproved(ctx context.Context, raw []byte) (provider.SentMessage, error) {
 	hdr, err := mail.ReadMessage(bytes.NewReader(raw))
 	if err != nil {
 		return provider.SentMessage{}, fmt.Errorf("%w: message does not parse: %v", provider.ErrRejected, err)
@@ -60,13 +78,6 @@ func (p *Provider) SendDraft(ctx context.Context, raw []byte, threadID string) (
 	}
 	if err := p.submit(ctx, rcpts, stripBcc(raw)); err != nil {
 		return provider.SentMessage{}, err
-	}
-	if err := p.appendSent(ctx, raw); err != nil {
-		id := p.cfg.AccountID
-		if id == "" {
-			id = "unknown"
-		}
-		log.Printf("smtpimap: Sent copy not filed for account %s", id)
 	}
 	thread := threadIDFromHeader(hdr.Header)
 	if thread == "" {

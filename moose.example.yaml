@@ -36,6 +36,8 @@ drive:
 #     client_id: ""           # Entra app (client) id (MOOSE_MICROSOFT_CLIENT_ID)
 #     client_secret_ref: ""   # Secrets Manager secret, JSON {client_secret} or bare (MOOSE_MICROSOFT_OAUTH_SECRET_ARN)
 #                            # in dev: MOOSE_MICROSOFT_CLIENT_SECRET
+#   proton:
+#     enabled: false         # Proton Mail through Bridge (MOOSE_EMAIL_PROTON_ENABLED); off until the Bridge acceptance run passes
 #   calendar:
 #     enabled: false         # moose-calendar and the Grant calendar button; off until the calendar acceptance run is recorded
 #     invite:

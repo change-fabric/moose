@@ -209,6 +209,8 @@ const (
 	CodeInternal        = "internal"
 	CodeReceipt         = "receipt_invalid"
 	CodeProvider        = "provider_error"
+	// CodeRequestInFlight is retryable: call again.
+	CodeRequestInFlight = "request_in_progress"
 )
 
 // Item is one draft's send request.
@@ -224,14 +226,34 @@ type Item struct {
 	Recipients  []string       `json:"recipients"`
 	SoftFlags   []api.SoftFlag `json:"soft_flags"`
 	NewContacts []string       `json:"new_recipients,omitempty"`
+	// Note explains an earlier request's state when it is not pending, such
+	// as an unknown outcome that must not be sent again blindly.
+	Note string `json:"note,omitempty"`
 }
 
+// NoteEarlierUnknown answers a repeat of a draft-less message whose earlier
+// send has an unknown outcome.
+const NoteEarlierUnknown = "An earlier send of this exact message has an unknown outcome: it may have been delivered. moose never sends it again; the owner checks the Sent folder before sending it again."
+
 // RequestIn is what RequestSend needs. DraftIDs are provider draft ids of
-// Account's own mailbox.
+// Account's own mailbox. Message is the draft-less alternative, accepted only
+// for providers with Capabilities.NoDraft (Proton): moose builds the bytes
+// from it once, and those bytes are snapshotted, approved and sent.
 type RequestIn struct {
 	Account     store.Account
 	FromAddress string
 	DraftIDs    []string
+	Message     *Compose
+}
+
+// Compose is a plain-text message to request without a draft. From is always
+// the account's address.
+type Compose struct {
+	To      []string `json:"to,omitempty"`
+	Cc      []string `json:"cc,omitempty"`
+	Bcc     []string `json:"bcc,omitempty"`
+	Subject string   `json:"subject"`
+	Body    string   `json:"body"`
 }
 
 // RequestOut is the answer to RequestSend. A batch has its own request and
@@ -307,7 +329,10 @@ func (s *Service) blocked(ctx context.Context, a store.Account) *Error {
 // drafts from the same account.
 func (s *Service) RequestSend(ctx context.Context, in RequestIn) (RequestOut, error) {
 	a := in.Account
-	if len(in.DraftIDs) == 0 {
+	switch {
+	case in.Message != nil && len(in.DraftIDs) > 0:
+		return RequestOut{}, errf(CodeInvalid, "pass draft ids or a message, not both")
+	case in.Message == nil && len(in.DraftIDs) == 0:
 		return RequestOut{}, errf(CodeInvalid, "name the draft to send")
 	}
 	if len(in.DraftIDs) > api.MaxBatchItems {
@@ -324,6 +349,19 @@ func (s *Service) RequestSend(ctx context.Context, in RequestIn) (RequestOut, er
 	p, err := s.Providers.Provider(ctx, a)
 	if err != nil {
 		return RequestOut{}, errf(CodeProvider, "could not open the mailbox for %s", a.Address)
+	}
+	noDraft := p.Capabilities().NoDraft
+	switch {
+	case in.Message != nil && !noDraft:
+		return RequestOut{}, errf(provider.CodeUnsupportedForProvider, "%s sends from drafts: create one with email_create_draft and pass its draft_id instead of message", a.Address)
+	case in.Message == nil && noDraft:
+		return RequestOut{}, errf(provider.CodeUnsupportedForProvider, "%s cannot keep drafts: pass message (to, cc, bcc, subject, body) to email_request_send instead of draft ids", a.Address)
+	case in.Message != nil:
+		it, err := s.requestMessage(ctx, a, p, *in.Message)
+		if err != nil {
+			return RequestOut{}, err
+		}
+		return RequestOut{Status: it.Status, RequestID: it.RequestID, ApprovalURL: it.ApprovalURL, Items: []Item{it}}, nil
 	}
 	seen := map[string]bool{}
 	var items []Item
@@ -363,6 +401,57 @@ func (s *Service) requestOne(ctx context.Context, a store.Account, p provider.Pr
 	if len(raw) > mailmsg.MaxRaw {
 		return Item{}, errf(CodeDraftTooLarge, "draft %s is larger than %d KB; shorten it", draftID, mailmsg.MaxRaw>>10)
 	}
+	return s.requestRaw(ctx, a, p, draftID, raw, "")
+}
+
+// requestMessage builds the message once with mailmsg.Build (From is the
+// account's address) and requests those bytes with no draft behind them.
+func (s *Service) requestMessage(ctx context.Context, a store.Account, p provider.Provider, m Compose) (Item, error) {
+	raw, err := mailmsg.Build(mailmsg.Message{From: a.Address, To: m.To, Cc: m.Cc, Bcc: m.Bcc, Subject: m.Subject, Body: m.Body}, s.now())
+	if err != nil {
+		var pr *mailmsg.Problem
+		if errors.As(err, &pr) {
+			return Item{}, errf(CodeNotSendable, "%s", pr.Msg)
+		}
+		return Item{}, errf(CodeNotSendable, "the message could not be built")
+	}
+	if len(raw) > mailmsg.MaxRaw {
+		return Item{}, errf(CodeDraftTooLarge, "the message is larger than %d KB; shorten it", mailmsg.MaxRaw>>10)
+	}
+	return s.requestRaw(ctx, a, p, "", raw, composeKey(m))
+}
+
+// composeKey is a canonical hash of the composed fields: addresses trimmed,
+// lowercased and sorted per list, subject trimmed, body exact (only CRLF is
+// read as LF), so any edit to the body, whitespace included, is a new message. It keys a
+// draft-less request instead of the raw sha, because the bytes carry a Date
+// that changes every second: a retry of the same message while its request
+// is alive must find that request, not create a second approval.
+func composeKey(m Compose) string {
+	norm := func(l []string) []string {
+		out := make([]string, 0, len(l))
+		for _, v := range l {
+			if v = strings.ToLower(strings.TrimSpace(v)); v != "" {
+				out = append(out, v)
+			}
+		}
+		sort.Strings(out)
+		return out
+	}
+	b, _ := json.Marshal(struct {
+		To, Cc, Bcc   []string
+		Subject, Body string
+	}{norm(m.To), norm(m.Cc), norm(m.Bcc), strings.TrimSpace(m.Subject), strings.ReplaceAll(m.Body, "\r\n", "\n")})
+	sum := sha256.Sum256(b)
+	return "compose:" + hex.EncodeToString(sum[:])
+}
+
+// requestRaw runs the approval steps over raw. draftID is empty for a
+// draft-less request: the idempotence key is then over the account and
+// keyOverride (composeKey) instead of the raw sha, and no draft notes are
+// read. A live earlier request with the same key is returned as is; its
+// sealed bytes stand and raw is discarded.
+func (s *Service) requestRaw(ctx context.Context, a store.Account, p provider.Provider, draftID string, raw []byte, keyOverride string) (Item, error) {
 	parsed, err := mailmsg.Parse(raw)
 	if err != nil {
 		var pr *mailmsg.Problem
@@ -376,9 +465,12 @@ func (s *Service) requestOne(ctx context.Context, a store.Account, p provider.Pr
 	}
 	sum := sha256.Sum256(raw)
 	rawSHA := hex.EncodeToString(sum[:])
-	meta, err := s.Store.GetDraftMeta(ctx, a.ID, draftID)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return Item{}, errf(CodeInternal, "could not read the draft notes")
+	var meta store.DraftMeta
+	if draftID != "" {
+		meta, err = s.Store.GetDraftMeta(ctx, a.ID, draftID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return Item{}, errf(CodeInternal, "could not read the draft notes")
+		}
 	}
 
 	recips := parsed.Recipients()
@@ -402,17 +494,31 @@ func (s *Service) requestOne(ctx context.Context, a store.Account, p provider.Pr
 	rawPreview, _ := json.Marshal(preview)
 
 	for attempt := 0; attempt < maxRequestAttempts; attempt++ {
-		key := idemKey(a.ID, draftID, rawSHA, attempt)
+		keySHA := rawSHA
+		if keyOverride != "" {
+			keySHA = keyOverride
+		}
+		key := idemKey(a.ID, draftID, keySHA, attempt)
 		base := Item{DraftID: draftID, Subject: parsed.Subject, Recipients: recips, SoftFlags: flags}
 		// The same draft bytes may have been requested before. Reuse that
 		// request while it is alive, whatever the recipients' trust has become
 		// since; a denied or expired one needs a fresh key.
 		if prior, err := s.Store.FindApprovalByKey(ctx, key); err == nil {
 			state, dead := s.earlier(ctx, prior)
+			// A draft-less message has no new draft id to start over with,
+			// so a definite refusal (failed) or a dry run (would_send) ends
+			// the earlier request and the same message gets a new approval.
+			// sent and unknown, where the message may have gone out, never do.
+			if keyOverride != "" && (state == store.SendFailed || state == store.SendWouldSend) {
+				dead = true
+			}
 			if dead {
 				continue
 			}
 			base.RequestID, base.Status = prior.ID, state
+			if state == store.SendUnknown {
+				base.Note = NoteEarlierUnknown
+			}
 			if state == "pending" || state == "approved" {
 				base.ApprovalURL = prior.ApprovalURL
 				exp := prior.Expires
@@ -425,6 +531,12 @@ func (s *Service) requestOne(ctx context.Context, a store.Account, p provider.Pr
 		resp, created, err := s.Approver.Create(ctx, api.CreateBody{IdempotencyKey: key, Kind: api.KindEmailSend, Payload: canon, Preview: rawPreview})
 		var ae *api.Error
 		if errors.As(err, &ae) && ae.Code == "idempotency_conflict" {
+			if keyOverride != "" {
+				// A draft-less message fails closed: the conflicting request
+				// is an overlapping call still being saved (or one moose never
+				// saved), and a new attempt key would make a second approval.
+				return Item{}, errf(CodeRequestInFlight, "a request for this message is being created, or its earlier request is not saved yet: call again")
+			}
 			continue // the approver holds this key for a request moose never recorded
 		}
 		if err != nil {

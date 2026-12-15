@@ -179,8 +179,8 @@ var knownProviders = []known{
 		},
 	},
 	{
-		id: "proton", label: "Proton Mail", mark: "",
-		read: false, send: SendUnsupported, calendar: false,
+		id: ProviderProton, label: "Proton Mail", mark: "",
+		read: true, send: SendApproval, calendar: false,
 		soonHelp: "Proton Mail is coming soon.",
 	},
 }
@@ -193,7 +193,8 @@ func hasService(provider, service string) bool {
 // providers first, then any other registered adapter. A provider is active
 // exactly when the Registry holds its adapter, so config stays the one source
 // of truth: Microsoft is coming soon until email.microsoft.enabled registers
-// its adapter, and Proton, which has none, is always coming soon.
+// its adapter, and Proton is coming soon until email.proton.enabled registers
+// its adapter.
 func (r *Registry) Catalog() []Entry {
 	var out []Entry
 	seen := map[string]bool{}

@@ -713,3 +713,24 @@ func TestRequestSendOnSendOffReportsAnUnreachableApprover(t *testing.T) {
 		})
 	}
 }
+
+// TestRequestSendMessageInput: the optional `message` input reaches the engine,
+// which refuses it for a provider that keeps drafts, and it cannot be mixed
+// with draft ids.
+func TestRequestSendMessageInput(t *testing.T) {
+	e := newSendEnv(t, true)
+	e.sender("acc_a", "a@x.com")
+	d := e.draft("acc_a", "a@x.com", nil)
+	msg := map[string]any{"to": []string{"b@y.com"}, "subject": "s", "body": "b"}
+	res := e.call(tools.ToolRequestSend, map[string]any{"account_id": "acc_a", "from_address": "a@x.com", "message": msg, "draft_id": d.DraftID}, nil)
+	if !strings.HasPrefix(errText(res), "invalid_input:") {
+		t.Errorf("message with draft_id: %q", errText(res))
+	}
+	res = e.call(tools.ToolRequestSend, map[string]any{"account_id": "acc_a", "from_address": "a@x.com", "message": msg}, nil)
+	if !strings.HasPrefix(errText(res), "unsupported_for_provider:") || !strings.Contains(errText(res), "draft_id") {
+		t.Errorf("message on a drafts provider: %q", errText(res))
+	}
+	if e.ap.Creates != 0 {
+		t.Fatal("a refusal created an approval request")
+	}
+}

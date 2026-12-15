@@ -392,7 +392,7 @@ func (s *Service) afterClaim(ctx context.Context, ap store.Approval, a store.Acc
 		return s.lost(ctx, ap, a, err)
 	}
 	sctx, cancel := context.WithTimeout(ctx, s.dispatchTimeout())
-	sent, err := p.SendDraft(sctx, snapshot, ap.ThreadID)
+	sent, err := sendSnapshot(sctx, p, snapshot, ap.ThreadID)
 	cancel()
 	if err != nil {
 		if definite(err) {
@@ -434,6 +434,16 @@ func (s *Service) afterClaim(ctx context.Context, ap store.Approval, a store.Acc
 	return o, nil
 }
 
+// sendSnapshot hands the approved bytes to the provider. A NoDraft provider
+// (Proton) gets them through SubmitRaw, which touches no draft and files no
+// Sent copy; every other provider through SendDraft, as before.
+func sendSnapshot(ctx context.Context, p provider.Provider, snapshot []byte, threadID string) (provider.SentMessage, error) {
+	if rs, ok := p.(provider.RawSubmitter); ok && p.Capabilities().NoDraft {
+		return rs.SubmitRaw(ctx, snapshot)
+	}
+	return p.SendDraft(ctx, snapshot, threadID)
+}
+
 // discardDraft deletes the source draft after a send, but only when its bytes
 // still hash to the approved snapshot, so later edits are never lost. It
 // reports whether the draft is gone. On Graph GetDraftRaw is the canonical
@@ -441,6 +451,9 @@ func (s *Service) afterClaim(ctx context.Context, ap store.Approval, a store.Acc
 // lastModifiedDateTime), so the comparison is of that rebuild with the
 // approved snapshot, never of raw MIME, which Exchange decorates.
 func (s *Service) discardDraft(ctx context.Context, p provider.Provider, ap store.Approval) bool {
+	if ap.DraftID == "" {
+		return true // a draft-less request (Capabilities.NoDraft) has no draft to touch
+	}
 	raw, err := p.GetDraftRaw(ctx, ap.DraftID)
 	if errors.Is(err, provider.ErrNotFound) {
 		return true
