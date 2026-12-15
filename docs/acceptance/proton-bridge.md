@@ -1,13 +1,16 @@
 # Proton Mail Bridge acceptance run
 
-Status: FAILED on 2026-12-14 (Bridge 3.27.2, MacBook, loopback). Step 1 passed; steps 2 to 8 failed on one cause, recorded below. The harness is `internal/email/smtpimap/protonbridge_test.go`
+Status: PARTIAL on 2026-12-14 (Bridge 3.27.2; MacBook and Mac Mini, loopback). Steps 1 to 6 pass and one real send was received; drafts (steps 7 and 8) are unsupported on Bridge. The harness is `internal/email/smtpimap/protonbridge_test.go`
 (build tag `protonbridge`, not in CI). Nothing here gates prod: `email.proton.enabled`
 ships off and flips only in its own PR after this page says `passed`.
 
 Run on a machine that has Proton Mail Bridge on loopback, with no AWS and no prod:
 
-    MOOSE_PROTON_ENV_FILE=<file with the ten PROTON_BRIDGE_* values> \
+    MOOSE_PROTON_ENV_FILE=<file with the ten PROTON_BRIDGE_* values, plus an optional PROTON_BRIDGE_CERT_SHA256> \
       scripts/proton-env-run make proton-bridge-test
+
+`PROTON_BRIDGE_PROFILE=<name>` reads `PROTON_<NAME>_BRIDGE_*` instead, so one file can hold two hosts.
+`PROTON_BRIDGE_REAL_SEND_TO` stays unset unless the owner is present: it makes step 9 send one real mail.
 
 The log carries counts, booleans and mailbox names only: no credential, address,
 subject, body or fingerprint. Record the result of each step below without values.
@@ -15,22 +18,22 @@ subject, body or fingerprint. Record the result of each step below without value
 | Step | Expected | Result |
 | --- | --- | --- |
 | 1. Pin capture (`Probe`, `1_pin_capture`) | a 64 hex SHA-256 of the leaf, with no login | PASS: 64 hex pin captured over IMAP STARTTLS, no login |
-| 2. STARTTLS on IMAP and SMTP with the pin (`2_tls_both_protocols`) | `Verify` passes; a wrong pin fails with `certificate_changed` | PARTIAL: SMTP STARTTLS + AUTH and IMAP STARTTLS + LOGIN with the pin succeeded; `Verify` then failed on the mailbox LIST (see Finding 1) |
-| 3. List mailboxes (`3_list`) | INBOX, Drafts, Sent, Trash present | FAIL: Finding 1 |
-| 4. Search (`4_search`) | INBOX page returns; a subject search returns that message | FAIL: Finding 1 (no mailbox list) |
-| 5. Fetch a message (`5_fetch`) | body and Message-ID present; reading does not set `\Seen` | NOT RUN: step 4 returned no message (Finding 1) |
-| 6. Fetch an attachment (`6_attachment`) | bytes read are non-zero (skipped if the account has none) | FAIL: Finding 1 |
-| 7. Draft create, update, keyword (`7_draft_round_trip`) | `$moose-d-<token>` on exactly one message after update and re-select; `PERMANENTFLAGS` has `\*` | FAIL: Finding 1 at `CreateDraft`; keyword survival and `PERMANENTFLAGS` not observed |
-| 8. Dry-run send (`8_dry_run_send`) | status `would_send`, `DryRun` true, zero `SendDraft` calls | FAIL: Finding 1; no send reached SMTP |
-| 9. Sent copy and Message-ID of a message Bridge itself sent | observed, else `unknown` | unknown: no Bridge-sent message was available |
+| 2. STARTTLS on IMAP and SMTP with the pin (`2_tls_both_protocols`) | `Verify` passes; a wrong pin fails with `certificate_changed` | PASS: SMTP and IMAP STARTTLS with the pin; a wrong pin is refused with `certificate_changed` |
+| 3. List mailboxes (`3_list`) | INBOX, Drafts, Sent, Trash present | PASS: 8 mailboxes (MacBook and Mini) |
+| 4. Search (`4_search`) | INBOX page returns; a subject search returns that message | PASS: INBOX page and a subject search (Mini INBOX: 20,706 messages). It once failed on the Mini because the newest message changed; it now accepts any hit with the same subject |
+| 5. Fetch a message (`5_fetch`) | body and Message-ID present; reading does not set `\Seen` | PASS with a finding: Message-ID present, Seen untouched, body chars 0 because 198 of 200 Mini messages are text/html only (the HTML-to-text fallback is in the lead fetch-fixes PR) |
+| 6. Fetch an attachment (`6_attachment`) | bytes read are non-zero (skipped if the account has none) | PASS on the MacBook; on the Mini some messages fail with a BODYSTRUCTURE NIL parse error, while a BODY.PEEK[] plus mime/multipart read works (3,637 decoded bytes, 0 errors across 200 messages per mailbox) |
+| 7. Draft create, update, keyword (`7_draft_round_trip`) | `$moose-d-<token>` on exactly one message after update and re-select; `PERMANENTFLAGS` has `\*` | FAIL, expected: Bridge keeps no custom IMAP keywords on Drafts, so drafts are unsupported for Proton |
+| 8. Dry-run send (`8_dry_run_send`) | status `would_send`, `DryRun` true, zero `SendDraft` calls | FAIL, expected: it needs a draft; the no-draft Proton send route replaces it |
+| 9. Sent copy and Message-ID of a message Bridge itself sent | observed, else `unknown` | Mini, one real send via SendDraft with the owner present: Message-ID returned and preserved; Bridge Sent held exactly 1 copy (no duplicate; whether appendSent added none or the Bridge copy was the one found is open, Phase 6a); arrived in Gmail in about 5 s |
 
 ## Findings
 
 1. Bridge (Gluon) rejects `LIST "" "*" RETURN (SPECIAL-USE)` with an untagged ` BAD [Error offset=14]: expected CR`,
    which go-imap cannot parse, so `session.load` fails and every call that lists mailboxes fails. Bridge advertises no
    LIST-EXTENDED or SPECIAL-USE capability but already returns the `\Sent`, `\Drafts`, `\Trash`, `\Junk`,
-   `\Archive`, `\All` attributes on a plain `LIST "" "*"`. Observed with a raw client against the same Bridge. Fix
-   (own PR, Phase 6): request RETURN only when the server advertises SPECIAL-USE; then rerun this page.
+   `\Archive`, `\All` attributes on a plain `LIST "" "*"`. Observed with a raw client against the same Bridge. Fixed
+   in #190: request RETURN only when the server advertises SPECIAL-USE or IMAP4rev2.
 2. Settled by the run: IMAP STARTTLS on 1143 with a self-signed leaf, pinned by SHA-256, works; `LOGIN` is accepted
    (capabilities then include `MOVE`, `UIDPLUS`, `UNSELECT`, `IDLE`; no `SPECIAL-USE`, no `LIST-EXTENDED`).
 3. The Bridge values spell the security as upper case (`STARTTLS`); the harness lowercases them, and the Phase 2
@@ -57,4 +60,10 @@ Unknown means conservative.
 
 ## Step 9: real send over Bridge SMTP (added after the first run)
 
-Not run yet. It submits one message through `SendDraft`, the function the approved-send path uses, when `PROTON_BRIDGE_REAL_SEND_TO` is set (recipient from the environment, never committed; the user is present). It records the Message-ID Bridge keeps and whether Sent ends up with a duplicate after about 40 s. It does NOT prove the approved-send flow: Bridge keeps no custom IMAP keywords on Drafts, so that flow needs the no-draft proton send route (the lead's Phase 2).
+Run once on the Mini on 2026-12-14 (result in table row 9). It submits one message through `SendDraft`, the function the approved-send path uses, when `PROTON_BRIDGE_REAL_SEND_TO` is set (recipient from the environment, never committed; the user is present). It records the Message-ID Bridge keeps and whether Sent ends up with a duplicate after about 40 s. It does NOT prove the approved-send flow: Bridge keeps no custom IMAP keywords on Drafts, so that flow needs the no-draft proton send route (the lead's Phase 2).
+
+## Mini results (recorded 2026-12-14 from the lead session)
+
+- Body search works: raw `UID SEARCH BODY` and `SEARCH TEXT` and the provider `Search(Query{Text})` found a word that appears only in a body (`Query.Text` maps to `SEARCH TEXT`, which also matches headers).
+- Mini mailbox sizes: INBOX 20,706 messages, All Mail 20,888.
+- The step 9 send does NOT prove the approved-send flow; that is the no-draft Proton send route (lead, Phase 2).
