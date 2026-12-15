@@ -7,7 +7,6 @@ import (
 	"net/url"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"unicode"
 
@@ -25,14 +24,13 @@ const (
 	// as more is refused, so no part of a message is beyond the approver.
 	MaxExtracted = 16 << 10
 	maxHTMLTags  = 4000
-	maxStyle     = 4 << 10
 	maxOffences  = 12
 )
 
 // allowedTags is the whole HTML vocabulary moose sends. Anything else refuses
 // the draft and is never rewritten or dropped.
 var allowedTags = map[string]bool{
-	"html": true, "head": true, "body": true, "style": true,
+	"html": true, "head": true, "body": true,
 	"p": true, "div": true, "span": true, "br": true, "hr": true,
 	"h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true,
 	"b": true, "strong": true, "i": true, "em": true, "u": true, "s": true, "strike": true,
@@ -42,8 +40,6 @@ var allowedTags = map[string]bool{
 	"caption": true, "colgroup": true, "col": true,
 	"a": true, "img": true,
 }
-
-var voidTags = map[string]bool{"br": true, "hr": true, "col": true, "img": true}
 
 var globalAttrs = map[string]bool{"style": true, "class": true, "title": true, "lang": true, "dir": true}
 
@@ -60,80 +56,6 @@ var tagAttrs = map[string]map[string]bool{
 
 // allowedAttr reports whether tag may carry attr.
 func allowedAttr(tag, attr string) bool { return globalAttrs[attr] || tagAttrs[tag][attr] }
-
-var cssEscape = regexp.MustCompile(`\\([0-9a-fA-F]{1,6}[ \t\r\n\f]?|[^\n])`)
-var styleContent = regexp.MustCompile(`(^|[;{}])content:`)
-// styleMarkerString is a list marker given as a string (list-style-type:"x"),
-// which shows text the preview does not.
-var styleMarkerString = regexp.MustCompile(`list-style[a-z-]*:[^;}]*["']`)
-var cssComment = regexp.MustCompile(`(?s)/\*.*?(\*/|$)`)
-
-// styleBanned are the CSS substrings that load something or run code. They are
-// matched after CSS escapes are decoded, comments and whitespace are removed
-// and case is folded.
-var styleBanned = []string{"url(", "expression", "@import", "behavior", "-moz-binding", "image-set(", "src(", "javascript:", "</", "@counter-style"}
-
-func styleOffence(css string) string {
-	if len(css) > maxStyle {
-		return "a style is longer than " + strconv.Itoa(maxStyle) + " bytes"
-	}
-	// A comment delimiter inside a CSS string is not a comment, so the check
-	// runs both with comments removed and with them left in; either refuses.
-	if o := styleOffenceMode(css, true); o != "" {
-		return o
-	}
-	return styleOffenceMode(css, false)
-}
-
-func styleOffenceMode(css string, stripComments bool) string {
-	prev := ""
-	for css != prev { // decode until stable so a doubled escape cannot hide a word
-		prev = css
-		css = cssEscape.ReplaceAllStringFunc(css, func(m string) string {
-			h := strings.TrimSpace(m[1:])
-			if n, err := strconv.ParseUint(h, 16, 32); err == nil && isHex(h) {
-				if n == 0 || n > unicode.MaxRune {
-					return "�"
-				}
-				return string(rune(n))
-			}
-			return m[1:]
-		})
-		if stripComments {
-			css = cssComment.ReplaceAllString(css, "")
-		}
-	}
-	var b strings.Builder
-	for _, r := range strings.ToLower(css) {
-		if unicode.IsSpace(r) || r == 0 || unicode.IsControl(r) {
-			continue
-		}
-		b.WriteRune(r)
-	}
-	flat := b.String()
-	for _, w := range styleBanned {
-		if strings.Contains(flat, w) {
-			return "a style uses " + strconv.Quote(w)
-		}
-	}
-	// Generated content (p::after{content:"..."}) adds text no preview can show.
-	if styleContent.MatchString(flat) {
-		return `a style uses "content:"`
-	}
-	if styleMarkerString.MatchString(flat) {
-		return `a style uses a string as a list marker`
-	}
-	return ""
-}
-
-func isHex(s string) bool {
-	for _, r := range s {
-		if !strings.ContainsRune("0123456789abcdefABCDEF", r) {
-			return false
-		}
-	}
-	return s != ""
-}
 
 // CheckHTML is the allow-list gate for an HTML body. cids is the set of
 // Content-IDs of parts in the message; an image may only point at one of them
@@ -154,9 +76,7 @@ func CheckHTML(s string, cids map[string]bool) error {
 	}
 	z := html.NewTokenizer(strings.NewReader(s))
 	z.SetMaxBuf(MaxHTML + 1024)
-	var open []string // open non-void tags, as the tree builder would hold them
-	tags, inStyle := 0, false
-	var styleText strings.Builder
+	tags := 0
 loop:
 	for {
 		switch z.Next() {
@@ -168,10 +88,6 @@ loop:
 		case html.CommentToken:
 			add("%s", "comments are not allowed (including conditional comments)")
 		case html.DoctypeToken:
-		case html.TextToken:
-			if inStyle {
-				styleText.Write(z.Text())
-			}
 		case html.StartTagToken, html.SelfClosingTagToken:
 			name, hasAttr := z.TagName()
 			tag := string(name)
@@ -188,16 +104,6 @@ loop:
 				k, v, hasAttr = z.TagAttr()
 				attrOffence(tag, string(k), string(v), cids, add)
 			}
-			if !voidTags[tag] {
-				open = append(open, tag)
-				if len(open) > MaxHTMLDepth {
-					add("the HTML nests deeper than %d levels", MaxHTMLDepth)
-					break loop
-				}
-				if tag == "style" {
-					inStyle = true
-				}
-			}
 		case html.EndTagToken:
 			name, _ := z.TagName()
 			tag := string(name)
@@ -211,32 +117,16 @@ loop:
 				// its attributes, so an end tag may carry none.
 				add("end tag </%s> has attributes, which are not allowed", tag)
 			}
-			// An end tag closes up to its matching open tag. One with no open
-			// match (including </br>, which the tree builder reads as <br>)
-			// closes nothing, so it cannot lower the depth.
-			for i := len(open) - 1; i >= 0; i-- {
-				if open[i] == tag {
-					open = open[:i]
-					break
-				}
-			}
-			if tag == "style" && inStyle {
-				inStyle = false
-				if o := styleOffence(styleText.String()); o != "" {
-					add("a <style> block is refused: %s", strings.TrimPrefix(o, "a style "))
-				}
-				styleText.Reset()
-			}
-		}
-	}
-	if inStyle {
-		if o := styleOffence(styleText.String()); o != "" {
-			add("a <style> block is refused: %s", strings.TrimPrefix(o, "a style "))
 		}
 	}
 	if len(offences) == 0 {
-		if _, err := html.Parse(strings.NewReader(s)); err != nil {
+		doc, err := html.Parse(strings.NewReader(s))
+		if err != nil {
 			add("the HTML cannot be parsed into a document (%v)", err)
+		} else if treeDepth(doc) > MaxHTMLDepth {
+			// Depth of the tree the parser builds, so optional end tags and
+			// stray end tags count the way a mail client counts them.
+			add("the HTML nests deeper than %d levels", MaxHTMLDepth)
 		}
 	}
 	if len(offences) == 0 && len(htmltext.ConvertShowingHidden(s)) > MaxExtracted {
@@ -414,4 +304,17 @@ func missing(a, b map[string]bool) float64 {
 		}
 	}
 	return float64(n) / float64(len(a))
+}
+
+func treeDepth(n *html.Node) int {
+	deepest := 0
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if d := treeDepth(c); d > deepest {
+			deepest = d
+		}
+	}
+	if n.Type == html.ElementNode {
+		deepest++
+	}
+	return deepest
 }

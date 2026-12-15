@@ -59,7 +59,7 @@ github.com/change-fabric/moose/internal/email/attach 94.3
 github.com/change-fabric/moose/internal/email/fake 83.6
 github.com/change-fabric/moose/internal/email/gmail 91.9
 github.com/change-fabric/moose/internal/email/graph 89.6
-github.com/change-fabric/moose/internal/email/mailmsg 85.1
+github.com/change-fabric/moose/internal/email/mailmsg 86.0
 github.com/change-fabric/moose/internal/email/outbox 81.3
 github.com/change-fabric/moose/internal/email/proton 90.8
 github.com/change-fabric/moose/internal/email/provider 85.7
