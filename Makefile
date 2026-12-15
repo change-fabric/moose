@@ -367,6 +367,7 @@ QAMAIL_ENV = MOOSE_QAMAIL_ADDR=$(QAMAIL_ADDR) MOOSE_QAMAIL_CA=dist/qa-mail/tls/c
 qa-mail-test: qa-mail-up
 	$(QAMAIL_ENV) $(GO) test -count=1 -tags qamail ./test/qamail/
 	$(QAMAIL_ENV) $(GO) test -count=1 -tags qamail ./internal/email/smtpimap/
+	$(QAMAIL_ENV) $(GO) test -count=1 -tags qamail -run TestSmtpImapAndCalendarOnlyShareAddress ./internal/accounts/connect/
 
 # QA mail host lifecycle (scripts/qa-mail). The host tests need no AWS: idle
 # logic, reconcile digest handling and the heartbeat run in a pinned alpine
