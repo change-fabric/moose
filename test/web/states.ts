@@ -51,6 +51,16 @@ export const STATES: State[] = [
     },
   },
   {
+    name: "accounts-picker-step",
+    open: async (p) => {
+      await openAccounts(p);
+      await p.getByRole("button", { name: "Connect", exact: true }).click();
+      await p.getByRole("dialog", { name: "Connect an account" }).getByRole("button", { name: /Google(?! calendar)/ }).click();
+      await expect(p.getByRole("dialog", { name: "Connect Google" })).toBeVisible();
+      await p.getByRole("dialog").getByText("Full address check and what to expect").click();
+    },
+  },
+  {
     name: "accounts-custom-color",
     open: async (p) => {
       await openAccounts(p);

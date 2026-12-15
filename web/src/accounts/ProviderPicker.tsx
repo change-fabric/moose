@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { Disclosure } from "./Disclosure";
 import type { CatalogEntry } from "./types";
 import { ProviderMark } from "./ProviderMark";
 import { SmtpImapForm } from "./SmtpImapForm";
@@ -9,21 +10,100 @@ function offers(e: CatalogEntry): string {
   return e.capabilities.calendar ? "Mail and calendar" : "Mail";
 }
 
-// Form is the credential form a catalog entry asks for.
+// The state ids the step never shows: the 403 guidance belongs to the one
+// return that actually hit it, which the server words as that return's error.
+const NEVER_IN_PICKER = new Set(["google_403"]);
+
+// unverifiedState is the catalog's unverified-app instruction, when the
+// provider has one.
+function unverifiedState(e: CatalogEntry) {
+  return e.states.find((s) => s.id === "unverified_app");
+}
+
+// Guidance is every long paragraph the catalog carries for an active provider.
+export function Guidance({ entry }: { entry: CatalogEntry }) {
+  return (
+    <>
+      {entry.help && <p>{entry.help}</p>}
+      {entry.states
+        .filter((s) => s.kind === "auth" && !NEVER_IN_PICKER.has(s.id))
+        .map((s) => (
+          <p key={s.id}>
+            <strong>{s.title}.</strong> {s.help}
+          </p>
+        ))}
+    </>
+  );
+}
+
+// Step is the second step of an OAuth provider: one sentence, the short
+// address check when the provider has one, the long guidance behind a
+// disclosure, and a Continue that posts to the provider's start route, a
+// top-level navigation the browser follows to the provider.
+function Step({ entry, csrf, onBack }: { entry: CatalogEntry; csrf: string; onBack: () => void }) {
+  const unverified = unverifiedState(entry);
+  const vendor = entry.label.split(" ")[0];
+  return (
+    <form method="post" action={`/connect/${encodeURIComponent(entry.id)}/start`} className="step">
+      <input type="hidden" name="csrf" value={csrf} />
+      <p>{`You will go to ${vendor} to approve access, then come back here.`}</p>
+      {unverified && (
+        <p className="step-safety">
+          {`If ${vendor} says the app is unverified, tap Advanced and check that the address it names is this page's address. If it differs or none is shown, stop.`}
+          <br />
+          This page's address: <strong className="addr-text">{window.location.host}</strong>
+        </p>
+      )}
+      <Disclosure label={unverified ? "Full address check and what to expect" : "What to expect"}>
+        <Guidance entry={entry} />
+      </Disclosure>
+      <div className="picker-actions">
+        <button type="button" className="btn" onClick={onBack}>
+          Back
+        </button>
+        <button type="submit" className="btn primary">
+          Continue
+        </button>
+      </div>
+    </form>
+  );
+}
+
+// Form is the second step of a provider that connects by credentials.
 function Form(props: { entry: CatalogEntry; csrf: string; onBack: () => void }) {
-  return props.entry.connect === "credentials_pinned" ? <ProtonForm {...props} /> : <SmtpImapForm {...props} />;
+  if (props.entry.connect === "credentials_pinned") return <ProtonForm {...props} />;
+  if (props.entry.connect === "credentials") return <SmtpImapForm {...props} />;
+  return <Step {...props} />;
+}
+
+function Row({ e, onPick }: { e: CatalogEntry; onPick: (e: CatalogEntry) => void }) {
+  const live = e.availability === "active";
+  return (
+    <button
+      type="button"
+      className={live ? "provider-row" : "provider-row is-disabled"}
+      aria-disabled={live ? undefined : "true"}
+      onClick={(ev) => (live ? onPick(e) : ev.preventDefault())}
+    >
+      <ProviderMark name={e.mark} />
+      <span className="provider-text">
+        <span className="provider-name">{e.label}</span>
+        <span className="provider-sub">{offers(e)}</span>
+      </span>
+    </button>
+  );
 }
 
 // The connect picker: a centered dialog on desktop, a bottom sheet on mobile
-// (the same <dialog>; CSS moves it). Everything comes from the catalog. An
-// active provider's row is a form that posts to its start route, a top-level
-// navigation the browser follows to the provider. A coming-soon row is
-// aria-disabled, sends nothing and goes nowhere.
+// (the same <dialog>; CSS moves it). Everything comes from the catalog, in the
+// catalog's order (active first). The list is a logo, a name and one subtitle
+// per provider; tapping an active one opens its short second step in the same
+// dialog. A coming-soon row is aria-disabled, sends nothing and goes nowhere.
 export function ProviderPicker({ catalog, csrf, onClose }: { catalog: CatalogEntry[]; csrf: string; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const titleId = useId();
-  // The provider whose credential form is showing instead of the list.
+  // The provider whose step is showing instead of the list.
   const [filling, setFilling] = useState<CatalogEntry | null>(null);
 
   useEffect(() => {
@@ -32,12 +112,17 @@ export function ProviderPicker({ catalog, csrf, onClose }: { catalog: CatalogEnt
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     if (typeof dlg.showModal === "function") dlg.showModal();
     else dlg.setAttribute("open", "");
-    title.current?.focus();
     return () => {
       if (typeof dlg.close === "function" && dlg.open) dlg.close();
       opener?.focus();
     };
   }, []);
+
+  // The heading takes focus on open and on every move between list and step,
+  // because the control that was tapped is gone.
+  useEffect(() => {
+    title.current?.focus();
+  }, [filling]);
 
   const onKeyDown = (e: KeyboardEvent<HTMLDialogElement>) => {
     if (e.key === "Escape") {
@@ -66,74 +151,23 @@ export function ProviderPicker({ catalog, csrf, onClose }: { catalog: CatalogEnt
           {filling ? `Connect ${filling.label}` : "Connect an account"}
         </h2>
         {filling ? (
-          <Form
-            entry={filling}
-            csrf={csrf}
-            onBack={() => {
-              setFilling(null);
-              title.current?.focus();
-            }}
-          />
+          <Form entry={filling} csrf={csrf} onBack={() => setFilling(null)} />
         ) : (
-        <>
-        <p className="muted">Choose where the mailbox lives. You approve access on that provider's own page.</p>
-        <ul className="providers">
-          {catalog.map((e) => (
-            <li key={e.id}>
-              {e.availability === "active" && (e.connect === "credentials" || e.connect === "credentials_pinned") ? (
-                <button type="button" className="provider-row" onClick={() => setFilling(e)}>
-                  <ProviderMark name={e.mark} />
-                  <span className="provider-text">
-                    <span className="provider-name">{e.label}</span>
-                    <span className="provider-sub">{offers(e)}</span>
-                  </span>
-                </button>
-              ) : e.availability === "active" ? (
-                <form method="post" action={`/connect/${encodeURIComponent(e.id)}/start`}>
-                  <input type="hidden" name="csrf" value={csrf} />
-                  <button type="submit" className="provider-row">
-                    <ProviderMark name={e.mark} />
-                    <span className="provider-text">
-                      <span className="provider-name">{e.label}</span>
-                      <span className="provider-sub">{offers(e)}</span>
-                    </span>
-                  </button>
-                </form>
-              ) : (
-                <button type="button" className="provider-row is-disabled" aria-disabled="true" onClick={(ev) => ev.preventDefault()}>
-                  <ProviderMark name={e.mark} />
-                  <span className="provider-text">
-                    <span className="provider-name">{e.label}</span>
-                    <span className="provider-sub">{offers(e)}</span>
-                  </span>
-                </button>
-              )}
-              {e.availability === "active" && (
-                <div className="provider-help">
-                  {e.help && <p>{e.help}</p>}
-                  {e.states
-                    .filter((s) => s.kind === "auth")
-                    .map((s) => (
-                      <p key={s.id}>
-                        <strong>{s.title}.</strong> {s.help}
-                        {s.id === "unverified_app" && (
-                          <>
-                            {" "}This page's address: <strong className="addr-text">{window.location.host}</strong>
-                          </>
-                        )}
-                      </p>
-                    ))}
-                </div>
-              )}
-            </li>
-          ))}
-        </ul>
-        <div className="picker-actions">
-          <button type="button" className="btn" onClick={onClose}>
-            Close
-          </button>
-        </div>
-        </>
+          <>
+            <p className="muted">Choose where the mailbox lives.</p>
+            <ul className="providers">
+              {catalog.map((e) => (
+                <li key={e.id}>
+                  <Row e={e} onPick={setFilling} />
+                </li>
+              ))}
+            </ul>
+            <div className="picker-actions">
+              <button type="button" className="btn" onClick={onClose}>
+                Close
+              </button>
+            </div>
+          </>
         )}
       </div>
     </dialog>

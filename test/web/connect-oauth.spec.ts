@@ -16,6 +16,8 @@ async function nextSignIn(request: APIRequestContext, provider: string, o: { add
 async function connectWith(page: Page, provider: RegExp) {
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   await page.getByRole("dialog", { name: "Connect an account" }).getByRole("button", { name: provider }).click();
+  // The second step: one sentence, then Continue posts to the provider.
+  await page.getByRole("dialog").getByRole("button", { name: "Continue" }).click();
 }
 
 async function stored(request: APIRequestContext, address: string) {
@@ -74,8 +76,10 @@ test("calendar only entry connects without mail", async ({ page, stack, request 
   await openAccounts(page);
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Connect an account" });
-  await expect(dialog.getByText("Google shows a 403 access denied page", { exact: false })).toBeVisible();
+  await expect(dialog.getByText(/403/)).toHaveCount(0);
   await dialog.getByRole("button", { name: /Google calendar only/ }).click();
+  await expect(page.getByRole("dialog").getByText(/403/)).toHaveCount(0);
+  await page.getByRole("dialog").getByRole("button", { name: "Continue" }).click();
 
   await expect(page.getByText("Connected cal.only@example.com", { exact: false })).toBeVisible();
   const { accounts } = (await (await page.request.get("/connect/api/accounts")).json()) as { accounts: { address: string; services: string[] }[] };

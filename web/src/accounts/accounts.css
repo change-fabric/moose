@@ -122,8 +122,13 @@
 .provider-sub { color: var(--muted); font-size: var(--text-sm); }
 /* A disabled row is disabled by its words and cursor; its mark is never dimmed. */
 .provider-row.is-disabled { cursor: not-allowed; background: var(--surface-subtle); border-color: var(--border); }
-.provider-help { color: var(--muted); font-size: var(--text-sm); }
-.provider-help p { margin: var(--space-2) 0 0; }
+.provider-row.is-disabled .provider-name, .provider-row.is-disabled .provider-sub { color: var(--muted); }
+.step p { margin: var(--space-3) 0 0; }
+.step-safety { font-weight: 600; }
+.step-more { margin-top: var(--space-3); color: var(--muted); font-size: var(--text-sm); }
+.step-more summary { display: flex; align-items: center; cursor: pointer; min-height: 44px; color: var(--ink); text-decoration: underline; }
+.step-more-body p { margin: var(--space-2) 0 0; }
+.step .picker-actions { margin-top: var(--space-4); }
 .picker-actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
 .smtpimap-form { margin-top: var(--space-3); }
 .smtpimap-form .field p { margin: var(--space-1) 0 0; font-size: var(--text-sm); }
