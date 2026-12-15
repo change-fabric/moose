@@ -58,7 +58,7 @@ type Entry struct {
 	Label        string       `json:"label"`
 	Availability Availability `json:"availability"`
 	// Mark is the file name under web/src/assets/providers, empty when the
-	// provider is a text-only row.
+	// provider has no committed mark (the UI then shows a dashed placeholder).
 	Mark         string       `json:"mark"`
 	Capabilities Capabilities `json:"capabilities"`
 	Help         string       `json:"help"`
@@ -182,7 +182,7 @@ var knownProviders = []known{
 		},
 	},
 	{
-		id: ProviderProton, label: "Proton Mail", mark: "",
+		id: ProviderProton, label: "Proton Mail", mark: "proton-logomark.svg",
 		read: true, send: SendApproval, calendar: false, pinned: true,
 		soonHelp: "Proton Mail is coming soon.",
 	},

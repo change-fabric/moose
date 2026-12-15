@@ -467,7 +467,7 @@
       "help": "Proton Mail is coming soon.",
       "id": "proton",
       "label": "Proton Mail",
-      "mark": "",
+      "mark": "proton-logomark.svg",
       "states": []
     }
   ],

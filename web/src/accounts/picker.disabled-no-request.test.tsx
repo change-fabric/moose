@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { navigate } from "./nav";
+import { ProviderMark } from "./ProviderMark";
 import { activeFixture, activeSet } from "./__fixtures__";
 import { renderAccounts } from "./harness";
 
@@ -72,8 +73,9 @@ describe("provider picker", () => {
     const proton = within(dialog).getByRole("button", { name: /Proton Mail/ });
     expect(proton.getAttribute("aria-disabled")).toBe("true");
     expect(proton.closest("form")).toBeNull();
-    // Proton ships as a text-only row: no artwork was cleared for it.
-    expect(proton.querySelector("img")).toBeNull();
+    // Proton shows its own logomark, not the empty dashed placeholder.
+    expect(proton.querySelector("img.mark")).not.toBeNull();
+    expect(proton.querySelector(".mark-none")).toBeNull();
     // Vendor marks are plain images in their own colors, never dimmed by a class.
     for (const img of Array.from(dialog.querySelectorAll("img"))) expect(img.className).toBe("mark");
   });
@@ -99,10 +101,15 @@ describe("provider picker", () => {
     expect(window.location.host).not.toBe("");
   });
 
-  it("empty mark renders placeholder tile", async () => {
+  it("an empty mark still renders the placeholder tile", () => {
+    render(<ProviderMark name="" />);
+    expect(screen.getByTestId("mark-placeholder").className).toContain("mark-none");
+  });
+
+  it("the Proton row shows an image mark, not the placeholder", async () => {
     const { dialog } = await openPicker();
     const proton = within(dialog).getByRole("button", { name: /Proton Mail/ });
-    expect(within(proton).getByTestId("mark-placeholder").className).toContain("mark-none");
-    expect(proton.querySelector("img")).toBeNull();
+    expect(within(proton).queryByTestId("mark-placeholder")).toBeNull();
+    expect(proton.querySelector("img.mark")).not.toBeNull();
   });
 });

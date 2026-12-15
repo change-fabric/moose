@@ -1,6 +1,7 @@
 package connect_test
 
 import (
+	"encoding/json"
 	"net/http"
 	"os"
 	"strings"
@@ -128,11 +129,11 @@ func TestCatalogCarriesNoGoogleAssumption(t *testing.T) {
 	}
 }
 
-// TestProtonCatalogOnlyNoRoute: Proton is listed text-only and coming soon, and
+// TestProtonCatalogOnlyNoRoute: Proton is listed with its mark and coming soon, and
 // its connect route does not exist.
 func TestProtonCatalogOnlyNoRoute(t *testing.T) {
 	p := entry(t, connecttest.GoogleOnly(), "proton")
-	if p.Mark != "" || p.Availability != connect.ComingSoon || p.Label != "Proton Mail" {
+	if p.Mark != "proton-logomark.svg" || p.Availability != connect.ComingSoon || p.Label != "Proton Mail" {
 		t.Errorf("proton entry = %+v", p)
 	}
 	r := newRig(t)
@@ -169,13 +170,11 @@ func TestProdConfigKeepsMicrosoftComingSoon(t *testing.T) {
 }
 
 // TestCatalogMarksExistOnDisk: every mark a catalog entry names is a file in the
-// provider artwork directory, and the text-only entry names none.
+// provider artwork directory.
 func TestCatalogMarksExistOnDisk(t *testing.T) {
 	for _, e := range connecttest.WithMicrosoft().Catalog() {
 		if e.Mark == "" {
-			if e.ID != "proton" {
-				t.Errorf("%s has no mark", e.ID)
-			}
+			t.Errorf("%s has no mark", e.ID)
 			continue
 		}
 		if _, err := os.Stat("../../../web/src/assets/providers/" + e.Mark); err != nil {
@@ -199,5 +198,72 @@ func TestGoogleConsentHelpOnceAndHostNeutral(t *testing.T) {
 	}
 	if !strings.Contains(st.Help, "or none is shown, stop") {
 		t.Errorf("the warning step does not say when to stop: %q", st.Help)
+	}
+}
+
+// TestProtonRowHasMarkWithProvenance: the Proton row names a mark both coming
+// soon and with email.proton.enabled on, and that file is committed and listed
+// in PROVENANCE.json with its source and terms. A row with no mark renders an
+// empty dashed circle.
+func TestProtonRowHasMarkWithProvenance(t *testing.T) {
+	const dir = "../../../web/src/assets/providers/"
+	var prov struct {
+		Marks []struct {
+			File      string `json:"file"`
+			Provider  string `json:"provider"`
+			SourceURL string `json:"source_url"`
+			Terms     string `json:"terms"`
+		} `json:"marks"`
+	}
+	raw, err := os.ReadFile(dir + "PROVENANCE.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &prov); err != nil {
+		t.Fatal(err)
+	}
+	pr := newProtonRig(t)
+	pr.login("pat@example.com")
+	res, body := pr.get("/connect/api/accounts")
+	pr.wantStatus(res, 200)
+	var list struct {
+		Catalog []struct {
+			ID           string `json:"id"`
+			Mark         string `json:"mark"`
+			Availability string `json:"availability"`
+		} `json:"catalog"`
+	}
+	if err := json.Unmarshal([]byte(body), &list); err != nil {
+		t.Fatal(err)
+	}
+	marks := map[string]string{"coming soon": entry(t, connecttest.GoogleOnly(), "proton").Mark}
+	for _, p := range list.Catalog {
+		if p.ID == "proton" {
+			if p.Availability != string(connect.Active) {
+				t.Fatalf("proton availability = %q with email.proton.enabled on", p.Availability)
+			}
+			marks["active"] = p.Mark
+		}
+	}
+	for name, mark := range marks {
+		if mark == "" {
+			t.Errorf("%s: proton row has no mark", name)
+			continue
+		}
+		ok := false
+		for _, m := range prov.Marks {
+			if m.File == mark && m.Provider == "proton" && m.SourceURL != "" && m.Terms != "" {
+				ok = true
+			}
+		}
+		if !ok {
+			t.Errorf("%s: mark %q has no proton provenance entry with source and terms", name, mark)
+		}
+		if _, err := os.Stat(dir + mark); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if len(marks) != 2 {
+		t.Errorf("checked states %v, want coming soon and active", marks)
 	}
 }
