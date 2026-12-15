@@ -12,7 +12,7 @@ github.com/change-fabric/moose/cmd/moose-attach-sweeper 51.8
 github.com/change-fabric/moose/cmd/moose-calendar 53.7
 github.com/change-fabric/moose/cmd/moose-drive 0.0
 github.com/change-fabric/moose/cmd/moose-drive-lambda 4.1
-github.com/change-fabric/moose/cmd/moose-email 61.2
+github.com/change-fabric/moose/cmd/moose-email 62.5
 github.com/change-fabric/moose/cmd/moose-migrate-colors 41.1
 github.com/change-fabric/moose/cmd/moose-migrate-request-content 19.7
 github.com/change-fabric/moose/cmd/moose-relay-proxy 15.9
@@ -78,4 +78,4 @@ github.com/change-fabric/moose/internal/textextract 85.1
 github.com/change-fabric/moose/internal/webui 83.8
 github.com/change-fabric/moose/internal/workspace/session 57.9
 github.com/change-fabric/moose/tools/coverfloor 84.0
-github.com/change-fabric/moose/internal/tailnetdial 71.9
+github.com/change-fabric/moose/internal/tailnetdial 75.8
