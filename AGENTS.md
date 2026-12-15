@@ -25,9 +25,12 @@ Read first:
 3. `email.send.live` is on in prod (`deploy/lambda/moose-email.yaml`): an
    approved send delivers real mail. Set it false for a dry run.
    `email.microsoft.enabled` and `email.calendar.invite.live` ship off; turning
-   one on is its own PR, after the matching acceptance run passes.
-   `email.proton.enabled` is on in prod. To turn it off, set that YAML key false
-   and redeploy: existing requests stay, but approved Proton sends are blocked.
+   one on in the YAML is its own PR, after the matching acceptance run passes.
+   One tenant turns Microsoft on with `microsoft_enabled = true` in its tfvars,
+   with no YAML edit. `email.proton.enabled` is on in the YAML, and Terraform
+   turns it off for a tenant without `proton_bridge_enabled`. To turn it off with
+   the gateway in place, set that YAML key false and redeploy: existing requests
+   stay, but approved Proton sends are blocked.
 4. Squash merge. One concern per PR.
 
 ## Merge bar

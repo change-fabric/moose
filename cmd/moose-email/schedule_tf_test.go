@@ -11,7 +11,7 @@ import (
 
 const tfDir = "../../deploy/terraform/email"
 
-// stagedSweepResources are the only things var.microsoft_enabled may switch.
+// stagedSweepResources are the only resources var.microsoft_enabled may switch.
 var stagedSweepResources = []string{
 	`aws_cloudwatch_event_rule.email_staged_sweep`,
 	`aws_cloudwatch_event_target.email_staged_sweep`,
@@ -25,6 +25,9 @@ var stagedSweepResources = []string{
 // flagSuffix is the one uncounted read of the flag: it appends a note to the
 // email Errors alarm description, and appends "" when the flag is off.
 const flagSuffix = `${each.key == "email" && var.microsoft_enabled ? " Includes failed scheduled staged-send sweeps." : ""}"`
+
+// microsoftSwitch is the provider switch itself, a local both functions merge.
+const microsoftSwitch = "  microsoft_switch_env = { MOOSE_EMAIL_MICROSOFT_ENABLED = tostring(var.microsoft_enabled) }\n"
 
 // comment is a whole-line # comment, dropped so prose never counts as a reference.
 var comment = regexp.MustCompile(`(?m)^\s*#[^\n]*\n`)
@@ -61,15 +64,16 @@ func tfBlocks(t *testing.T) map[string]string {
 					key = m[2] + "." + m[3]
 				}
 			}
-			out[key] = block
+			out[key] += block // locals blocks share one key
 		}
 	}
 	return out
 }
 
-// With microsoft_enabled false, nothing renders: each staged-sweep resource is
-// counted on the flag, and no other block reads the flag. So no IAM grant,
-// schedule or alarm depends on it, and a plan with the flag off adds nothing.
+// With microsoft_enabled false, no resource renders: each staged-sweep resource
+// is counted on the flag, and the only other reads are the Errors alarm's note
+// and the provider switch in the functions' environment. So no IAM grant
+// depends on it, and a plan with the flag off adds no schedule or alarm.
 func TestMicrosoftEnabledGatesOnlyTheStagedSweep(t *testing.T) {
 	blocks := tfBlocks(t)
 	var gated []string
@@ -78,6 +82,10 @@ func TestMicrosoftEnabledGatesOnlyTheStagedSweep(t *testing.T) {
 		t.Errorf("function_errors must read the flag only in its description suffix:\n%s", errorsAlarm)
 	}
 	delete(blocks, "aws_cloudwatch_metric_alarm.function_errors")
+	if !strings.Contains(blocks["locals {"], microsoftSwitch) {
+		t.Error("local.microsoft_switch_env does not set MOOSE_EMAIL_MICROSOFT_ENABLED from the flag")
+	}
+	blocks["locals {"] = strings.Replace(blocks["locals {"], microsoftSwitch, "", 1)
 	for key, body := range blocks {
 		if !strings.Contains(body, "var.microsoft_enabled") || strings.HasPrefix(key, `variable "microsoft_enabled"`) {
 			continue
@@ -101,6 +109,27 @@ func TestMicrosoftEnabledGatesOnlyTheStagedSweep(t *testing.T) {
 	v := blocks[`variable "microsoft_enabled" {`]
 	if !strings.Contains(v, "default     = false") {
 		t.Errorf("microsoft_enabled must default to false:\n%s", v)
+	}
+}
+
+// Both functions carry the Microsoft switch, or one server hides accounts the
+// other shows, and only moose-email carries the Proton one. The values are
+// checked in tests/provider_switches.tftest.hcl.
+func TestProviderSwitchesReachTheFunctions(t *testing.T) {
+	blocks := tfBlocks(t)
+	for _, tc := range []struct {
+		module, merged string
+		want           bool
+	}{
+		{"email", "microsoft_switch_env", true},
+		{"calendar", "microsoft_switch_env", true},
+		{"email", "proton_switch_env", true},
+		{"calendar", "proton_switch_env", false},
+	} {
+		body := blocks[`module "`+tc.module+`" {`]
+		if got := strings.Contains(body, "\n    local."+tc.merged+",\n"); got != tc.want {
+			t.Errorf("module %s merges local.%s = %v, want %v", tc.module, tc.merged, got, tc.want)
+		}
 	}
 }
 
