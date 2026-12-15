@@ -415,10 +415,30 @@ func (s *Service) requestMessage(ctx context.Context, a store.Account, p provide
 		}
 		return Item{}, errf(CodeNotSendable, "the message could not be built")
 	}
+	raw, err = withMessageID(raw, a.Address)
+	if err != nil {
+		return Item{}, errf(CodeInternal, "could not stamp the message id")
+	}
 	if len(raw) > mailmsg.MaxRaw {
 		return Item{}, errf(CodeDraftTooLarge, "the message is larger than %d KB; shorten it", mailmsg.MaxRaw>>10)
 	}
 	return s.requestRaw(ctx, a, p, "", raw, composeKey(m))
+}
+
+// withMessageID puts a Message-ID header on raw, in the domain of from. A
+// draft-less send has no server draft to carry one, and the submission server
+// would otherwise pick its own, so the id moose reports and the id in the Sent
+// copy would differ.
+func withMessageID(raw []byte, from string) ([]byte, error) {
+	domain := "moose.invalid"
+	if i := strings.LastIndex(from, "@"); i >= 0 && i+1 < len(from) {
+		domain = from[i+1:]
+	}
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return nil, err
+	}
+	return append([]byte("Message-ID: <"+hex.EncodeToString(b[:])+"@"+domain+">\r\n"), raw...), nil
 }
 
 // composeKey is a canonical hash of the composed fields: addresses trimmed,
