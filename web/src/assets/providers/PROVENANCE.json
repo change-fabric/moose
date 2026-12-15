@@ -20,15 +20,17 @@
       "retrieved": "2026-12-08",
       "sha256": "929f48f88c8ca7f3f5d294be47ec4caf51acc28ac25340c19a903125d7ecd84a",
       "terms": "Microsoft's branding guidance for apps that use Microsoft identity says: \"DON'T alter the Microsoft logo.\" The file is the four-square symbol exactly as the page serves it."
-    }
-  ],
-  "not_shipped": [
+    },
     {
+      "file": "proton-logomark.svg",
       "provider": "proton",
-      "artwork_gate": "not_passed",
       "source_url": "https://proton.me/media/kit",
-      "retrieved": "2026-12-08",
-      "terms": "The media kit says: \"These images and brand assets may be freely used, provided the accompanying media refers back to proton.me.\" It does not address showing the mark inside a third-party product's own UI, and an official SVG of the Proton Mail mark was not confirmed. Until media@proton.me confirms both, Proton is a text-only row."
+      "source_member": "Logomark/SVG/Purple/Proton-logomark-purple-noborder.svg",
+      "guidelines_url": "https://proton.me/legal/terms",
+      "retrieved": "2026-12-15",
+      "sha256": "9155f57cbb9ada9a5f5b4dfcd7120c56c4b09b742494d5889db7f041501d25f8",
+      "supplied_by": "the owner, who downloaded the kit from Proton's media kit and committed the file byte for byte",
+      "terms": "The media kit says: \"These images and brand assets may be freely used, provided the accompanying media refers back to proton.me.\" Proton's Terms of Service say: \"Nothing in these Terms of Service should be construed as granting, by implication, estoppel, or otherwise, any license or right to use any of the Proton Trademarks without our prior written permission in each instance.\" The media kit's attribution condition is NOT met inside the product tile, and written confirmation from media@proton.me that the mark may identify the provider inside the product has NOT been obtained; that confirmation is a recorded follow-up. The file is the purple logomark exactly as supplied: purple gradient on a transparent background, never recolored."
     }
   ]
 }

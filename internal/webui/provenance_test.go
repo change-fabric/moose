@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -21,10 +22,7 @@ type provenance struct {
 		Terms     string `json:"terms"`
 	} `json:"marks"`
 	NotShipped []struct {
-		Provider    string `json:"provider"`
-		ArtworkGate string `json:"artwork_gate"`
-		SourceURL   string `json:"source_url"`
-		Terms       string `json:"terms"`
+		Provider string `json:"provider"`
 	} `json:"not_shipped"`
 }
 
@@ -50,8 +48,8 @@ func TestProviderArtworkMatchesProvenance(t *testing.T) {
 	for _, m := range p.Marks {
 		have[m.Provider] = true
 	}
-	if len(p.Marks) != 2 || !have["google"] || !have["microsoft"] {
-		t.Fatalf("want exactly the google and microsoft marks, got %+v", have)
+	if len(p.Marks) != 3 || !have["google"] || !have["microsoft"] || !have["proton"] {
+		t.Fatalf("want exactly the google, microsoft and proton marks, got %+v", have)
 	}
 	listed := map[string]bool{"PROVENANCE.json": true}
 	for _, m := range p.Marks {
@@ -80,19 +78,30 @@ func TestProviderArtworkMatchesProvenance(t *testing.T) {
 	}
 }
 
-// TestProtonArtworkGateRecorded keeps the Proton decision honest: no Proton file
-// ships, and the provenance says the gate did not pass.
-func TestProtonArtworkGateRecorded(t *testing.T) {
+// TestProtonMarkRecordsOpenFollowUp keeps the Proton decision honest: the mark
+// ships by the owner's decision, and the provenance says plainly that the media
+// kit's attribution condition is not met in the tile and the written
+// confirmation from the vendor has not been obtained.
+func TestProtonMarkRecordsOpenFollowUp(t *testing.T) {
 	p := readProvenance(t)
+	if len(p.NotShipped) != 0 {
+		t.Errorf("not_shipped should be empty once Proton ships, got %+v", p.NotShipped)
+	}
 	for _, m := range p.Marks {
-		if m.Provider == "proton" {
-			t.Fatal("a Proton mark is committed; the media kit terms for in-app use are unverified")
+		if m.Provider != "proton" {
+			continue
 		}
-	}
-	for _, n := range p.NotShipped {
-		if n.Provider == "proton" && n.ArtworkGate == "not_passed" && n.Terms != "" {
-			return
+		for _, want := range []string{
+			"These images and brand assets may be freely used, provided the accompanying media refers back to proton.me.",
+			"without our prior written permission in each instance",
+			"attribution condition is NOT met",
+			"has NOT been obtained",
+		} {
+			if !strings.Contains(m.Terms, want) {
+				t.Errorf("proton terms lack %q", want)
+			}
 		}
+		return
 	}
-	t.Error("PROVENANCE.json does not record the Proton artwork gate as not_passed")
+	t.Error("no proton mark in PROVENANCE.json")
 }
