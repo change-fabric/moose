@@ -148,7 +148,8 @@ func CheckHTML(s string, cids map[string]bool) error {
 	}
 	z := html.NewTokenizer(strings.NewReader(s))
 	z.SetMaxBuf(MaxHTML + 1024)
-	depth, tags, inStyle := 0, 0, false
+	var open []string // open non-void tags, as the tree builder would hold them
+	tags, inStyle := 0, false
 	var styleText strings.Builder
 loop:
 	for {
@@ -182,8 +183,8 @@ loop:
 				attrOffence(tag, string(k), string(v), cids, add)
 			}
 			if !voidTags[tag] {
-				depth++
-				if depth > MaxHTMLDepth {
+				open = append(open, tag)
+				if len(open) > MaxHTMLDepth {
 					add("the HTML nests deeper than %d levels", MaxHTMLDepth)
 					break loop
 				}
@@ -204,8 +205,14 @@ loop:
 				// its attributes, so an end tag may carry none.
 				add("end tag </%s> has attributes, which are not allowed", tag)
 			}
-			if depth > 0 {
-				depth--
+			// An end tag closes up to its matching open tag. One with no open
+			// match (including </br>, which the tree builder reads as <br>)
+			// closes nothing, so it cannot lower the depth.
+			for i := len(open) - 1; i >= 0; i-- {
+				if open[i] == tag {
+					open = open[:i]
+					break
+				}
 			}
 			if tag == "style" && inStyle {
 				inStyle = false
@@ -219,6 +226,11 @@ loop:
 	if inStyle {
 		if o := styleOffence(styleText.String()); o != "" {
 			add("a <style> block is refused: %s", strings.TrimPrefix(o, "a style "))
+		}
+	}
+	if len(offences) == 0 {
+		if _, err := html.Parse(strings.NewReader(s)); err != nil {
+			add("the HTML cannot be parsed into a document (%v)", err)
 		}
 	}
 	if len(offences) == 0 && len(htmltext.ConvertShowingHidden(s)) > MaxExtracted {
