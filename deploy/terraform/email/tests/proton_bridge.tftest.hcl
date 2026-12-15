@@ -55,7 +55,7 @@ run "enabled_adds_only_the_two_parameters" {
     error_message = "enabled sets the tailnet flag, the gateway hosts, the default ports and starttls"
   }
   assert {
-    condition = alltrue([for k, v in local.proton_bridge_env : !can(regex("(?i)secret_value|tskey", v))]) && !contains(keys(local.proton_bridge_env), "TS_AUTHKEY")
+    condition     = alltrue([for k, v in local.proton_bridge_env : !can(regex("(?i)secret_value|tskey", v))]) && !contains(keys(local.proton_bridge_env), "TS_AUTHKEY")
     error_message = "the environment carries parameter names only, never a credential"
   }
   assert {
