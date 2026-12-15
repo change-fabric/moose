@@ -392,7 +392,7 @@ func (s *Service) requestOne(ctx context.Context, a store.Account, p provider.Pr
 	if len(raw) > mailmsg.MaxRaw {
 		return Item{}, errf(CodeDraftTooLarge, "draft %s is larger than %d KB; shorten it", draftID, mailmsg.MaxRaw>>10)
 	}
-	return s.requestRaw(ctx, a, p, draftID, raw)
+	return s.requestRaw(ctx, a, p, draftID, raw, "")
 }
 
 // requestMessage builds the message once with mailmsg.Build (From is the
@@ -409,13 +409,39 @@ func (s *Service) requestMessage(ctx context.Context, a store.Account, p provide
 	if len(raw) > mailmsg.MaxRaw {
 		return Item{}, errf(CodeDraftTooLarge, "the message is larger than %d KB; shorten it", mailmsg.MaxRaw>>10)
 	}
-	return s.requestRaw(ctx, a, p, "", raw)
+	return s.requestRaw(ctx, a, p, "", raw, composeKey(m))
+}
+
+// composeKey is a canonical hash of the composed fields: addresses trimmed,
+// lowercased and sorted per list, subject and body trimmed. It keys a
+// draft-less request instead of the raw sha, because the bytes carry a Date
+// that changes every second: a retry of the same message while its request
+// is alive must find that request, not create a second approval.
+func composeKey(m Compose) string {
+	norm := func(l []string) []string {
+		out := make([]string, 0, len(l))
+		for _, v := range l {
+			if v = strings.ToLower(strings.TrimSpace(v)); v != "" {
+				out = append(out, v)
+			}
+		}
+		sort.Strings(out)
+		return out
+	}
+	b, _ := json.Marshal(struct {
+		To, Cc, Bcc   []string
+		Subject, Body string
+	}{norm(m.To), norm(m.Cc), norm(m.Bcc), strings.TrimSpace(m.Subject), strings.TrimSpace(m.Body)})
+	sum := sha256.Sum256(b)
+	return "compose:" + hex.EncodeToString(sum[:])
 }
 
 // requestRaw runs the approval steps over raw. draftID is empty for a
-// draft-less request: the idempotence key is then over the account and the
-// bytes, and no draft notes are read.
-func (s *Service) requestRaw(ctx context.Context, a store.Account, p provider.Provider, draftID string, raw []byte) (Item, error) {
+// draft-less request: the idempotence key is then over the account and
+// keyOverride (composeKey) instead of the raw sha, and no draft notes are
+// read. A live earlier request with the same key is returned as is; its
+// sealed bytes stand and raw is discarded.
+func (s *Service) requestRaw(ctx context.Context, a store.Account, p provider.Provider, draftID string, raw []byte, keyOverride string) (Item, error) {
 	parsed, err := mailmsg.Parse(raw)
 	if err != nil {
 		var pr *mailmsg.Problem
@@ -458,7 +484,11 @@ func (s *Service) requestRaw(ctx context.Context, a store.Account, p provider.Pr
 	rawPreview, _ := json.Marshal(preview)
 
 	for attempt := 0; attempt < maxRequestAttempts; attempt++ {
-		key := idemKey(a.ID, draftID, rawSHA, attempt)
+		keySHA := rawSHA
+		if keyOverride != "" {
+			keySHA = keyOverride
+		}
+		key := idemKey(a.ID, draftID, keySHA, attempt)
 		base := Item{DraftID: draftID, Subject: parsed.Subject, Recipients: recips, SoftFlags: flags}
 		// The same draft bytes may have been requested before. Reuse that
 		// request while it is alive, whatever the recipients' trust has become

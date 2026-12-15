@@ -382,3 +382,76 @@ func TestProtonKillSwitchBlocksRequest(t *testing.T) {
 		t.Fatalf("refusal = %+v", e)
 	}
 }
+
+func TestRequestSendNoDraftRepeatedRequestReusesPendingAcrossClockTicks(t *testing.T) {
+	r, _ := protonRig(t)
+	first := r.requestMessage(hello)
+	r.clk.Advance(3 * time.Second) // a new Date header, so new raw bytes
+	m := hello
+	m.To = []string{" ANN@example.com "} // the same recipient, written differently
+	second := r.requestMessage(m)
+	if second.RequestID != first.RequestID {
+		t.Fatalf("retry created a second request %s, want %s", second.RequestID, first.RequestID)
+	}
+	if r.ap.Creates != 1 {
+		t.Fatalf("approver creates = %d, want 1", r.ap.Creates)
+	}
+	if got := r.approval(second.RequestID).RFC822SHA256; got != sha(r.snapshot(first.RequestID)) {
+		t.Errorf("the reused request's raw sha changed: %s", got)
+	}
+}
+
+func TestRequestSendNoDraftAfterDenialCreatesNewRequest(t *testing.T) {
+	r, _ := protonRig(t)
+	first := r.requestMessage(hello)
+	r.ap.Deny(first.RequestID)
+	r.clk.Advance(time.Second)
+	second := r.requestMessage(hello)
+	if second.RequestID == first.RequestID || second.Status != "pending" {
+		t.Fatalf("after a denial: %+v, want a new pending request", second)
+	}
+}
+
+// gate turns the proton provider on or off the way email.proton.enabled does
+// in moose-email: the engine's store is wrapped in store.GateProviders.
+func gate(r *rig) *atomic.Bool {
+	on := &atomic.Bool{}
+	on.Store(true)
+	r.svc.Store = store.GateProviders(r.st, func(p string) bool { return p != store.ProviderProton || on.Load() })
+	return on
+}
+
+func TestProtonRequestRefusedWhileFlagOff(t *testing.T) {
+	r, b := protonRig(t)
+	gate(r).Store(false)
+	a, err := r.svc.Store.GetAccount(ctx, r.acct.Owner, r.acct.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := hello
+	_, err = r.svc.RequestSend(ctx, sendflow.RequestIn{Account: a, FromAddress: a.Address, Message: &m})
+	if e := r.refusal(err); e.Code != sendflow.CodeAccountNotReady {
+		t.Fatalf("refusal = %+v", e)
+	}
+	if r.ap.Creates != 0 || len(b.deliveries()) != 0 {
+		t.Fatal("a request was created or sent while proton is off")
+	}
+}
+
+func TestProtonApprovedSendBlockedWhenFlagTurnedOff(t *testing.T) {
+	r, b := protonRig(t)
+	on := gate(r)
+	it := r.requestMessage(hello)
+	r.ap.Approve(it.RequestID)
+	on.Store(false)
+	out, err := r.svc.Execute(ctx, it.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Status != sendflow.StatusBlocked || !strings.Contains(out.Note, "provider disabled") {
+		t.Fatalf("status = %+v, want blocked: provider disabled", out)
+	}
+	if len(b.deliveries()) != 0 {
+		t.Fatal("SMTP received the message while proton is off")
+	}
+}

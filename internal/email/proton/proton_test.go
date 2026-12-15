@@ -47,10 +47,8 @@ func TestProtonProviderHasNoDrafts(t *testing.T) {
 	if dialed {
 		t.Error("a draft call dialed the server")
 	}
-	// SendDraft is SubmitRaw: it goes to SMTP (here refused at dial), never
-	// to a draft.
-	raw := []byte("From: me@proton.test\r\nTo: a@b.test\r\nSubject: s\r\n\r\nb\r\n")
-	if _, err := p.SendDraft(ctx, raw, ""); err == nil || !dialed {
-		t.Errorf("SendDraft: err = %v, dialed = %v; want a dial attempt", err, dialed)
+	// SendDraft is the draft path: it must refuse, not send.
+	if _, err := p.SendDraft(ctx, []byte("x"), ""); !errors.Is(err, provider.ErrUnsupported) || dialed {
+		t.Errorf("SendDraft: err = %v, dialed = %v; want ErrUnsupported without a dial", err, dialed)
 	}
 }

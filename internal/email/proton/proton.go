@@ -54,10 +54,10 @@ func (p *Provider) GetDraftRaw(context.Context, string) ([]byte, error) { return
 // DeleteDraft is unsupported.
 func (p *Provider) DeleteDraft(context.Context, string) error { return errNoDrafts }
 
-// SendDraft submits raw without a Sent copy, the same as SubmitRaw, so no
-// caller can file a duplicate of the copy Bridge files.
-func (p *Provider) SendDraft(ctx context.Context, raw []byte, _ string) (provider.SentMessage, error) {
-	return p.SubmitRaw(ctx, raw)
+// SendDraft is unsupported: a proton send goes through SubmitRaw only, so a
+// caller on the draft path fails loudly instead of sending.
+func (p *Provider) SendDraft(context.Context, []byte, string) (provider.SentMessage, error) {
+	return provider.SentMessage{}, errNoDrafts
 }
 
 var (
