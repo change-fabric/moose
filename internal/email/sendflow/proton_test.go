@@ -215,7 +215,8 @@ func TestRequestSendNoDraftBuildsAndSealsSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	head, rest, _ := bytes.Cut(raw, []byte("\r\n"))
-	if !regexp.MustCompile(`^Message-ID: <[0-9a-f]{32}@[^>]+>$`).Match(head) || !bytes.Equal(rest, want) {
+	domain := r.acct.Address[strings.LastIndex(r.acct.Address, "@")+1:]
+	if !regexp.MustCompile(`^Message-ID: <[0-9a-f]{32}@` + regexp.QuoteMeta(domain) + `>$`).Match(head) || !bytes.Equal(rest, want) {
 		t.Fatalf("snapshot is not a Message-ID line plus the mailmsg.Build bytes:\n%s", raw)
 	}
 	if ap.DraftID != "" || ap.RFC822SHA256 != sha(raw) || ap.Kind != store.KindEmailSend {
@@ -271,6 +272,13 @@ func TestProtonSendSubmitsApprovedBytesOnly(t *testing.T) {
 	// arrives with one; nothing else may differ.
 	if len(got) != 1 || !bytes.Equal(bytes.TrimSuffix(got[0].data, crlf), bytes.TrimSuffix(approved, crlf)) {
 		t.Fatalf("deliveries = %d; want exactly the approved bytes once", len(got))
+	}
+	hdr, err := mail.ReadMessage(bytes.NewReader(approved))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := strings.TrimSpace(hdr.Header.Get("Message-Id")); want == "" || out.ProviderMessageID != want {
+		t.Errorf("returned id = %q, want the approved Message-ID %q", out.ProviderMessageID, want)
 	}
 	if n := b.imapDials.Load() - before; n != 0 {
 		t.Errorf("the send opened IMAP %d times: no draft and no Sent copy may be touched", n)
