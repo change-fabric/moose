@@ -22,7 +22,15 @@ const MaxInput = 1 << 20
 // Convert renders h as plain text: block elements become line breaks, list
 // items get "- ", links show their target, images show their alt text, and
 // runs of blank lines collapse. Input over MaxInput bytes is truncated.
-func Convert(h string) string {
+func Convert(h string) string { return convert(h, false) }
+
+// ConvertShowingHidden is Convert, but it keeps elements the markup tries to
+// hide. An approval preview uses it: a stylesheet can override an inline hide,
+// so text the author hid may still be seen by the recipient, and the approver
+// must see it too.
+func ConvertShowingHidden(h string) string { return convert(h, true) }
+
+func convert(h string, showHidden bool) string {
 	if len(h) > MaxInput {
 		h = strings.ToValidUTF8(h[:MaxInput], "")
 	}
@@ -30,7 +38,7 @@ func Convert(h string) string {
 	if err != nil {
 		return ""
 	}
-	var w writer
+	w := writer{showHidden: showHidden}
 	w.walk(doc)
 	return w.String()
 }
@@ -40,6 +48,8 @@ type writer struct {
 	pending  bool // a space is owed before the next word
 	breaks   int  // line breaks written at the end so far (capped at 2)
 	depthPre int
+	// showHidden keeps elements that hidden() would drop.
+	showHidden bool
 }
 
 func (w *writer) String() string { return strings.TrimSpace(w.b.String()) }
@@ -96,7 +106,7 @@ func (w *writer) walk(n *html.Node) {
 		w.text(n.Data)
 		return
 	case html.ElementNode:
-		if skipped[n.DataAtom] || hidden(n) {
+		if skipped[n.DataAtom] || (!w.showHidden && hidden(n)) {
 			return
 		}
 		switch n.DataAtom {

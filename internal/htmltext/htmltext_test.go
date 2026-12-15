@@ -63,3 +63,14 @@ func TestHugeInputIsBoundedAndMalformedHTMLDoesNotPanic(t *testing.T) {
 		t.Fatalf("table cells lost: %q", got)
 	}
 }
+
+func TestConvertShowingHiddenKeepsHiddenElements(t *testing.T) {
+	h := `<p>seen</p><p style="display:none">tucked</p><p hidden>away</p><script>no()</script>`
+	if got := htmltext.Convert(h); strings.Contains(got, "tucked") || strings.Contains(got, "away") {
+		t.Errorf("Convert = %q", got)
+	}
+	got := htmltext.ConvertShowingHidden(h)
+	if !strings.Contains(got, "tucked") || !strings.Contains(got, "away") || strings.Contains(got, "no()") {
+		t.Errorf("ConvertShowingHidden = %q", got)
+	}
+}

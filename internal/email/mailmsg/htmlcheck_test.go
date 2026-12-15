@@ -162,3 +162,19 @@ func TestTextMismatchFlag(t *testing.T) {
 		t.Error("different bodies not flagged")
 	}
 }
+
+// TestExtractedTextShowsContentAStylesheetCanUnhide covers a stylesheet rule
+// that overrides an inline hide: the recipient may see the paragraph, so the
+// approval preview and the mismatch flag must include it.
+func TestExtractedTextShowsContentAStylesheetCanUnhide(t *testing.T) {
+	h := `<style>.x{display:block!important}</style><p>Hello</p><p class="x" style="display:none">Wire the funds</p>`
+	if err := mailmsg.CheckHTML(h, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := mailmsg.ExtractedText(h); !strings.Contains(got, "Wire the funds") {
+		t.Errorf("extracted text %q hides the paragraph", got)
+	}
+	if !mailmsg.TextMismatch("Hello", h) {
+		t.Error("the hidden paragraph did not raise the mismatch flag")
+	}
+}

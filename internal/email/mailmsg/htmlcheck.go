@@ -178,6 +178,13 @@ loop:
 			if !allowedTags[tag] {
 				add("tag </%s> is not allowed", tag)
 			}
+			// The tokenizer drops end-tag attributes, so read them from the raw tag.
+			raw := strings.TrimSuffix(strings.TrimPrefix(string(z.Raw()), "</"), ">")
+			if len(raw) >= len(tag) && strings.Trim(raw[len(tag):], " \t\r\n\f/") != "" {
+				// HTML tree building turns </br ...> into a start tag and keeps
+				// its attributes, so an end tag may carry none.
+				add("end tag </%s> has attributes, which are not allowed", tag)
+			}
 			if depth > 0 {
 				depth--
 			}
@@ -331,7 +338,7 @@ var urlRun = regexp.MustCompile(`(?i)(https?://|mailto:)\S+`)
 // ExtractedText is the plain text a reader of the HTML would see, capped for
 // the approval page.
 func ExtractedText(h string) string {
-	t := htmltext.Convert(h)
+	t := htmltext.ConvertShowingHidden(h)
 	if len(t) > 16<<10 {
 		t = strings.ToValidUTF8(t[:16<<10], "") + "\n[cut]"
 	}
@@ -342,7 +349,7 @@ func ExtractedText(h string) string {
 // materially different things: more than a quarter of the words of either are
 // missing from the other. Link targets are ignored.
 func TextMismatch(text, h string) bool {
-	a, b := wordSet(text), wordSet(htmltext.Convert(h))
+	a, b := wordSet(text), wordSet(htmltext.ConvertShowingHidden(h))
 	return missing(a, b) > 0.25 || missing(b, a) > 0.25
 }
 
