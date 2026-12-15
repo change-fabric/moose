@@ -17,12 +17,16 @@ export interface Info {
   server_now: string;
   // The in-process mail server of a google,smtpimap stack.
   smtpimap?: { host: string; smtp_port: number; imap_port: number; users: Record<string, string> };
+  // The fake Bridge of a google,proton stack: its certificate fingerprint and
+  // the Bridge logins. Its host and ports are deployment config, not the form's.
+  proton?: { fingerprint: string; users: Record<string, string> };
 }
 
 export interface Stack {
   providers: string;
   microsoft: boolean;
   smtpimap: boolean;
+  proton: boolean;
   info: Info;
   reset(o?: { corpus?: "small" | "large" | "empty"; enrolled?: boolean }): Promise<Info>;
   signIn(): Promise<void>;
@@ -78,6 +82,7 @@ export const test = base.extend<{ providers: string; stub: boolean; stack: Stack
       providers,
       microsoft: providers.includes("microsoft"),
       smtpimap: providers.includes("smtpimap"),
+      proton: providers.includes("proton"),
       get info() {
         return info;
       },

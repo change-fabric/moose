@@ -4,11 +4,15 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"strconv"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ssm"
 
+	"github.com/change-fabric/moose/internal/accounts/connect"
 	"github.com/change-fabric/moose/internal/config"
+	"github.com/change-fabric/moose/internal/email/smtpimap"
 	"github.com/change-fabric/moose/internal/tailnetdial"
 )
 
@@ -50,4 +54,32 @@ func buildProtonDialer(p config.EmailProton, needAWS func() (aws.Config, error))
 	}
 	creds := tailnetdial.SSMCredentials(ssm.NewFromConfig(ac), p.TailnetIDParam, p.TailnetSecretParam)
 	return gatewayOnly(p, tailnetdial.New(tailnetdial.NewTSNetFactory(creds), tailnetdial.Options{}))
+}
+
+// protonConnectDeps is where the Proton connect form reaches Bridge: the
+// endpoints in config (email.proton.*), never anything the form posts. The
+// security defaults to starttls, which is what Bridge speaks.
+func protonConnectDeps(p config.EmailProton, dial protonDialFunc) (*connect.ProtonDeps, error) {
+	port := func(name, v string) (int, error) {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return 0, fmt.Errorf("email.proton.%s %q is not a port number", name, v)
+		}
+		return n, nil
+	}
+	sec := func(v string) string {
+		if v = strings.ToLower(strings.TrimSpace(v)); v != "" {
+			return v
+		}
+		return smtpimap.SecuritySTARTTLS
+	}
+	d := &connect.ProtonDeps{IMAPHost: p.IMAPHost, SMTPHost: p.SMTPHost, IMAPSecurity: sec(p.IMAPSecurity), SMTPSecurity: sec(p.SMTPSecurity), Dialer: dial}
+	var err error
+	if d.IMAPPort, err = port("imap_port", p.IMAPPort); err != nil {
+		return nil, err
+	}
+	if d.SMTPPort, err = port("smtp_port", p.SMTPPort); err != nil {
+		return nil, err
+	}
+	return d, nil
 }

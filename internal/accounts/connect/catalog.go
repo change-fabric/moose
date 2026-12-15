@@ -63,8 +63,8 @@ type Entry struct {
 	Capabilities Capabilities `json:"capabilities"`
 	Help         string       `json:"help"`
 	States       []State      `json:"states"`
-	// Connect is ConnectKindCredentials when the provider connects with a form
-	// of its own; empty means the usual OAuth redirect.
+	// Connect is ConnectKindCredentials or ConnectKindPinned when the provider
+	// connects with a form of its own; empty means the usual OAuth redirect.
 	Connect string `json:"connect,omitempty"`
 }
 
@@ -125,6 +125,9 @@ type known struct {
 	// credentials marks a provider that connects by form; hideOff leaves it out
 	// of the catalog entirely while it is not registered.
 	credentials, hideOff bool
+	// pinned marks a form provider whose owner confirms a certificate
+	// fingerprint (ConnectKindPinned); the entry says so only while active.
+	pinned bool
 	// keepLabel keeps the picker label over the adapter's own Label.
 	keepLabel bool
 }
@@ -180,7 +183,7 @@ var knownProviders = []known{
 	},
 	{
 		id: ProviderProton, label: "Proton Mail", mark: "",
-		read: true, send: SendApproval, calendar: false,
+		read: true, send: SendApproval, calendar: false, pinned: true,
 		soonHelp: "Proton Mail is coming soon.",
 	},
 }
@@ -229,6 +232,9 @@ func (r *Registry) entry(k known) Entry {
 			e.Label = a.Label()
 		}
 		e.Help = a.Help()
+		if k.pinned {
+			e.Connect = ConnectKindPinned
+		}
 	}
 	if k.credentials {
 		e.Connect = ConnectKindCredentials

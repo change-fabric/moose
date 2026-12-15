@@ -180,7 +180,15 @@ func buildConnect(ctx context.Context, cfg config.Config, log *slog.Logger, load
 	if e.SMTPIMAPEnabled() {
 		deps.SMTPIMAP = &connect.SMTPIMAPDeps{AllowedHost: e.SMTPIMAPHostAllowed}
 	}
-	deps.Proton = e.ProtonEnabled()
+	protonDial, err := buildProtonDialer(e.Proton, needAWS)
+	if err != nil {
+		return fail(err)
+	}
+	if deps.Proton = e.ProtonEnabled(); deps.Proton {
+		if deps.ProtonConnect, err = protonConnectDeps(e.Proton, protonDial); err != nil {
+			return fail(err)
+		}
+	}
 	if google != nil {
 		deps.OAuth, deps.Profile = google, connect.GmailProfile()
 		deps.CalendarProfile = connect.CalendarProfile()
@@ -192,9 +200,7 @@ func buildConnect(ctx context.Context, cfg config.Config, log *slog.Logger, load
 	gated := store.GateProviders(st, enabledProviders(*e))
 	w := &wiring{store: st, tools: gated, guard: guard, bundle: deps.Bundle,
 		providers: &accountprov.Source{Store: st, Seal: seal, OAuth: google, Configs: configs, Log: log}}
-	if w.providers.ProtonDialer, err = buildProtonDialer(e.Proton, needAWS); err != nil {
-		return fail(err)
-	}
+	w.providers.ProtonDialer = protonDial
 	var cursorBase []byte
 	if e.OAuthEnabled() {
 		if w.oauth, err = buildOAuth(*e, key, st, seal, guard, log, base.Scheme != "https"); err != nil {

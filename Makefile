@@ -291,9 +291,9 @@ web-licenses:
 # specs in test/web run in the pinned playwright image (Chromium and WebKit)
 # against it, once for a Google-only deployment, once with
 # email.microsoft.enabled and once with email.smtpimap.enabled (the cases tagged
-# @smtpimap). Only Docker is needed on the host.
+# @smtpimap) and once with email.proton.enabled (the cases tagged @proton). Only Docker is needed on the host.
 PLAYWRIGHT ?= ./scripts/playwright
-E2E_PROJECTS ?= chromium-google chromium-microsoft chromium-smtpimap webkit-google webkit-microsoft webkit-smtpimap
+E2E_PROJECTS ?= chromium-google chromium-microsoft chromium-smtpimap chromium-proton webkit-google webkit-microsoft webkit-smtpimap webkit-proton
 # E2E_SHARD=1/2 runs one shard of the matrix (Playwright --shard).
 E2E_SHARD ?=
 E2E_FLAGS := $(addprefix --project=,$(E2E_PROJECTS)) $(if $(E2E_SHARD),--shard=$(E2E_SHARD))

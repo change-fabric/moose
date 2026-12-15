@@ -1,0 +1,105 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { GOOGLE_ONLY, copy } from "./__fixtures__";
+import { renderAccounts } from "./harness";
+import { fingerprintText, validate } from "./ProtonForm";
+
+const FP = "ab".repeat(32);
+
+// protonOn is the Google-only catalog with the Proton row as a deployment with
+// email.proton.enabled lists it.
+function protonOn() {
+  const fix = copy(GOOGLE_ONLY);
+  const row = fix.catalog.find((e) => e.id === "proton")!;
+  Object.assign(row, {
+    availability: "active",
+    connect: "credentials_pinned",
+    capabilities: { read: true, send: "approval", calendar: false },
+    help: "Proton Mail through Proton Mail Bridge.",
+  });
+  return fix;
+}
+
+async function openForm(reply: { status?: number; body: unknown } = { body: { fingerprint: FP } }) {
+  const api = await renderAccounts(protonOn());
+  const posts: URLSearchParams[] = [];
+  const base = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/connect/proton/connect") {
+        posts.push(init?.body as URLSearchParams);
+        return new Response(JSON.stringify(reply.body), { status: reply.status ?? 200, headers: { "Content-Type": "application/json" } });
+      }
+      return base(input, init);
+    }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Connect an account" })).getByRole("button", { name: /Proton/ }));
+  const dialog = screen.getByRole("dialog", { name: "Connect Proton Mail" });
+  return { api, dialog, posts };
+}
+
+const field = (d: HTMLElement, label: string) => within(d).getByLabelText(label) as HTMLInputElement;
+const type = (el: HTMLInputElement, v: string) => fireEvent.change(el, { target: { value: v } });
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("Proton connect form", () => {
+  it("stays a disabled Coming soon row while the catalog says it is off", async () => {
+    await renderAccounts(GOOGLE_ONLY);
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    const row = within(screen.getByRole("dialog")).getByRole("button", { name: /Proton/ });
+    expect(row.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(row);
+    expect(screen.queryByRole("dialog", { name: "Connect Proton Mail" })).toBeNull();
+  });
+
+  it("has only the Bridge username and password, with no server, port or security field", async () => {
+    const { dialog } = await openForm();
+    const names = Array.from(dialog.querySelectorAll("input")).map((i) => i.getAttribute("name"));
+    expect(names).toEqual(["username", "password"]);
+    expect(field(dialog, "Bridge password").type).toBe("password");
+    expect(field(dialog, "Bridge password").getAttribute("autocomplete")).toBe("off");
+  });
+
+  it("names invalid fields, focuses the first and posts nothing", async () => {
+    const { dialog, posts } = await openForm();
+    fireEvent.submit(dialog.querySelector("form") as HTMLFormElement);
+    expect(within(dialog).getByRole("alert").textContent).toContain("2 fields need attention.");
+    expect(document.activeElement).toBe(field(dialog, "Bridge username"));
+    expect(posts).toEqual([]);
+    expect(validate({ username: "a@b.co", password: "x" })).toEqual({});
+  });
+
+  it("asks for the fingerprint first, then posts the confirmed pin natively", async () => {
+    const { dialog, posts } = await openForm();
+    type(field(dialog, "Bridge username"), "alice@proton.example");
+    type(field(dialog, "Bridge password"), "bridge-pw");
+    fireEvent.submit(dialog.querySelector("form") as HTMLFormElement);
+    const fp = await screen.findByTestId("fingerprint");
+    expect(fp.textContent).toBe(fingerprintText(FP));
+    expect(Object.fromEntries(posts[0]!.entries())).toEqual({ csrf: GOOGLE_ONLY.csrf, username: "alice@proton.example", password: "bridge-pw" });
+    expect(posts).toHaveLength(1);
+
+    const form = dialog.querySelector("form") as HTMLFormElement;
+    expect(form.method).toBe("post");
+    expect(form.getAttribute("action")).toBe("/connect/proton/connect");
+    expect(Object.fromEntries(new FormData(form).entries())).toEqual({
+      csrf: GOOGLE_ONLY.csrf, username: "alice@proton.example", password: "bridge-pw", pin: FP,
+    });
+    expect(within(dialog).getByRole("button", { name: "Trust this certificate and connect" })).toBeTruthy();
+    // Cancelling drops the pin and the password and goes back to the fields.
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(field(dialog, "Bridge password").value).toBe("");
+  });
+
+  it("shows the server's words when Bridge cannot be reached and offers no pin", async () => {
+    const { dialog } = await openForm({ status: 502, body: { error: "moose could not reach Proton Mail Bridge to read its certificate. Nothing was saved." } });
+    type(field(dialog, "Bridge username"), "alice@proton.example");
+    type(field(dialog, "Bridge password"), "bridge-pw");
+    fireEvent.submit(dialog.querySelector("form") as HTMLFormElement);
+    await waitFor(() => expect(within(dialog).getByRole("alert").textContent).toContain("could not reach Proton Mail Bridge"));
+    expect(screen.queryByTestId("fingerprint")).toBeNull();
+  });
+});
