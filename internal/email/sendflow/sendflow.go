@@ -224,7 +224,14 @@ type Item struct {
 	Recipients  []string       `json:"recipients"`
 	SoftFlags   []api.SoftFlag `json:"soft_flags"`
 	NewContacts []string       `json:"new_recipients,omitempty"`
+	// Note explains an earlier request's state when it is not pending, such
+	// as an unknown outcome that must not be sent again blindly.
+	Note string `json:"note,omitempty"`
 }
+
+// NoteEarlierUnknown answers a repeat of a draft-less message whose earlier
+// send has an unknown outcome.
+const NoteEarlierUnknown = "An earlier send of this exact message has an unknown outcome: it may have been delivered. moose never sends it again; the owner checks the Sent folder before sending it again."
 
 // RequestIn is what RequestSend needs. DraftIDs are provider draft ids of
 // Account's own mailbox. Message is the draft-less alternative, accepted only
@@ -496,10 +503,20 @@ func (s *Service) requestRaw(ctx context.Context, a store.Account, p provider.Pr
 		// since; a denied or expired one needs a fresh key.
 		if prior, err := s.Store.FindApprovalByKey(ctx, key); err == nil {
 			state, dead := s.earlier(ctx, prior)
+			// A draft-less message has no new draft id to start over with,
+			// so a definite refusal (failed) or a dry run (would_send) ends
+			// the earlier request and the same message gets a new approval.
+			// sent and unknown, where the message may have gone out, never do.
+			if keyOverride != "" && (state == store.SendFailed || state == store.SendWouldSend) {
+				dead = true
+			}
 			if dead {
 				continue
 			}
 			base.RequestID, base.Status = prior.ID, state
+			if state == store.SendUnknown {
+				base.Note = NoteEarlierUnknown
+			}
 			if state == "pending" || state == "approved" {
 				base.ApprovalURL = prior.ApprovalURL
 				exp := prior.Expires

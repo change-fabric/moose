@@ -488,3 +488,83 @@ func TestRequestSendNoDraftWhitespaceEditCreatesNewRequest(t *testing.T) {
 		t.Errorf("CRLF body made a new request %s", it.RequestID)
 	}
 }
+
+// sendOnce requests, approves and executes hello, returning the request id
+// and the final status.
+func sendOnce(t *testing.T, r *rig) (string, string) {
+	t.Helper()
+	it := r.requestMessage(hello)
+	r.ap.Approve(it.RequestID)
+	out, err := r.svc.Execute(ctx, it.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return it.RequestID, out.Status
+}
+
+func TestRequestSendNoDraftAfterFailedCreatesNewRequest(t *testing.T) {
+	r, b := protonRig(t)
+	b.setMode("reject")
+	id, st := sendOnce(t, r)
+	if st != store.SendFailed {
+		t.Fatalf("status = %s", st)
+	}
+	b.setMode("")
+	again := r.requestMessage(hello)
+	if again.RequestID == id || again.Status != "pending" || r.ap.Creates != 2 {
+		t.Fatalf("after failed: %+v (creates %d), want a new pending request", again, r.ap.Creates)
+	}
+}
+
+func TestRequestSendNoDraftAfterWouldSendCreatesNewRequest(t *testing.T) {
+	r, b := protonRig(t)
+	r.svc.Live = false
+	id, st := sendOnce(t, r)
+	if st != store.SendWouldSend || len(b.deliveries()) != 0 {
+		t.Fatalf("status = %s", st)
+	}
+	r.svc.Live = true
+	again := r.requestMessage(hello)
+	if again.RequestID == id || again.Status != "pending" || r.ap.Creates != 2 {
+		t.Fatalf("after would_send: %+v (creates %d), want a new pending request", again, r.ap.Creates)
+	}
+}
+
+func TestRequestSendNoDraftAfterSentReturnsExisting(t *testing.T) {
+	r, b := protonRig(t)
+	id, st := sendOnce(t, r)
+	if st != store.SendSent {
+		t.Fatalf("status = %s", st)
+	}
+	again := r.requestMessage(hello)
+	if again.RequestID != id || again.Status != store.SendSent || again.ApprovalURL != "" || r.ap.Creates != 1 {
+		t.Fatalf("after sent: %+v (creates %d), want the earlier sent request", again, r.ap.Creates)
+	}
+	if len(b.deliveries()) != 1 {
+		t.Fatal("re-requesting sent the message again")
+	}
+}
+
+func TestRequestSendNoDraftAfterUnknownReturnsExisting(t *testing.T) {
+	r, b := protonRig(t)
+	b.setMode("lost")
+	id, st := sendOnce(t, r)
+	if st != store.SendUnknown {
+		t.Fatalf("status = %s", st)
+	}
+	b.setMode("")
+	r.clk.Advance(time.Minute)
+	again := r.requestMessage(hello)
+	if again.RequestID != id || again.Status != store.SendUnknown || again.ApprovalURL != "" {
+		t.Fatalf("after unknown: %+v, want the earlier request", again)
+	}
+	if r.ap.Creates != 1 {
+		t.Fatalf("approver creates = %d, want 1: no second approval", r.ap.Creates)
+	}
+	if again.Note != sendflow.NoteEarlierUnknown || !strings.Contains(again.Note, "Sent folder") {
+		t.Errorf("note = %q", again.Note)
+	}
+	if len(b.deliveries()) != 1 {
+		t.Fatal("re-requesting resent the message")
+	}
+}

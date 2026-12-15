@@ -192,6 +192,9 @@ func (d Deps) requestSend(ctx context.Context, req *sdk.CallToolRequest, in Requ
 	if out.Status != "pending" {
 		note = "These exact bytes were requested before; call email_send_status with the request_id for where it stands."
 	}
+	if len(out.Items) == 1 && out.Items[0].Note != "" {
+		note = out.Items[0].Note
+	}
 	return nil, RequestSendOut{Status: out.Status, RequestID: out.RequestID, ApprovalURL: out.ApprovalURL, WatchURL: mcpkit.WatchURL(out.ApprovalURL), Batch: out.Batch,
 		Account: refOf(a), Items: out.Items, Note: note}, nil
 }
