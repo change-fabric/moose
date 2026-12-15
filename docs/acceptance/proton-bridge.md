@@ -25,7 +25,7 @@ subject, body or fingerprint. Record the result of each step below without value
 | 6. Fetch an attachment (`6_attachment`) | bytes read are non-zero (skipped if the account has none) | PASS on the MacBook; on the Mini some messages fail with a BODYSTRUCTURE NIL parse error, while a BODY.PEEK[] plus mime/multipart read works (3,637 decoded bytes, 0 errors across 200 messages per mailbox) |
 | 7. Draft create, update, keyword (`7_draft_round_trip`) | `$moose-d-<token>` on exactly one message after update and re-select; `PERMANENTFLAGS` has `\*` | FAIL, expected: Bridge keeps no custom IMAP keywords on Drafts, so drafts are unsupported for Proton |
 | 8. Dry-run send (`8_dry_run_send`) | status `would_send`, `DryRun` true, zero `SendDraft` calls | FAIL, expected: it needs a draft; the no-draft Proton send route replaces it |
-| 9. Sent copy and Message-ID of a message Bridge itself sent | observed, else `unknown` | Mini, one real send via SendDraft with the owner present: Message-ID returned and preserved; Bridge Sent held exactly 1 copy (no duplicate; whether appendSent added none or the Bridge copy was the one found is open, Phase 6a); arrived in Gmail in about 5 s |
+| 9. Sent copy and Message-ID of a message Bridge itself sent | observed, else `unknown` | Mini, one real send via SendDraft with the owner present: Message-ID returned and preserved; Bridge Sent held exactly 1 copy (no duplicate; that SendDraft's Sent append added none is not shown; the Proton send route no longer appends, see below); arrived in Gmail in about 5 s |
 
 ## Findings
 
@@ -60,7 +60,7 @@ Unknown means conservative.
 
 ## Step 9: real send over Bridge SMTP (added after the first run)
 
-Run once on the Mini on 2026-12-14 (result in table row 9). It submits one message through `SendDraft`, the function the approved-send path uses, when `PROTON_BRIDGE_REAL_SEND_TO` is set (recipient from the environment, never committed; the user is present). It records the Message-ID Bridge keeps and whether Sent ends up with a duplicate after about 40 s. It does NOT prove the approved-send flow: Bridge keeps no custom IMAP keywords on Drafts, so that flow needs the no-draft proton send route (the lead's Phase 2).
+Run once on the Mini on 2026-12-14 (result in table row 9). It submits one message through `SendDraft`, the function the approved-send path uses, when `PROTON_BRIDGE_REAL_SEND_TO` is set (recipient from the environment, never committed; the user is present). It records the Message-ID Bridge keeps and whether Sent ends up with a duplicate after about 40 s. It does NOT prove the approved-send flow: Bridge keeps no custom IMAP keywords on Drafts, so that flow is the no-draft proton send route, which has no Sent append (`SubmitRaw`) and stamps its own Message-ID. That route has not been run against a real Bridge yet.
 
 ## Mini results (recorded 2026-12-14 from the lead session)
 

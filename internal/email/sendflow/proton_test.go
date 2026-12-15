@@ -13,6 +13,7 @@ import (
 	"math/big"
 	"net"
 	"net/mail"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -213,8 +214,9 @@ func TestRequestSendNoDraftBuildsAndSealsSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(raw, want) {
-		t.Fatalf("snapshot is not the mailmsg.Build bytes:\n%s", raw)
+	head, rest, _ := bytes.Cut(raw, []byte("\r\n"))
+	if !regexp.MustCompile(`^Message-ID: <[0-9a-f]{32}@[^>]+>$`).Match(head) || !bytes.Equal(rest, want) {
+		t.Fatalf("snapshot is not a Message-ID line plus the mailmsg.Build bytes:\n%s", raw)
 	}
 	if ap.DraftID != "" || ap.RFC822SHA256 != sha(raw) || ap.Kind != store.KindEmailSend {
 		t.Fatalf("approval = %+v", ap)
