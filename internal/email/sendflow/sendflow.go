@@ -209,6 +209,8 @@ const (
 	CodeInternal        = "internal"
 	CodeReceipt         = "receipt_invalid"
 	CodeProvider        = "provider_error"
+	// CodeRequestInFlight is retryable: call again.
+	CodeRequestInFlight = "request_in_progress"
 )
 
 // Item is one draft's send request.
@@ -529,6 +531,12 @@ func (s *Service) requestRaw(ctx context.Context, a store.Account, p provider.Pr
 		resp, created, err := s.Approver.Create(ctx, api.CreateBody{IdempotencyKey: key, Kind: api.KindEmailSend, Payload: canon, Preview: rawPreview})
 		var ae *api.Error
 		if errors.As(err, &ae) && ae.Code == "idempotency_conflict" {
+			if keyOverride != "" {
+				// A draft-less message fails closed: the conflicting request
+				// is an overlapping call still being saved (or one moose never
+				// saved), and a new attempt key would make a second approval.
+				return Item{}, errf(CodeRequestInFlight, "a request for this message is being created, or its earlier request is not saved yet: call again")
+			}
 			continue // the approver holds this key for a request moose never recorded
 		}
 		if err != nil {

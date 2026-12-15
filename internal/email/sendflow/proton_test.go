@@ -2,6 +2,7 @@ package sendflow_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -29,6 +30,7 @@ import (
 	"github.com/change-fabric/moose/internal/email/proton"
 	"github.com/change-fabric/moose/internal/email/provider"
 	"github.com/change-fabric/moose/internal/email/sendflow"
+	"github.com/change-fabric/moose/internal/email/sendflow/flowtest"
 	"github.com/change-fabric/moose/internal/email/smtpimap"
 )
 
@@ -566,5 +568,99 @@ func TestRequestSendNoDraftAfterUnknownReturnsExisting(t *testing.T) {
 	}
 	if len(b.deliveries()) != 1 {
 		t.Fatal("re-requesting resent the message")
+	}
+}
+
+// holdApprover wraps the fake approver. When hold is set, the first Create
+// returns only after release is closed, and entered is closed once it is
+// inside; calls counts every Create; conflict makes every Create answer
+// idempotency_conflict.
+type holdApprover struct {
+	*flowtest.Approver
+	hold, conflict   bool
+	entered, release chan struct{}
+	once             sync.Once
+	calls            atomic.Int32
+}
+
+func (h *holdApprover) Create(ctx context.Context, in api.CreateBody) (api.CreateResponse, bool, error) {
+	h.calls.Add(1)
+	if h.conflict {
+		return api.CreateResponse{}, false, &api.Error{Status: 409, Code: "idempotency_conflict"}
+	}
+	resp, created, err := h.Approver.Create(ctx, in)
+	if h.hold {
+		first := false
+		h.once.Do(func() { first = true })
+		if first {
+			close(h.entered)
+			<-h.release
+		}
+	}
+	return resp, created, err
+}
+
+func TestRequestSendNoDraftConcurrentRequestsCreateOneApproval(t *testing.T) {
+	r, _ := protonRig(t)
+	h := &holdApprover{Approver: r.ap, hold: true, entered: make(chan struct{}), release: make(chan struct{})}
+	r.svc.Approver = h
+	m := hello
+	type res struct {
+		out sendflow.RequestOut
+		err error
+	}
+	first := make(chan res, 1)
+	go func() {
+		out, err := r.svc.RequestSend(ctx, sendflow.RequestIn{Account: r.acct, FromAddress: r.acct.Address, Message: &m})
+		first <- res{out, err}
+	}()
+	<-h.entered // the first call is past Create but has not saved its approval
+	r.clk.Advance(2 * time.Second)
+	_, err := r.svc.RequestSend(ctx, sendflow.RequestIn{Account: r.acct, FromAddress: r.acct.Address, Message: &m})
+	if e := r.refusal(err); e.Code != sendflow.CodeRequestInFlight || !strings.Contains(e.Msg, "call again") {
+		t.Fatalf("overlapping request: %+v", e)
+	}
+	close(h.release)
+	a := <-first
+	if a.err != nil || len(a.out.Items) != 1 {
+		t.Fatalf("first request: %+v, %v", a.out, a.err)
+	}
+	if r.ap.Creates != 1 {
+		t.Fatalf("approvals created = %d, want exactly 1", r.ap.Creates)
+	}
+	// The retry, now that the first request is saved, returns it.
+	again := r.requestMessage(hello)
+	if again.RequestID != a.out.RequestID || r.ap.Creates != 1 {
+		t.Fatalf("retry = %s (creates %d), want the saved %s", again.RequestID, r.ap.Creates, a.out.RequestID)
+	}
+}
+
+func TestRequestSendNoDraftConflictDoesNotAdvanceAttempt(t *testing.T) {
+	r, _ := protonRig(t)
+	h := &holdApprover{Approver: r.ap, conflict: true}
+	r.svc.Approver = h
+	m := hello
+	_, err := r.svc.RequestSend(ctx, sendflow.RequestIn{Account: r.acct, FromAddress: r.acct.Address, Message: &m})
+	if e := r.refusal(err); e.Code != sendflow.CodeRequestInFlight {
+		t.Fatalf("refusal = %+v", e)
+	}
+	if n := h.calls.Load(); n != 1 {
+		t.Fatalf("Create called %d times, want 1: a conflict must not advance to another attempt key", n)
+	}
+}
+
+// TestRequestSendDraftConflictStillAdvances keeps the draft path as it was:
+// a conflict there moves on to the next attempt key.
+func TestRequestSendDraftConflictStillAdvances(t *testing.T) {
+	r := newRig(t, true)
+	h := &holdApprover{Approver: r.ap, conflict: true}
+	r.svc.Approver = h
+	id := r.draft("ann@example.com", "Hi", "body")
+	_, err := r.svc.RequestSend(ctx, sendflow.RequestIn{Account: r.acct, FromAddress: r.acct.Address, DraftIDs: []string{id}})
+	if e := r.refusal(err); e.Code == sendflow.CodeRequestInFlight {
+		t.Fatalf("a draft request failed closed: %+v", e)
+	}
+	if n := h.calls.Load(); n < 2 {
+		t.Fatalf("Create called %d times, want the draft path to advance", n)
 	}
 }
