@@ -180,8 +180,9 @@ SMTP/IMAP accounts dial as before.
    `ssm:GetParameter` on those two parameters only and the
    `MOOSE_EMAIL_PROTON_*` variables to moose-email. With the flag false
    (the default) the plan adds nothing.
-5. Switch. `email.proton.enabled` in `deploy/lambda/moose-email.yaml` is its own
-   PR, after `docs/acceptance/proton-bridge.md` passes.
+5. Switch. `email.proton.enabled` in `deploy/lambda/moose-email.yaml` is true in
+   prod. To turn it off, set it false and redeploy: existing requests stay, but
+   approved Proton sends are blocked.
 
 Errors you may see: `tailnet_unavailable` (the Lambda could not join the
 tailnet or did not find the gateway in the peer list; check the OAuth

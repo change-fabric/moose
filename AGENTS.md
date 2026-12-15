@@ -26,6 +26,8 @@ Read first:
    approved send delivers real mail. Set it false for a dry run.
    `email.microsoft.enabled` and `email.calendar.invite.live` ship off; turning
    one on is its own PR, after the matching acceptance run passes.
+   `email.proton.enabled` is on in prod. To turn it off, set that YAML key false
+   and redeploy: existing requests stay, but approved Proton sends are blocked.
 4. Squash merge. One concern per PR.
 
 ## Merge bar

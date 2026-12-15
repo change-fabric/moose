@@ -20,8 +20,9 @@ email:
     enabled: false
   proton:
     # Proton Mail through Bridge (no drafts; sends submit the approved bytes by SMTP).
-    # Stays false until the Proton Bridge acceptance run passes; turning it on is its own PR.
-    enabled: false
+    # On in prod (owner go-live 2026-12-15). Set false and redeploy to turn it off: existing
+    # requests stay, but approved Proton sends are blocked (provider disabled).
+    enabled: true
   calendar:
     # On for Google (owner decision 2026-11-30, ahead of the acceptance run in
     # docs/acceptance/calendar.md). Microsoft stays off via microsoft.enabled, and invites to
