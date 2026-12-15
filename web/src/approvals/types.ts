@@ -75,6 +75,10 @@ export interface Mail {
   bcc?: Recipient[];
   subject: string;
   body: string;
+  html?: boolean;
+  extracted?: string;
+  text_mismatch?: boolean;
+  link_warnings?: string[];
   flags?: Flag[];
   trust_changes?: TrustChange[];
   semantic?: boolean;

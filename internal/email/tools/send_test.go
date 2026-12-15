@@ -734,3 +734,51 @@ func TestRequestSendMessageInput(t *testing.T) {
 		t.Fatal("a refusal created an approval request")
 	}
 }
+
+func TestCreateAndUpdateDraftWithHTML(t *testing.T) {
+	e := newSendEnv(t, true)
+	p := e.sender("acc_a", "a@x.com")
+	created := e.draft("acc_a", "a@x.com", map[string]any{"html": `<p>Body <b>text</b></p>`})
+	_, raw, _ := p.Draft(strings.TrimPrefix(created.DraftID, "acc_a:"))
+	parsed, err := mailmsg.ParseSendable(raw)
+	if err != nil || parsed.Body != "Body text" || parsed.HTML != `<p>Body <b>text</b></p>` {
+		t.Fatalf("stored = %+v, %v", parsed, err)
+	}
+	// Updating the subject keeps the HTML; updating html replaces it; "" clears it.
+	var out tools.DraftOut
+	if res := e.call(tools.ToolUpdateDraft, map[string]any{"draft_id": created.DraftID, "from_address": "a@x.com", "subject": "S2"}, &out); res.IsError {
+		t.Fatal(errText(res))
+	}
+	_, raw, _ = p.Draft(strings.TrimPrefix(created.DraftID, "acc_a:"))
+	if parsed, _ = mailmsg.ParseSendable(raw); parsed.HTML == "" || parsed.Subject != "S2" {
+		t.Fatalf("html lost on subject update: %+v", parsed)
+	}
+	if res := e.call(tools.ToolUpdateDraft, map[string]any{"draft_id": created.DraftID, "from_address": "a@x.com", "html": `<p onclick="x">no</p>`}, nil); !res.IsError || !strings.Contains(errText(res), "onclick") {
+		t.Errorf("hostile update: %q", errText(res))
+	}
+	if res := e.call(tools.ToolUpdateDraft, map[string]any{"draft_id": created.DraftID, "from_address": "a@x.com", "html": ""}, &out); res.IsError {
+		t.Fatal(errText(res))
+	}
+	_, raw, _ = p.Draft(strings.TrimPrefix(created.DraftID, "acc_a:"))
+	if parsed, _ = mailmsg.ParseSendable(raw); parsed.HTML != "" {
+		t.Errorf("html not cleared: %+v", parsed)
+	}
+}
+
+func TestCreateDraftRefusesHostileHTMLAndHTMLWithoutText(t *testing.T) {
+	e := newSendEnv(t, true)
+	e.sender("acc_a", "a@x.com")
+	args := func(extra map[string]any) map[string]any {
+		m := map[string]any{"account_id": "acc_a", "from_address": "a@x.com", "to": []string{"ann@example.com"}, "subject": "s"}
+		for k, v := range extra {
+			m[k] = v
+		}
+		return m
+	}
+	if res := e.call(tools.ToolCreateDraft, args(map[string]any{"body": "x", "html": `<script>x</script>`}), nil); !res.IsError || !strings.HasPrefix(errText(res), "invalid_input:") {
+		t.Errorf("script: %q", errText(res))
+	}
+	if res := e.call(tools.ToolCreateDraft, args(map[string]any{"html": `<p>x</p>`}), nil); !res.IsError || !strings.Contains(errText(res), "plain-text alternative") {
+		t.Errorf("html without text: %q", errText(res))
+	}
+}

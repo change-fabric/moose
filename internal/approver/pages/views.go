@@ -193,7 +193,11 @@ var pageTmpl = template.Must(template.New("page").Funcs(funcs).Parse(`{{define "
   {{if .Flags}}<dt>Check</dt><dd>{{range .Flags}}<span class="chip">{{.Text}}</span>{{end}}</dd>{{end}}
   {{if .TrustChanges}}<dt>Trusted after this</dt><dd>{{range .TrustChanges}}<span class="chip neutral">{{.Address}}</span>{{end}}<span class="note"> Approving also marks these as trusted contacts, so they are no longer flagged as new. Every send still needs your approval.</span></dd>{{end}}
 </dl>
+{{if .HTML}}<p class="note">This message has an HTML version. The text alternative is shown first, then what the HTML reads as.</p>{{end}}
+{{if .TextMismatch}}<p class="lookalike" role="alert">The text alternative and the HTML say different things. Read both.</p>{{end}}
+{{range .LinkWarnings}}<p class="lookalike" role="alert">Link mismatch: {{.}}.</p>{{end}}
 <pre class="body" tabindex="0" aria-label="Message body, plain text">{{.Body}}</pre>
+{{if .HTML}}<pre class="body" tabindex="0" aria-label="Text extracted from the HTML version">{{.Extracted}}</pre>{{end}}
 <details class="tech"><summary>Technical details</summary><dl>
   {{if .Semantic}}<dt>Guarantee</dt><dd class="guarantee">Sent content will match these fields. This mailbox re-formats the message when it sends it, so the exact bytes can differ; the sender, recipients, subject and text are checked against this approval after sending.</dd>{{end}}
   <dt>{{if .Semantic}}Approved snapshot sha256{{else}}RFC822 sha256{{end}}</dt><dd class="sha">{{.RFC822SHA256}}</dd>

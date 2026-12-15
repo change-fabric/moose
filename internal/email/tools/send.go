@@ -85,7 +85,7 @@ func (d Deps) registerRequestSend(s *sdk.Server) {
 	str := func(desc string) *jsonschema.Schema { return &jsonschema.Schema{Type: "string", Description: desc} }
 	mcpkit.AddTool(s, &sdk.Tool{
 		Name: ToolRequestSend,
-		Description: "Ask the owner to approve sending a draft. moose snapshots the draft's exact bytes (plain text only, at most 256 KB), shows them on the owner's phone " +
+		Description: "Ask the owner to approve sending a draft. moose snapshots the draft's exact bytes (plain text, or HTML with its text alternative; no attachments; at most 256 KB), shows them on the owner's phone " +
 			"and waits for a passkey approval; you get status pending and an approval_url to hand to the owner. The send is refused unless sending is enabled for the " +
 			"account: if it is off you get status needs_enable and an enable_approval_url (no send request exists yet); once the owner approves that, call this tool again. Pass one draft_id, or `drafts` to send several from the same account with one approval. " +
 			"Accounts whose provider keeps no drafts (Proton Mail; email_create_draft answers unsupported_for_provider) take `message` instead: {to, cc, bcc, subject, body}, plain text, From is the account. moose builds the bytes once and the owner approves exactly those; other providers refuse `message`. " +

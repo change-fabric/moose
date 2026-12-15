@@ -374,6 +374,13 @@ type Message struct {
 	Bcc     []string `json:"bcc,omitempty"`
 	Subject string   `json:"subject"`
 	Body    string   `json:"body"`
+	// HTML is true when the message also has an HTML body. Body is then the
+	// text alternative, Extracted is the text a reader of the HTML would see,
+	// and the two warnings are computed from the stored bytes.
+	HTML         bool     `json:"html,omitempty"`
+	Extracted    string   `json:"extracted,omitempty"`
+	TextMismatch bool     `json:"text_mismatch,omitempty"`
+	LinkWarnings []string `json:"link_warnings,omitempty"`
 }
 
 // Addresses returns every recipient address in the message, lowercased.

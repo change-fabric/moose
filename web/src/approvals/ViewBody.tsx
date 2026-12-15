@@ -176,9 +176,28 @@ export function MailBody({ mail, label, record, trust, applied }: { mail: Mail; 
           )}
         </div>
       )}
+      {mail.html && (
+        <p className="hint">This message has an HTML version. The text alternative is shown first, then what the HTML reads as.</p>
+      )}
+      {mail.html && mail.text_mismatch && (
+        <p className="warn-title" role="alert">
+          <WarningIcon /> The text alternative and the HTML say different things. Read both.
+        </p>
+      )}
+      {mail.html &&
+        mail.link_warnings?.map((w) => (
+          <p key={w} className="warn-title" role="alert">
+            <WarningIcon /> Link mismatch: {w}.
+          </p>
+        ))}
       <div className="body-text" aria-label="Message body">
         {mail.body || "(empty message)"}
       </div>
+      {mail.html && (
+        <div className="body-text" aria-label="Text extracted from the HTML version">
+          {mail.extracted || "(empty)"}
+        </div>
+      )}
     </section>
   );
 }

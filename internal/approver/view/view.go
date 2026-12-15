@@ -130,8 +130,15 @@ type Mail struct {
 	Subject string      `json:"subject"`
 	// Body is plain text written by someone else. It is never markup: a
 	// renderer escapes it.
-	Body  string `json:"body"`
-	Flags []Flag `json:"flags,omitempty"`
+	Body string `json:"body"`
+	// HTML is true when the message has an HTML body too. Body is then the
+	// text alternative and Extracted is what the HTML reads as; both are plain
+	// text a renderer escapes.
+	HTML         bool     `json:"html,omitempty"`
+	Extracted    string   `json:"extracted,omitempty"`
+	TextMismatch bool     `json:"text_mismatch,omitempty"`
+	LinkWarnings []string `json:"link_warnings,omitempty"`
+	Flags        []Flag   `json:"flags,omitempty"`
 	// TrustChanges are contacts that approving also marks as trusted.
 	TrustChanges []api.TrustChange `json:"trust_changes,omitempty"`
 	// Semantic is true for providers that re-serialise a message on send: the
@@ -451,6 +458,7 @@ func mailOf(pv api.Preview, p api.EmailSendPayload) *Mail {
 		msg = *pv.Message
 	}
 	m.Header, m.Subject, m.Body = msg.From, msg.Subject, msg.Body
+	m.HTML, m.Extracted, m.TextMismatch, m.LinkWarnings = msg.HTML, msg.Extracted, msg.TextMismatch, msg.LinkWarnings
 	for _, f := range p.SoftFlags {
 		m.Flags = append(m.Flags, Flag{Flag: f.Flag, Address: f.Address, Text: FlagText(f)})
 	}

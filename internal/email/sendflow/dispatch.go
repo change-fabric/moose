@@ -525,7 +525,7 @@ func (s *Service) openSnapshot(ctx context.Context, ap store.Approval, a store.A
 	if err := json.Unmarshal(ap.Payload, &pl); err != nil || pl.RFC822SHA256 != ap.RFC822SHA256 || pl.AccountID != a.ID {
 		return nil, "The stored request does not match its snapshot."
 	}
-	m, err := mailmsg.Parse(raw)
+	m, err := mailmsg.ParseSendable(raw)
 	if err != nil || !strings.EqualFold(m.From.Address, a.Address) {
 		return nil, "The stored message is not sendable from this account."
 	}

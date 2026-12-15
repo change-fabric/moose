@@ -142,6 +142,11 @@ func Build(m Message, now time.Time) ([]byte, error) {
 	if m.HTML != "" && strings.TrimSpace(m.Body) == "" {
 		return nil, problemf("an HTML body needs a plain-text alternative in the body")
 	}
+	if m.HTML != "" {
+		if err := CheckHTML(m.HTML, nil); err != nil {
+			return nil, err
+		}
+	}
 	if len(m.Attachments) > MaxAttachments {
 		return nil, problemf("the draft has %d attachments; the limit is %d", len(m.Attachments), MaxAttachments)
 	}
@@ -358,6 +363,26 @@ func Parse(raw []byte) (Parsed, error) { return parse(raw, false) }
 // Any other structure is a *Problem.
 func ParseMultipart(raw []byte) (Parsed, error) { return parse(raw, true) }
 
+// ParseSendable is what every send step reads with: ParseMultipart, plus the
+// rules moose applies before it sends. It refuses attachments until the
+// attachment tools exist, and it re-runs CheckHTML, so an HTML draft edited
+// in the mailbox cannot slip past the allow-list.
+func ParseSendable(raw []byte) (Parsed, error) {
+	p, err := ParseMultipart(raw)
+	if err != nil {
+		return Parsed{}, err
+	}
+	if n := len(p.Attachments); n > 0 {
+		return Parsed{}, problemf("draft has %d attachment%s; remove %s, moose cannot send attachments yet", n, plural(n), pronoun(n))
+	}
+	if p.HTML != "" {
+		if err := CheckHTML(p.HTML, nil); err != nil {
+			return Parsed{}, err
+		}
+	}
+	return p, nil
+}
+
 func parse(raw []byte, multi bool) (Parsed, error) {
 	if len(raw) > MaxRaw {
 		return Parsed{}, problemf("the draft is %d bytes; the limit is %d KB", len(raw), MaxRaw>>10)
@@ -466,6 +491,8 @@ func readMultipart(msg *mail.Message, p *Parsed) error {
 		}
 		p.Body = t
 		return nil
+	case "text/html":
+		return problemf("the draft is HTML only; add a plain-text alternative (multipart/alternative with text first)")
 	default:
 		return problemf("the draft is %s; moose sends text/plain, multipart/alternative or multipart/mixed only", clip(mt))
 	}
