@@ -1,7 +1,9 @@
-// Package mailmsg builds and reads the plain-text RFC822 messages moose sends.
+// Package mailmsg builds and reads the RFC822 messages moose sends.
 //
-// Outbound mail is deliberately narrow: one text/plain body, no attachments, no
-// multipart, and only the headers listed in allowedHeaders. Parse is the single
+// Outbound mail is deliberately narrow: Build emits text/plain, text plus an
+// HTML alternative, or either with attachments, and only the headers listed in
+// allowedHeaders. Parse still accepts plain text only; ParseMultipart reads the
+// richer shapes and no tool uses it yet. Parse is the single
 // reader every send step shares, so the preview the approver shows, the
 // recipients the policy checks and the bytes that go out are all derived from
 // the same parse of the same bytes.
@@ -9,7 +11,9 @@ package mailmsg
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -49,17 +53,37 @@ func IsProblem(err error) bool {
 // Message is a message to compose. Addresses may carry a display name
 // ("Ann <ann@example.com>").
 type Message struct {
-	From       string
-	To         []string
-	Cc         []string
-	Bcc        []string
-	Subject    string
-	Body       string
-	InReplyTo  string
-	References string
+	From        string
+	To          []string
+	Cc          []string
+	Bcc         []string
+	Subject     string
+	Body        string // the plain-text body, and the text alternative when HTML is set
+	HTML        string // optional HTML body; Build emits multipart/alternative when set
+	Attachments []Attachment
+	InReplyTo   string
+	References  string
 }
 
-// Build composes a single-part text/plain RFC822 message.
+// Attachment is a file carried by a message. Build needs Bytes; a parsed
+// attachment carries Bytes plus the Size and SHA256 computed from them, so a
+// preview can show name, type, size and hash without holding the content.
+type Attachment struct {
+	Name   string
+	MIME   string
+	Size   int
+	SHA256 string // lowercase hex of Bytes
+	Bytes  []byte
+}
+
+// MaxAttachments bounds the attachments in one message.
+const MaxAttachments = 20
+
+// Build composes an RFC822 message. With no HTML and no attachments the output
+// is a single quoted-printable text/plain part, byte-identical to what moose
+// has always sent. HTML adds multipart/alternative (text first, then HTML);
+// attachments wrap the body in multipart/mixed. Boundaries derive from the
+// content, so the same Message and time always give the same bytes.
 func Build(m Message, now time.Time) ([]byte, error) {
 	from, err := parseOne("From", m.From)
 	if err != nil {
@@ -107,28 +131,118 @@ func Build(m Message, now time.Time) ([]byte, error) {
 		put(h.k, h.v)
 	}
 	put("MIME-Version", "1.0")
-	put("Content-Type", `text/plain; charset="UTF-8"`)
-	put("Content-Transfer-Encoding", "quoted-printable")
-	if !utf8.ValidString(m.Body) {
-		return nil, problemf("the body is not valid UTF-8 text")
+	for _, f := range []struct{ what, s string }{{"body", m.Body}, {"HTML body", m.HTML}} {
+		if !utf8.ValidString(f.s) {
+			return nil, problemf("the %s is not valid UTF-8 text", f.what)
+		}
+		if strings.ContainsRune(f.s, 0) {
+			return nil, problemf("the %s contains a NUL character", f.what)
+		}
 	}
-	if strings.ContainsRune(m.Body, 0) {
-		return nil, problemf("the body contains a NUL character")
+	if m.HTML != "" && strings.TrimSpace(m.Body) == "" {
+		return nil, problemf("an HTML body needs a plain-text alternative in the body")
 	}
-	var body bytes.Buffer
-	qw := quotedprintable.NewWriter(&body)
-	if _, err := qw.Write([]byte(m.Body)); err != nil {
+	if len(m.Attachments) > MaxAttachments {
+		return nil, problemf("the draft has %d attachments; the limit is %d", len(m.Attachments), MaxAttachments)
+	}
+	body, err := buildBody(m)
+	if err != nil {
 		return nil, err
 	}
-	if err := qw.Close(); err != nil {
-		return nil, err
-	}
-	out := append(hdr.Bytes(), '\r', '\n')
-	out = append(out, body.Bytes()...)
+	out := append(hdr.Bytes(), body...)
 	if len(out) > MaxRaw {
 		return nil, problemf("the message would be %d bytes; the limit is %d KB", len(out), MaxRaw>>10)
 	}
 	return out, nil
+}
+
+// qp encodes s as quoted-printable.
+func qp(s string) (string, error) {
+	var b bytes.Buffer
+	w := quotedprintable.NewWriter(&b)
+	if _, err := w.Write([]byte(s)); err != nil {
+		return "", err
+	}
+	if err := w.Close(); err != nil {
+		return "", err
+	}
+	return b.String(), nil
+}
+
+func textPart(ctype, s string) (string, error) {
+	enc, err := qp(s)
+	if err != nil {
+		return "", err
+	}
+	return "Content-Type: " + ctype + "; charset=\"UTF-8\"\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n" + enc, nil
+}
+
+// buildBody returns the Content-* headers, the blank line and the body.
+func buildBody(m Message) ([]byte, error) {
+	if m.HTML == "" && len(m.Attachments) == 0 {
+		t, err := textPart("text/plain", m.Body)
+		if err != nil {
+			return nil, err
+		}
+		return []byte(t), nil
+	}
+	h := sha256.New()
+	fmt.Fprintf(h, "%q\x00%q", m.Body, m.HTML)
+	for _, a := range m.Attachments {
+		fmt.Fprintf(h, "\x00%q\x00%q\x00%x", a.Name, a.MIME, sha256.Sum256(a.Bytes))
+	}
+	seed := hex.EncodeToString(h.Sum(nil))[:16]
+
+	// inner is the text, or the text and HTML alternatives, as headers+body.
+	inner, err := textPart("text/plain", m.Body)
+	if err != nil {
+		return nil, err
+	}
+	if m.HTML != "" {
+		alt := "moose-alt-" + seed
+		htmlPart, err := textPart("text/html", m.HTML)
+		if err != nil {
+			return nil, err
+		}
+		inner = "Content-Type: multipart/alternative; boundary=\"" + alt + "\"\r\n\r\n" +
+			"--" + alt + "\r\n" + inner + "\r\n--" + alt + "\r\n" + htmlPart + "\r\n--" + alt + "--\r\n"
+	}
+	if len(m.Attachments) == 0 {
+		return []byte(inner), nil
+	}
+	mix := "moose-mix-" + seed
+	var b strings.Builder
+	b.WriteString("Content-Type: multipart/mixed; boundary=\"" + mix + "\"\r\n\r\n")
+	b.WriteString("--" + mix + "\r\n" + inner + "\r\n")
+	for _, a := range m.Attachments {
+		if err := noControl("attachment name", a.Name, false); err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(a.Name) == "" {
+			return nil, problemf("an attachment has no name")
+		}
+		mt := a.MIME
+		if mt == "" {
+			mt = "application/octet-stream"
+		}
+		pm, params, err := mime.ParseMediaType(mt)
+		if err != nil || strings.HasPrefix(pm, "multipart/") {
+			return nil, problemf("attachment %q has an invalid type %q", clip(a.Name), clip(mt))
+		}
+		params["name"] = a.Name
+		b.WriteString("--" + mix + "\r\n")
+		b.WriteString("Content-Type: " + mime.FormatMediaType(pm, params) + "\r\n")
+		b.WriteString("Content-Disposition: " + mime.FormatMediaType("attachment", map[string]string{"filename": a.Name}) + "\r\n")
+		b.WriteString("Content-Transfer-Encoding: base64\r\n\r\n")
+		enc := base64.StdEncoding.EncodeToString(a.Bytes)
+		for len(enc) > 76 {
+			b.WriteString(enc[:76] + "\r\n")
+			enc = enc[76:]
+		}
+		b.WriteString(enc + "\r\n")
+	}
+	b.WriteString("--" + mix + "--\r\n")
+	return []byte(b.String()), nil
 }
 
 func noControl(what, s string, allowNewline bool) error {
@@ -178,14 +292,16 @@ func clip(s string) string {
 
 // Parsed is a message read back from RFC822 bytes.
 type Parsed struct {
-	From       mail.Address
-	To, Cc     []mail.Address
-	Bcc        []mail.Address
-	Subject    string
-	Body       string // decoded, with \n line endings
-	InReplyTo  string
-	References string
-	MessageID  string
+	From        mail.Address
+	To, Cc      []mail.Address
+	Bcc         []mail.Address
+	Subject     string
+	Body        string // decoded, with \n line endings
+	HTML        string // decoded text/html alternative, "" when absent
+	Attachments []Attachment
+	InReplyTo   string
+	References  string
+	MessageID   string
 }
 
 // Recipients returns every distinct recipient address (To, Cc and Bcc),
@@ -217,7 +333,7 @@ func (p Parsed) Compose() Message {
 		return out
 	}
 	return Message{From: p.From.String(), To: str(p.To), Cc: str(p.Cc), Bcc: str(p.Bcc), Subject: p.Subject,
-		Body: p.Body, InReplyTo: p.InReplyTo, References: p.References}
+		Body: p.Body, HTML: p.HTML, Attachments: p.Attachments, InReplyTo: p.InReplyTo, References: p.References}
 }
 
 // allowedHeaders are the only headers a sendable message may carry. Anything
@@ -233,8 +349,16 @@ var singleHeaders = []string{"From", "To", "Cc", "Bcc", "Subject", "Date", "Mess
 
 // Parse reads raw and enforces the plain-text rule: a single text/plain body
 // with no attachments and no multipart structure. A message that breaks the
-// rule returns a *Problem naming what to remove.
-func Parse(raw []byte) (Parsed, error) {
+// rule returns a *Problem naming what to remove. Every send step uses Parse
+// until its tool surface supports HTML and attachments.
+func Parse(raw []byte) (Parsed, error) { return parse(raw, false) }
+
+// ParseMultipart reads the shapes Build emits: text/plain alone, text plus an
+// HTML alternative, and either one inside multipart/mixed with attachments.
+// Any other structure is a *Problem.
+func ParseMultipart(raw []byte) (Parsed, error) { return parse(raw, true) }
+
+func parse(raw []byte, multi bool) (Parsed, error) {
 	if len(raw) > MaxRaw {
 		return Parsed{}, problemf("the draft is %d bytes; the limit is %d KB", len(raw), MaxRaw>>10)
 	}
@@ -297,12 +421,180 @@ func Parse(raw []byte) (Parsed, error) {
 	}
 	p.Subject = subject
 
+	if multi {
+		if err := readMultipart(msg, &p); err != nil {
+			return Parsed{}, err
+		}
+		return p, nil
+	}
 	body, err := plainBody(msg)
 	if err != nil {
 		return Parsed{}, err
 	}
 	p.Body = body
 	return p, nil
+}
+
+func parseCT(ct string) (string, map[string]string, error) {
+	if strings.TrimSpace(ct) == "" {
+		return "text/plain", map[string]string{}, nil
+	}
+	mt, params, err := mime.ParseMediaType(ct)
+	if err != nil {
+		return "", nil, problemf("the draft's Content-Type is not valid")
+	}
+	return mt, params, nil
+}
+
+// readMultipart fills p.Body, p.HTML and p.Attachments from the accepted
+// shapes: text | alternative(text, html) | mixed(text-or-alternative, files...).
+func readMultipart(msg *mail.Message, p *Parsed) error {
+	mt, params, err := parseCT(msg.Header.Get("Content-Type"))
+	if err != nil {
+		return err
+	}
+	cte := msg.Header.Get("Content-Transfer-Encoding")
+	switch mt {
+	case "multipart/mixed":
+		return readMixed(msg.Body, params["boundary"], p)
+	case "multipart/alternative":
+		return readAlternative(msg.Body, params["boundary"], p)
+	case "text/plain":
+		t, err := decodeText(mt, params, cte, msg.Body)
+		if err != nil {
+			return err
+		}
+		p.Body = t
+		return nil
+	default:
+		return problemf("the draft is %s; moose sends text/plain, multipart/alternative or multipart/mixed only", clip(mt))
+	}
+}
+
+func nextParts(r io.Reader, boundary string) ([]*multipart.Part, [][]byte, error) {
+	if boundary == "" {
+		return nil, nil, problemf("the draft has a multipart body with no boundary")
+	}
+	mr := multipart.NewReader(io.LimitReader(r, MaxRaw+1), boundary)
+	var parts []*multipart.Part
+	var bodies [][]byte
+	for {
+		part, err := mr.NextRawPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, nil, problemf("the draft's multipart body is malformed: %v", err)
+		}
+		b, err := io.ReadAll(io.LimitReader(part, MaxRaw+1))
+		if err != nil {
+			return nil, nil, problemf("the draft's multipart body is malformed: %v", err)
+		}
+		parts = append(parts, part)
+		bodies = append(bodies, b)
+		if len(parts) > MaxAttachments+4 {
+			return nil, nil, problemf("the draft has too many parts")
+		}
+	}
+	return parts, bodies, nil
+}
+
+func readAlternative(r io.Reader, boundary string, p *Parsed) error {
+	parts, bodies, err := nextParts(r, boundary)
+	if err != nil {
+		return err
+	}
+	if len(parts) != 2 {
+		return problemf("a multipart/alternative body must be one text/plain part then one text/html part, not %d parts", len(parts))
+	}
+	for i, want := range []string{"text/plain", "text/html"} {
+		mt, params, err := parseCT(parts[i].Header.Get("Content-Type"))
+		if err != nil {
+			return err
+		}
+		if mt != want {
+			return problemf("a multipart/alternative body must be text/plain then text/html; part %d is %s", i+1, mt)
+		}
+		t, err := decodeText(mt, params, parts[i].Header.Get("Content-Transfer-Encoding"), bytes.NewReader(bodies[i]))
+		if err != nil {
+			return err
+		}
+		if i == 0 {
+			p.Body = t
+		} else {
+			p.HTML = t
+		}
+	}
+	return nil
+}
+
+func readMixed(r io.Reader, boundary string, p *Parsed) error {
+	parts, bodies, err := nextParts(r, boundary)
+	if err != nil {
+		return err
+	}
+	if len(parts) < 2 {
+		return problemf("a multipart/mixed body needs a text part and at least one attachment")
+	}
+	if len(parts)-1 > MaxAttachments {
+		return problemf("the draft has %d attachments; the limit is %d", len(parts)-1, MaxAttachments)
+	}
+	mt, params, err := parseCT(parts[0].Header.Get("Content-Type"))
+	if err != nil {
+		return err
+	}
+	switch mt {
+	case "multipart/alternative":
+		if err := readAlternative(bytes.NewReader(bodies[0]), params["boundary"], p); err != nil {
+			return err
+		}
+	case "text/plain":
+		t, err := decodeText(mt, params, parts[0].Header.Get("Content-Transfer-Encoding"), bytes.NewReader(bodies[0]))
+		if err != nil {
+			return err
+		}
+		p.Body = t
+	default:
+		return problemf("the first part of a multipart/mixed body must be text/plain or multipart/alternative, not %s", mt)
+	}
+	for i := 1; i < len(parts); i++ {
+		h := parts[i].Header
+		amt, aparams, err := parseCT(h.Get("Content-Type"))
+		if err != nil {
+			return err
+		}
+		if strings.HasPrefix(amt, "multipart/") {
+			return problemf("attachments cannot be nested multipart parts")
+		}
+		disp, dparams, _ := mime.ParseMediaType(h.Get("Content-Disposition"))
+		name := dparams["filename"]
+		if name == "" {
+			name = aparams["name"]
+		}
+		if disp != "attachment" || name == "" {
+			return problemf("part %d of the draft is not an attachment with a file name", i+1)
+		}
+		var data []byte
+		switch cte := strings.ToLower(strings.TrimSpace(h.Get("Content-Transfer-Encoding"))); cte {
+		case "base64":
+			data, err = io.ReadAll(base64.NewDecoder(base64.StdEncoding, newlineStripper{bytes.NewReader(bodies[i])}))
+			if err != nil {
+				return problemf("attachment %q is not valid base64", clip(name))
+			}
+		case "", "7bit", "8bit", "binary":
+			data = bodies[i]
+		case "quoted-printable":
+			data, err = io.ReadAll(quotedprintable.NewReader(bytes.NewReader(bodies[i])))
+			if err != nil {
+				return problemf("attachment %q is not valid quoted-printable", clip(name))
+			}
+		default:
+			return problemf("attachment %q uses transfer encoding %q, which moose does not send", clip(name), cte)
+		}
+		sum := sha256.Sum256(data)
+		p.Attachments = append(p.Attachments, Attachment{Name: name, MIME: amt, Size: len(data), SHA256: hex.EncodeToString(sum[:]), Bytes: data})
+	}
+	return nil
 }
 
 // plainBody returns the decoded text of a single text/plain part, or a Problem
@@ -328,8 +620,13 @@ func plainBody(msg *mail.Message) (string, error) {
 	case mt != "text/plain":
 		return "", problemf("the draft body is %s; the PoC sends plain text only", mt)
 	}
-	var r io.Reader = io.LimitReader(msg.Body, MaxRaw+1)
-	switch cte := strings.ToLower(strings.TrimSpace(msg.Header.Get("Content-Transfer-Encoding"))); cte {
+	return decodeText(mt, params, msg.Header.Get("Content-Transfer-Encoding"), msg.Body)
+}
+
+// decodeText decodes one text part to UTF-8 with \n line endings.
+func decodeText(mt string, params map[string]string, cteHeader string, body io.Reader) (string, error) {
+	var r io.Reader = io.LimitReader(body, MaxRaw+1)
+	switch cte := strings.ToLower(strings.TrimSpace(cteHeader)); cte {
 	case "", "7bit", "8bit", "binary":
 	case "quoted-printable":
 		r = quotedprintable.NewReader(r)
@@ -440,6 +737,12 @@ func SemanticDiff(want, got Parsed) string {
 	if normalizeBody(want.Body) != normalizeBody(got.Body) {
 		diffs = append(diffs, "body differs")
 	}
+	if normalizeBody(want.HTML) != normalizeBody(got.HTML) {
+		diffs = append(diffs, "html differs")
+	}
+	if attachmentKeys(want.Attachments) != attachmentKeys(got.Attachments) {
+		diffs = append(diffs, "attachments differ")
+	}
 	return strings.Join(diffs, "; ")
 }
 
@@ -459,4 +762,20 @@ func normalizeBody(s string) string {
 		lines[i] = strings.TrimRight(lines[i], " \t")
 	}
 	return strings.TrimRight(strings.Join(lines, "\n"), "\n")
+}
+
+// attachmentKeys is the order-insensitive identity of a set of attachments:
+// name, type and content hash. Bytes are compared through the hash.
+func attachmentKeys(in []Attachment) string {
+	keys := make([]string, 0, len(in))
+	for _, a := range in {
+		sum := a.SHA256
+		if sum == "" {
+			h := sha256.Sum256(a.Bytes)
+			sum = hex.EncodeToString(h[:])
+		}
+		keys = append(keys, a.Name+"|"+strings.ToLower(a.MIME)+"|"+sum)
+	}
+	sort.Strings(keys)
+	return strings.Join(keys, "\n")
 }
