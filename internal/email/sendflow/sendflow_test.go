@@ -1107,3 +1107,37 @@ func TestPreviewShowsTextAndExtract(t *testing.T) {
 		t.Errorf("different text and HTML not flagged: %+v", m2)
 	}
 }
+
+func TestSendRefusesHostileHTMLAfterDraftEdit(t *testing.T) {
+	r := newRig(t, true)
+	good, err := mailmsg.Build(mailmsg.Message{From: r.acct.Address, To: []string{"ann@example.com"}, Subject: "Hi", Body: "hello", HTML: "<p>hello</p>"}, r.clk.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, _ := r.prov.CreateDraft(ctx, provider.DraftInput{Raw: good})
+	// The draft is edited in the mailbox after moose built it.
+	hostile := bytes.Replace(good, []byte("<p>hello</p>"), []byte("<p onclick=x>hello</p><script>x</script>"), 1)
+	r.prov.SetDraftRaw(d.ID, hostile)
+	_, err = r.svc.RequestSend(ctx, sendflow.RequestIn{Account: r.acct, FromAddress: r.acct.Address, DraftIDs: []string{d.ID}})
+	if e := r.refusal(err); e.Code != sendflow.CodeNotSendable || !strings.Contains(e.Msg, "<script> is not allowed") {
+		t.Fatalf("refusal = %+v", e)
+	}
+	if r.ap.Creates != 0 || len(r.prov.SentMessages()) != 0 {
+		t.Error("a hostile edited draft produced an approval or a send")
+	}
+}
+
+func TestApprovedHTMLSendSubmitsTheApprovedBytes(t *testing.T) {
+	r := newRig(t, true)
+	raw, err := mailmsg.Build(mailmsg.Message{From: r.acct.Address, To: []string{"ann@example.com"}, Subject: "Hi", Body: "hello", HTML: "<p>hello <b>there</b></p>"}, r.clk.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, _ := r.prov.CreateDraft(ctx, provider.DraftInput{Raw: raw})
+	if out := r.status(r.approved(d.ID)); out.Status != store.SendSent {
+		t.Fatalf("status = %+v", out)
+	}
+	if sent := r.prov.SentMessages(); len(sent) != 1 || !bytes.Equal(sent[0].Raw, raw) {
+		t.Fatal("the submitted bytes are not the approved HTML message")
+	}
+}
