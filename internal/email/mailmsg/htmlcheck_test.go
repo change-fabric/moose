@@ -186,3 +186,31 @@ func TestStyleContentRefusedButContentSizingKept(t *testing.T) {
 		}
 	}
 }
+
+func TestExtractedTextCapBoundary(t *testing.T) {
+	at := func(n int) string { return "<p>" + strings.Repeat("a", n) + "</p>" }
+	if err := mailmsg.CheckHTML(at(mailmsg.MaxExtracted), nil); err != nil {
+		t.Errorf("text of exactly %d bytes refused: %v", mailmsg.MaxExtracted, err)
+	}
+	if err := mailmsg.CheckHTML(at(mailmsg.MaxExtracted+1), nil); err == nil {
+		t.Errorf("text of %d bytes accepted", mailmsg.MaxExtracted+1)
+	}
+	if got := mailmsg.ExtractedText(at(mailmsg.MaxExtracted)); len(got) != mailmsg.MaxExtracted {
+		t.Errorf("extracted text at the cap was changed: %d bytes", len(got))
+	}
+}
+
+func TestAcceptedHTMLIsReturnedUnchanged(t *testing.T) {
+	h := `<p style="color:#333">Hi <b>there</b>, <a href="https://example.com/a?b=1&amp;c=2">link</a></p>`
+	raw, err := mailmsg.Build(mailmsg.Message{From: "a@example.com", To: []string{"b@example.com"}, Subject: "s", Body: "Hi there", HTML: h}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := mailmsg.ParseSendable(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(p.HTML) != h {
+		t.Errorf("HTML changed on the way through:\n got %q\nwant %q", p.HTML, h)
+	}
+}
