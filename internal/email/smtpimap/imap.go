@@ -356,7 +356,7 @@ func (p *Provider) Search(ctx context.Context, q provider.Query) (provider.Searc
 		uids = uids[:limit]
 		res.NextCursor = encodeCursor(sd.UIDValidity, uids[len(uids)-1])
 	}
-	msgs, err := s.fetchMessages(name, sd.UIDValidity, uids, 0)
+	msgs, err := s.fetchMessages(name, sd.UIDValidity, uids, 0, false)
 	if err != nil {
 		return provider.SearchResult{}, err
 	}
@@ -379,8 +379,10 @@ func (p *Provider) Search(ctx context.Context, q provider.Query) (provider.Searc
 // Content-Disposition, so a full read takes disposition and filename from the
 // raw part headers. When even the basic structure fails to parse, the
 // connection is gone; fetchMessages reconnects and reads each message whole
-// with BODY.PEEK[] (see fetchRawMessages).
-func (s *session) fetchMessages(name string, validity uint32, uids []imap.UID, bodyCap uint32) ([]provider.Message, error) {
+// with BODY.PEEK[] (see fetchRawMessage). strict is for a single-message read:
+// a message too large to read whole fails it with ErrTooLarge. Otherwise
+// (search, thread) such a message is skipped and counted in the log.
+func (s *session) fetchMessages(name string, validity uint32, uids []imap.UID, bodyCap uint32, strict bool) ([]provider.Message, error) {
 	if len(uids) == 0 {
 		return nil, nil
 	}
@@ -399,16 +401,19 @@ func (s *session) fetchMessages(name string, validity uint32, uids []imap.UID, b
 		if err := s.reconnect(name); err != nil {
 			return nil, err
 		}
-		if len(uids) == 1 {
-			return s.fetchRawMessage(name, validity, uids[0], bodyCap > 0)
-		}
 		// Retry one message at a time so only the one whose structure
 		// fails is read whole.
 		var out []provider.Message
 		skipped := 0
 		for _, u := range uids {
-			got, err := s.fetchMessages(name, validity, []imap.UID{u}, bodyCap)
-			if errors.Is(err, provider.ErrTooLarge) {
+			var got []provider.Message
+			var err error
+			if len(uids) == 1 {
+				got, err = s.fetchRawMessage(name, validity, u, bodyCap > 0)
+			} else {
+				got, err = s.fetchMessages(name, validity, []imap.UID{u}, bodyCap, true)
+			}
+			if errors.Is(err, provider.ErrTooLarge) && !strict {
 				skipped++
 				continue
 			}
@@ -441,6 +446,9 @@ func (s *session) fetchMessages(name string, validity uint32, uids []imap.UID, b
 			fromRaw, _ := rawParts(raw) // a truncated read still names its early parts
 			parts = withHeaders(parts, fromRaw)
 		}
+		if parts, err = s.fillHeaders(b.UID, b.BodyStructure, parts); err != nil {
+			return nil, err
+		}
 		m, err := s.buildMessage(name, validity, fetched{uid: b.UID, flags: b.Flags, date: b.InternalDate, raw: raw}, parts, bodyCap > 0)
 		if err != nil {
 			continue // an unparseable message is skipped, not fatal
@@ -448,6 +456,47 @@ func (s *session) fetchMessages(name string, validity uint32, uids []imap.UID, b
 		out = append(out, m)
 	}
 	return out, nil
+}
+
+// fillHeaders reads, with BODY.PEEK[<part>.MIME], the headers of the parts of
+// a multipart/mixed message whose attachment status the basic structure
+// leaves open: text/plain or text/html parts with no name and no header read
+// yet (a search reads none; a bounded read may stop before a part). Their
+// Content-Disposition decides whether they are attachments.
+func (s *session) fillHeaders(uid imap.UID, bs imap.BodyStructure, parts []mimePart) ([]mimePart, error) {
+	mp, ok := bs.(*imap.BodyStructureMultiPart)
+	if !ok || !strings.EqualFold(mp.Subtype, "mixed") {
+		return parts, nil
+	}
+	var secs []*imap.FetchItemBodySection
+	for _, p := range parts {
+		if !p.known && p.filename == "" && (p.mediaType == "text/plain" || p.mediaType == "text/html") {
+			secs = append(secs, &imap.FetchItemBodySection{Part: p.path, Specifier: imap.PartSpecifierMIME, Peek: true})
+		}
+	}
+	if len(secs) == 0 {
+		return parts, nil
+	}
+	var set imap.UIDSet
+	set.AddNum(uid)
+	got, err := s.c.Fetch(set, &imap.FetchOptions{UID: true, BodySection: secs}).Collect()
+	if err != nil {
+		return nil, s.err(err)
+	}
+	var hdrs []mimePart
+	for _, b := range got {
+		for _, sec := range b.BodySection {
+			hdrs = append(hdrs, partFromHeader(readMIMEHeader(sec.Bytes), sec.Section.Part, nil))
+		}
+	}
+	return withHeaders(parts, hdrs), nil
+}
+
+// readMIMEHeader parses a BODY[<part>.MIME] response; a damaged header gives
+// what was read before the damage.
+func readMIMEHeader(b []byte) textproto.MIMEHeader {
+	h, _ := textproto.NewReader(bufio.NewReader(bytes.NewReader(b))).ReadMIMEHeader()
+	return h
 }
 
 // isStructureErr reports a failure to parse a BODY or BODYSTRUCTURE response.
@@ -624,7 +673,7 @@ func (p *Provider) GetMessage(ctx context.Context, id string) (provider.Message,
 	if sd.UIDValidity != validity {
 		return provider.Message{}, fmt.Errorf("%w: message %s (the mailbox was renumbered)", provider.ErrNotFound, id)
 	}
-	msgs, err := s.fetchMessages(name, validity, []imap.UID{uid}, messageFetchCap)
+	msgs, err := s.fetchMessages(name, validity, []imap.UID{uid}, messageFetchCap, true)
 	if err != nil {
 		return provider.Message{}, err
 	}
@@ -674,7 +723,7 @@ func (p *Provider) GetThread(ctx context.Context, id string) (provider.Thread, e
 		if room := maxThread - len(msgs); len(uids) > room {
 			uids = uids[:room]
 		}
-		got, err := s.fetchMessages(name, sd.UIDValidity, uids, threadFetchCap)
+		got, err := s.fetchMessages(name, sd.UIDValidity, uids, threadFetchCap, false)
 		if err != nil {
 			return provider.Thread{}, err
 		}
@@ -767,9 +816,7 @@ func (p *Provider) OpenAttachment(ctx context.Context, messageID, attachmentID s
 		}
 		for _, sec := range got[0].BodySection {
 			if sec.Section.Specifier == imap.PartSpecifierMIME {
-				if h, err := textproto.NewReader(bufio.NewReader(bytes.NewReader(sec.Bytes))).ReadMIMEHeader(); err == nil || len(h) > 0 {
-					*sp = withHeaders([]mimePart{*sp}, []mimePart{partFromHeader(h, sp.path, nil)})[0]
-				}
+				*sp = withHeaders([]mimePart{*sp}, []mimePart{partFromHeader(readMIMEHeader(sec.Bytes), sp.path, nil)})[0]
 			} else {
 				body = sec.Bytes
 			}

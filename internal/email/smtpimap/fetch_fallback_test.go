@@ -237,6 +237,12 @@ func bridgeFixture(t *testing.T) (*fixture, *bridgeProxy, *Provider, string) {
 // its message id.
 func appendPlain(t *testing.T, f *fixture, raw []byte) string {
 	t.Helper()
+	return appendPlainIn(t, f, "INBOX", raw)
+}
+
+// appendPlainIn is appendPlain for any mailbox.
+func appendPlainIn(t *testing.T, f *fixture, box string, raw []byte) string {
+	t.Helper()
 	conn, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(f.imapPort)))
 	if err != nil {
 		t.Fatal(err)
@@ -246,7 +252,7 @@ func appendPlain(t *testing.T, f *fixture, raw []byte) string {
 	if err := c.Login(testUser, testPass).Wait(); err != nil {
 		t.Fatal(err)
 	}
-	cmd := c.Append("INBOX", int64(len(raw)), &imap.AppendOptions{Time: time.Now()})
+	cmd := c.Append(box, int64(len(raw)), &imap.AppendOptions{Time: time.Now()})
 	if _, err := cmd.Write(raw); err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +263,7 @@ func appendPlain(t *testing.T, f *fixture, raw []byte) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return messageID("INBOX", data.UIDValidity, data.UID)
+	return messageID(box, data.UIDValidity, data.UID)
 }
 
 // proxyFetchErr fetches the body structure through the proxy with a plain
@@ -497,5 +503,98 @@ func TestSearchFallsBackOnlyForTheBrokenMessage(t *testing.T) {
 	}
 	if n := strings.Count(bp.commands(), "BODY.PEEK[]<0."); n != 1 {
 		t.Errorf("whole-message reads = %d, want 1 (the broken message only):\n%s", n, bp.commands())
+	}
+}
+
+// captureLog sends the standard logger to a buffer for the test.
+func captureLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var logs bytes.Buffer
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	return &logs
+}
+
+func TestSearchLimitOneSkipsOversizedFallback(t *testing.T) {
+	_, _, p, id := bridgeFixture(t)
+	old := rawFallbackCap
+	rawFallbackCap = 100
+	t.Cleanup(func() { rawFallbackCap = old })
+	logs := captureLog(t)
+	for _, q := range []provider.Query{{Limit: 1}, {}} {
+		res, err := p.Search(ctx, q)
+		if err != nil || len(res.Messages) != 0 {
+			t.Fatalf("search %+v = %+v, %v; want no error and the oversized message skipped", q, res, err)
+		}
+	}
+	if !strings.Contains(logs.String(), "1 of 1 messages skipped") {
+		t.Errorf("log = %q", logs.String())
+	}
+	// A single-message read still reports the limit.
+	if _, err := p.GetMessage(ctx, id); !errors.Is(err, provider.ErrTooLarge) {
+		t.Errorf("GetMessage err = %v, want ErrTooLarge", err)
+	}
+}
+
+func TestGetThreadSkipsSingleOversizedMessageFromOneMailbox(t *testing.T) {
+	f, _, p, _ := bridgeFixture(t) // INBOX: <bridge@qa.test>, broken structure, over the cap below
+	reply := []byte("From: " + testUser + "\r\nTo: a@qa.test\r\nSubject: Re: bridge\r\nMessage-ID: <reply@qa.test>\r\n" +
+		"References: <bridge@qa.test>\r\nIn-Reply-To: <bridge@qa.test>\r\n\r\nthanks\r\n")
+	sent := appendPlainIn(t, f, "Sent", reply)
+	old := rawFallbackCap
+	rawFallbackCap = int64(len(reply) + 50)
+	t.Cleanup(func() { rawFallbackCap = old })
+	logs := captureLog(t)
+	th, err := p.GetThread(ctx, b64.EncodeToString([]byte("<bridge@qa.test>")))
+	if err != nil || len(th.Messages) != 1 || th.Messages[0].ID != sent || strings.TrimSpace(th.Messages[0].BodyText) != "thanks" {
+		t.Fatalf("thread = %+v, %v; want the Sent reply only", th, err)
+	}
+	if !strings.Contains(logs.String(), "1 of 1 messages skipped") {
+		t.Errorf("log = %q", logs.String())
+	}
+}
+
+// dispositionOnly is a multipart/mixed message whose one attachment is a
+// text/plain part named only in Content-Disposition.
+const dispositionOnly = "From: a@qa.test\r\nTo: " + testUser + "\r\nSubject: disp only\r\nMessage-ID: <disponly@qa.test>\r\nMIME-Version: 1.0\r\n" +
+	"Content-Type: multipart/mixed; boundary=m\r\n\r\n" +
+	"--m\r\nContent-Type: text/plain\r\n\r\nbody\r\n" +
+	"--m\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=\"notes.txt\"\r\n\r\nnote\r\n--m--\r\n"
+
+func TestSearchSeesDispositionOnlyAttachment(t *testing.T) {
+	f := newFixture(t)
+	p := f.provider()
+	id, _ := f.appendRaw("INBOX", []byte(dispositionOnly), nil, time.Now())
+	seedPlain(f, "INBOX", "plain one", time.Now())
+	res, err := p.Search(ctx, provider.Query{HasAttachment: true})
+	if err != nil || len(res.Messages) != 1 || res.Messages[0].ID != id || !res.Messages[0].HasAttachments {
+		t.Fatalf("has-attachment search = %+v, %v", res, err)
+	}
+}
+
+func TestTruncatedReadKeepsCutPartHeaders(t *testing.T) {
+	big := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("z", threadFetchCap)))
+	raw := "From: a@qa.test\r\nTo: " + testUser + "\r\nSubject: cut\r\nMessage-ID: <cut@qa.test>\r\nMIME-Version: 1.0\r\n" +
+		"Content-Type: multipart/mixed; boundary=m\r\n\r\n" +
+		"--m\r\nContent-Type: text/plain\r\n\r\nbody\r\n" +
+		"--m\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"big.bin\"\r\nContent-Transfer-Encoding: base64\r\n\r\n" + big + "\r\n" +
+		"--m\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=\"notes.txt\"\r\n\r\nnote\r\n--m--\r\n"
+	// rawParts keeps the header of the part the cut falls in.
+	parts, err := rawParts([]byte(raw[:len(raw)/2]))
+	if err == nil || len(parts) != 2 || parts[1].filename != "big.bin" || parts[1].disposition != "attachment" {
+		t.Fatalf("truncated rawParts = %+v, %v", parts, err)
+	}
+	// GetThread reads 256 KiB: the cut is inside big.bin, and notes.txt
+	// comes after it.
+	f := newFixture(t)
+	p := f.provider()
+	f.appendRaw("INBOX", []byte(raw), nil, time.Now())
+	th, err := p.GetThread(ctx, b64.EncodeToString([]byte("<cut@qa.test>")))
+	if err != nil || len(th.Messages) != 1 {
+		t.Fatalf("thread = %+v, %v", th, err)
+	}
+	atts := th.Messages[0].Attachments
+	if len(atts) != 2 || atts[0].ID != "2" || atts[0].Filename != "big.bin" || atts[1].ID != "3" || atts[1].Filename != "notes.txt" {
+		t.Errorf("attachments = %+v", atts)
 	}
 }

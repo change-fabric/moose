@@ -126,6 +126,9 @@ type mimePart struct {
 	encoding    string
 	size        int64
 	body        []byte
+	// known is set once the part's MIME header (its disposition) was read:
+	// from an extended structure, the raw message or a .MIME fetch.
+	known bool
 }
 
 // structureParts lists the leaf parts of a body structure, basic or extended.
@@ -141,7 +144,7 @@ func structureParts(bs imap.BodyStructure) []mimePart {
 		}
 		mp := mimePart{
 			path: append([]int(nil), path...), mediaType: sp.MediaType(), filename: sp.Filename(),
-			encoding: strings.ToLower(sp.Encoding), size: decodedSize(sp),
+			encoding: strings.ToLower(sp.Encoding), size: decodedSize(sp), known: sp.Extended != nil,
 		}
 		if d := sp.Disposition(); d != nil {
 			mp.disposition = strings.ToLower(d.Value)
@@ -184,12 +187,14 @@ func rawParts(raw []byte) ([]mimePart, error) {
 				if err != nil {
 					return err
 				}
-				b, err := io.ReadAll(p)
-				if err != nil {
-					return err
-				}
+				// A read cut short inside this part still keeps its
+				// header and what came of its body, then stops.
+				b, readErr := io.ReadAll(p)
 				if err := walk(p.Header, b, append(append([]int(nil), path...), i)); err != nil {
 					return err
+				}
+				if readErr != nil {
+					return readErr
 				}
 			}
 		}
@@ -218,7 +223,7 @@ func partFromHeader(h textproto.MIMEHeader, path []int, body []byte) mimePart {
 	if enc == "" {
 		enc = "7bit"
 	}
-	mp := mimePart{path: path, mediaType: mt, filename: decodeHeader(name), disposition: strings.ToLower(disp), encoding: enc, body: body}
+	mp := mimePart{path: path, mediaType: mt, filename: decodeHeader(name), disposition: strings.ToLower(disp), encoding: enc, body: body, known: true}
 	if body != nil {
 		n, _ := io.Copy(io.Discard, decodePart(enc, body))
 		mp.size = n
@@ -231,7 +236,7 @@ func partFromHeader(h textproto.MIMEHeader, path []int, body []byte) mimePart {
 func withHeaders(parts, fromRaw []mimePart) []mimePart {
 	for i := range parts {
 		if r := findPart(fromRaw, parts[i].path); r != nil {
-			parts[i].disposition = r.disposition
+			parts[i].disposition, parts[i].known = r.disposition, true
 			if r.filename != "" {
 				parts[i].filename = r.filename
 			}
