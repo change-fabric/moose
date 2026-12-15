@@ -63,12 +63,15 @@ func allowedAttr(tag, attr string) bool { return globalAttrs[attr] || tagAttrs[t
 
 var cssEscape = regexp.MustCompile(`\\([0-9a-fA-F]{1,6}[ \t\r\n\f]?|[^\n])`)
 var styleContent = regexp.MustCompile(`(^|[;{}])content:`)
+// styleMarkerString is a list marker given as a string (list-style-type:"x"),
+// which shows text the preview does not.
+var styleMarkerString = regexp.MustCompile(`list-style[a-z-]*:[^;}]*["']`)
 var cssComment = regexp.MustCompile(`(?s)/\*.*?(\*/|$)`)
 
 // styleBanned are the CSS substrings that load something or run code. They are
 // matched after CSS escapes are decoded, comments and whitespace are removed
 // and case is folded.
-var styleBanned = []string{"url(", "expression", "@import", "behavior", "-moz-binding", "image-set(", "src(", "javascript:", "</"}
+var styleBanned = []string{"url(", "expression", "@import", "behavior", "-moz-binding", "image-set(", "src(", "javascript:", "</", "@counter-style"}
 
 func styleOffence(css string) string {
 	if len(css) > maxStyle {
@@ -116,6 +119,9 @@ func styleOffenceMode(css string, stripComments bool) string {
 	// Generated content (p::after{content:"..."}) adds text no preview can show.
 	if styleContent.MatchString(flat) {
 		return `a style uses "content:"`
+	}
+	if styleMarkerString.MatchString(flat) {
+		return `a style uses a string as a list marker`
 	}
 	return ""
 }

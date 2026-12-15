@@ -180,7 +180,7 @@ func TestExtractedTextShowsContentAStylesheetCanUnhide(t *testing.T) {
 }
 
 func TestStyleContentRefusedButContentSizingKept(t *testing.T) {
-	for _, ok := range []string{`<div style="align-content:center;width:max-content">x</div>`, `<style>td{min-width:fit-content}</style><p>x</p>`} {
+	for _, ok := range []string{`<div style="align-content:center;width:max-content">x</div>`, `<style>td{min-width:fit-content}</style><p>x</p>`, `<ul style="list-style:none"><li style="list-style-type:disc">x</li></ul>`} {
 		if err := mailmsg.CheckHTML(ok, nil); err != nil {
 			t.Errorf("%q refused: %v", ok, err)
 		}
