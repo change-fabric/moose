@@ -86,13 +86,36 @@ test.describe("accounts", () => {
     await expect(page.getByRole("region", { name: "dana@gmail.example details" }).getByRole("radio", { checked: true })).toBeFocused();
   });
 
+  test("picker step: Google opens a step with focus on its title, the disclosure toggles from the keyboard, Back returns to the list", async ({ page }) => {
+    await openAccounts(page);
+    await page.getByRole("button", { name: "Connect", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    await page.getByRole("dialog").getByRole("button", { name: /Google(?! calendar)/ }).focus();
+    await page.keyboard.press("Enter");
+    expect(await focused(page)).toMatch(/Connect Google/);
+    const seen = await tabUntil(page, /^button:Continue/);
+    inOrder(seen, /Full address check/, /^button:Back/, /^button:Continue/);
+    const more = page.getByRole("dialog").locator("details");
+    await expect(more).not.toHaveAttribute("open", "");
+    await page.getByRole("dialog").getByText("Full address check and what to expect").focus();
+    await page.keyboard.press("Enter");
+    await expect(more).toHaveAttribute("open", "");
+    await page.getByRole("dialog").getByRole("button", { name: "Back" }).click();
+    await expect(page.getByRole("heading", { name: "Connect an account" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    expect(await focused(page)).toBe("button:Connect");
+  });
+
   test("picker: focus goes to the dialog title, then the providers in order, then Close, and Escape returns to Connect", async ({ page }) => {
     await openAccounts(page);
     await page.getByRole("button", { name: "Connect", exact: true }).focus();
     await page.keyboard.press("Enter");
     expect(await focused(page)).toMatch(/Connect an account/);
     const seen = await tabUntil(page, /^button:Close/);
-    inOrder(seen, /Google/, /Microsoft/, /Proton/, /^button:Close/);
+    // Active providers come first, so Google leads and the coming-soon rows stay in the tab order.
+    inOrder(seen, /Google/, /^button:Close/);
+    expect(seen.join("|")).toMatch(/Microsoft/);
+    expect(seen.join("|")).toMatch(/Proton/);
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog", { name: "Connect an account" })).toBeHidden();
     expect(await focused(page)).toBe("button:Connect");

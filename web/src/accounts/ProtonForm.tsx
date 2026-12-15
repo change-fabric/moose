@@ -1,6 +1,7 @@
 import { useId, useRef, useState, type FormEvent } from "react";
 import type { CatalogEntry } from "./types";
 import { WarningIcon } from "./icons";
+import { Disclosure } from "./Disclosure";
 
 export const PROTON_ACTION = "/connect/proton/connect";
 
@@ -138,7 +139,11 @@ export function ProtonForm({ entry, csrf, onBack }: { entry: CatalogEntry; csrf:
 
   return (
     <form ref={form} method="post" action={PROTON_ACTION} noValidate onSubmit={onSubmit} className="smtpimap-form">
-      <p className="muted">{entry.help}</p>
+      <p>Enter the Bridge username and password from Proton Mail Bridge.</p>
+      <Disclosure label="What to expect">
+        {entry.help && <p>{entry.help}</p>}
+        <p>The Bridge password is the one Bridge generates for mail apps, not your Proton password. It is kept sealed and never shown again.</p>
+      </Disclosure>
       {bad.length > 0 && (
         <p role="alert" className="field-error">
           <WarningIcon /> {bad.length === 1 ? "One field needs attention." : `${bad.length} fields need attention.`}
@@ -150,7 +155,7 @@ export function ProtonForm({ entry, csrf, onBack }: { entry: CatalogEntry; csrf:
         </p>
       )}
       {input("username", "text", "Your Proton address, as Bridge shows it for this account.")}
-      {input("password", "password", "The password Bridge generates for mail apps, not your Proton password. It is kept sealed and never shown again.")}
+      {input("password", "password", "Use the Bridge password, not your Proton password.")}
       <div className="picker-actions">
         <button type="button" className="btn" onClick={onBack}>
           Back

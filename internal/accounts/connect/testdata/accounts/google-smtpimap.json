@@ -555,19 +555,6 @@
       ]
     },
     {
-      "availability": "coming_soon",
-      "capabilities": {
-        "calendar": false,
-        "read": false,
-        "send": "unsupported"
-      },
-      "help": "Microsoft is coming soon.",
-      "id": "microsoft",
-      "label": "Microsoft",
-      "mark": "microsoft-mssymbol.svg",
-      "states": []
-    },
-    {
       "availability": "active",
       "capabilities": {
         "calendar": false,
@@ -587,6 +574,19 @@
           "title": "Reconnect this mailbox"
         }
       ]
+    },
+    {
+      "availability": "coming_soon",
+      "capabilities": {
+        "calendar": false,
+        "read": false,
+        "send": "unsupported"
+      },
+      "help": "Microsoft is coming soon.",
+      "id": "microsoft",
+      "label": "Microsoft",
+      "mark": "microsoft-mssymbol.svg",
+      "states": []
     },
     {
       "availability": "coming_soon",

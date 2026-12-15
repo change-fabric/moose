@@ -55,6 +55,17 @@ describe("Proton connect form", () => {
     expect(screen.queryByRole("dialog", { name: "Connect Proton Mail" })).toBeNull();
   });
 
+  it("keeps one sentence and one-line hints visible and the long Bridge guidance behind a closed disclosure", async () => {
+    const { dialog } = await openForm();
+    expect(within(dialog).getByText("Enter the Bridge username and password from Proton Mail Bridge.")).toBeTruthy();
+    expect(within(dialog).getByText("Use the Bridge password, not your Proton password.")).toBeTruthy();
+    const more = dialog.querySelector("details") as HTMLDetailsElement;
+    expect(more.open).toBe(false);
+    expect(more.querySelector("summary")?.textContent).toBe("What to expect");
+    expect(more.textContent).toContain("Proton Mail through Proton Mail Bridge.");
+    expect(more.textContent).toContain("never shown again");
+  });
+
   it("has only the Bridge username and password, with no server, port or security field", async () => {
     const { dialog } = await openForm();
     const names = Array.from(dialog.querySelectorAll("input")).map((i) => i.getAttribute("name"));

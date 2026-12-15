@@ -37,6 +37,7 @@ describe("microsoft enabled", () => {
     const dialog = screen.getByRole("dialog");
     const ms = within(dialog).getByRole("button", { name: /Microsoft/ });
     expect(ms.getAttribute("aria-disabled")).toBeNull();
+    fireEvent.click(ms);
     expect(within(dialog).getByText(/Your organization needs to approve moose\./)).toBeTruthy();
     expect(within(dialog).getByText(/Work or school account\./)).toBeTruthy();
     expect(within(dialog).getByText(/Personal account\./)).toBeTruthy();

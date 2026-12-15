@@ -87,9 +87,13 @@ for (const [name, width] of [["desktop", WIDE], ["phone", NARROW]] as const) {
       await expect(proton).toHaveAttribute("aria-disabled", "true");
       await expect(proton).toContainText("Coming soon");
       const microsoft = dialog.getByRole("button", { name: /Microsoft/ });
+      // The list is short: no disclaimer paragraph sits under any row.
+      await expect(dialog.locator(".providers p")).toHaveCount(0);
+      await expect(dialog.getByText(/Unverified app|403|Bridge/)).toHaveCount(0);
+      const labels = await dialog.locator(".provider-sub").allTextContents();
+      expect([...labels].sort((a, b) => Number(a === "Coming soon") - Number(b === "Coming soon"))).toEqual(labels);
       if (stack.microsoft) {
         await expect(microsoft).not.toHaveAttribute("aria-disabled", "true");
-        await expect(dialog.getByText(/work or school/i).first()).toBeVisible();
       } else {
         await expect(microsoft).toHaveAttribute("aria-disabled", "true");
         await expect(microsoft).toContainText("Coming soon");
@@ -353,6 +357,7 @@ test.describe("accounts: disconnect and reconnect", () => {
     expect((await page.request.post(`/__fixture/oauth/next?${q}`)).ok()).toBe(true);
     await page.getByRole("button", { name: "Connect", exact: true }).click();
     await page.getByRole("dialog", { name: "Connect an account" }).getByRole("button", { name: /Google(?! calendar)/ }).click();
+    await page.getByRole("dialog", { name: "Connect Google" }).getByRole("button", { name: "Continue" }).click();
     await expect(page.locator('[data-account="acct-custom"]')).toHaveCount(1);
     const after = (await list(page)).find((a) => a.id === "acct-custom")!;
     expect(after.nickname).toBe(before.nickname);

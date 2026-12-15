@@ -219,6 +219,21 @@ func (r *Registry) Catalog() []Entry {
 			Help:         a.Help(), States: []State{},
 		})
 	}
+	return activeFirst(out)
+}
+
+// activeFirst is a stable partition: active providers, then coming-soon ones,
+// each group keeping its order, so every client lists what can be connected
+// before what cannot.
+func activeFirst(in []Entry) []Entry {
+	out := make([]Entry, 0, len(in))
+	for _, want := range []Availability{Active, ComingSoon} {
+		for _, e := range in {
+			if e.Availability == want {
+				out = append(out, e)
+			}
+		}
+	}
 	return out
 }
 

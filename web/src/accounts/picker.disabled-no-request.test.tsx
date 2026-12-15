@@ -22,8 +22,11 @@ describe("provider picker", () => {
     const names = Array.from(dialog.querySelectorAll(".provider-name")).map((e) => e.textContent);
     expect(names).toEqual(fix.catalog.map((e) => e.label));
     expect(names).toEqual(
-      activeSet() === "google,smtpimap" ? ["Google", "Microsoft", "Other mail (SMTP and IMAP)", "Proton Mail"] : ["Google", "Microsoft", "Proton Mail"],
+      activeSet() === "google,smtpimap" ? ["Google", "Other mail (SMTP and IMAP)", "Microsoft", "Proton Mail"] : ["Google", "Microsoft", "Proton Mail"],
     );
+    // Active providers come first, coming-soon ones last, in the catalog's order.
+    const flags = fix.catalog.map((e) => e.availability === "active");
+    expect(flags).toEqual([...flags].sort((a, b) => Number(b) - Number(a)));
     // Tab order: the providers, then Close.
     const stops = Array.from(dialog.querySelectorAll<HTMLElement>("button, a[href]")).map((b) => b.textContent);
     expect(stops[stops.length - 1]).toBe("Close");
@@ -48,17 +51,52 @@ describe("provider picker", () => {
     expect(api.fetch.mock.calls.length).toBe(before);
     expect(submit).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
+    expect(within(dialog).getByRole("heading", { name: "Connect an account" })).toBeTruthy();
     document.removeEventListener("submit", submit);
   });
 
-  it("posts an active provider as a top-level form with the CSRF token", async () => {
+  it("keeps the list to a logo, a name and one short subtitle, with no disclaimer text", async () => {
     const { dialog } = await openPicker();
-    const google = within(dialog).getByRole("button", { name: /Google/ });
-    const form = google.closest("form") as HTMLFormElement;
+    for (const li of Array.from(dialog.querySelectorAll(".providers li"))) {
+      expect(li.querySelectorAll("p").length).toBe(0);
+      expect(li.querySelector(".provider-sub")?.textContent ?? "").toMatch(/^(Mail and calendar|Mail|Coming soon)$/);
+    }
+    expect(dialog.textContent ?? "").not.toMatch(/Unverified app|403|Bridge|click Advanced/i);
+  });
+
+  it("opens a short step for an active provider and posts only from Continue", async () => {
+    const { dialog } = await openPicker();
+    expect(dialog.querySelector("form")).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: /Google/ }));
+    expect(document.activeElement).toBe(within(dialog).getByRole("heading", { name: "Connect Google" }));
+    const form = dialog.querySelector("form") as HTMLFormElement;
     expect(form.method).toBe("post");
     expect(form.getAttribute("action")).toBe("/connect/google/start");
     expect((form.elements.namedItem("csrf") as HTMLInputElement).value).toBe(fix.csrf);
-    expect(google.textContent).toContain("Mail and calendar");
+    expect(within(dialog).getByRole("button", { name: "Continue" }).getAttribute("type")).toBe("submit");
+    expect(within(dialog).getByText("You will go to Google to approve access, then come back here.")).toBeTruthy();
+  });
+
+  it("Back returns to the list with focus on the heading", async () => {
+    const { dialog } = await openPicker();
+    fireEvent.click(within(dialog).getByRole("button", { name: /Google/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Back" }));
+    expect(within(dialog).getByRole("heading", { name: "Connect an account" })).toBe(document.activeElement);
+    expect(within(dialog).getByRole("button", { name: /Google/ })).toBeTruthy();
+  });
+
+  it("closes the sheet on Escape from a step and returns focus to Connect", async () => {
+    const { connect, dialog } = await openPicker();
+    fireEvent.click(within(dialog).getByRole("button", { name: /Google/ }));
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(connect);
+  });
+
+  it("gives a coming-soon row its words as accessible text, not only dimming", async () => {
+    const { dialog } = await openPicker();
+    const proton = within(dialog).getByRole("button", { name: /Proton Mail.*Coming soon/ });
+    expect(proton.getAttribute("aria-disabled")).toBe("true");
   });
 
   it("follows the catalog for Microsoft and never for Proton", async () => {
@@ -66,10 +104,15 @@ describe("provider picker", () => {
     const ms = within(dialog).getByRole("button", { name: /Microsoft/ });
     if (activeSet() === "google,microsoft") {
       expect(ms.getAttribute("aria-disabled")).toBeNull();
-      expect(ms.closest("form")?.getAttribute("action")).toBe("/connect/microsoft/start");
+      fireEvent.click(ms);
+      expect(dialog.querySelector("form")?.getAttribute("action")).toBe("/connect/microsoft/start");
     } else {
       expect(ms.getAttribute("aria-disabled")).toBe("true");
     }
+  });
+
+  it("shows Proton as a text-only coming-soon row", async () => {
+    const { dialog } = await openPicker();
     const proton = within(dialog).getByRole("button", { name: /Proton Mail/ });
     expect(proton.getAttribute("aria-disabled")).toBe("true");
     expect(proton.closest("form")).toBeNull();
@@ -94,11 +137,38 @@ describe("provider picker", () => {
     expect(document.activeElement).toBe(connect);
   });
 
-  it("names this page's own address beside the unverified-app step, for the owner to compare", async () => {
+  it("keeps the unverified-app address check visible in the step, with the full text and this page's address", async () => {
     const { dialog } = await openPicker();
-    const step = within(dialog).getByText(/Unverified app warning/).closest("p") as HTMLElement;
-    expect(step.textContent).toContain(`This page's address: ${window.location.host}`);
+    fireEvent.click(within(dialog).getByRole("button", { name: /Google/ }));
+    const line = within(dialog).getByText(/If Google says the app is unverified/).closest("p") as HTMLElement;
+    expect(line.closest("details")).toBeNull();
+    expect(line.textContent).toContain(`This page's address: ${window.location.host}`);
     expect(window.location.host).not.toBe("");
+    const more = dialog.querySelector("details") as HTMLDetailsElement;
+    expect(more.open).toBe(false);
+    expect(within(more).getByText(/Unverified app warning\./)).toBeTruthy();
+    expect(within(more).getByText(/note the address of this page/)).toBeTruthy();
+    expect(more.querySelector("summary")?.textContent).toBe("Full address check and what to expect");
+  });
+
+  it("never shows the Google 403 guidance in a step", async () => {
+    const withCal = JSON.parse(JSON.stringify(fix)) as typeof fix;
+    withCal.catalog.splice(1, 0, {
+      id: "google_calendar",
+      label: "Google calendar only",
+      availability: "active",
+      mark: "",
+      capabilities: { read: false, send: "unsupported", calendar: true },
+      help: "",
+      states: [
+        { id: "unverified_app", kind: "auth", title: "Unverified app warning", help: "Check." },
+        { id: "google_403", kind: "auth", title: "Google shows a 403 access denied page", help: "Owner checks consent." },
+      ],
+    } as never);
+    await renderAccounts(withCal);
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /Google calendar only/ }));
+    expect(screen.getByRole("dialog").textContent).not.toMatch(/403|access denied/i);
   });
 
   it("an empty mark still renders the placeholder tile", () => {
