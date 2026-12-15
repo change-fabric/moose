@@ -6,6 +6,7 @@ region               = "us-east-1"
 # for production and moose.staging.<your domain> for staging or QA (see qa.tfvars.example).
 domain_name          = "moose.example.com"
 route53_zone_id      = "REPLACE-with-the-zone-id-for-your-domain"
+# external_dns       = true # DNS outside Route53: remove route53_zone_id (docs/email-tenant.md, "External DNS")
 owner                = "REPLACE-with-the-owner-id"
 github_repository_id = "REPLACE" # gh api repos/<owner>/<repo> --jq .id
 budget_emails        = ["you@example.com"]

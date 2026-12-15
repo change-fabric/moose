@@ -1,7 +1,8 @@
 # Exactly one of each ingress resource: one HTTP API, its $default stage, one
 # ACM certificate with DNS validation, one custom domain, one Route53 alias and
 # one API mapping. The lambda-service module creates none of these. DNS is
-# aws_route53_record only; the zone is looked up by id and never managed.
+# aws_route53_record only; the zone is looked up by id and never managed. With
+# external_dns no record is written and the outputs name the two to add by hand.
 
 resource "aws_apigatewayv2_api" "this" {
   name          = local.email_name
@@ -40,7 +41,7 @@ resource "aws_route53_record" "validation" {
       name   = o.resource_record_name
       type   = o.resource_record_type
       record = o.resource_record_value
-    }
+    } if !var.external_dns
   }
 
   zone_id         = var.route53_zone_id
@@ -51,9 +52,11 @@ resource "aws_route53_record" "validation" {
   allow_overwrite = false
 }
 
+# With external_dns there is no record to name, so this only waits for ACM to
+# find the one added by hand and issue the certificate.
 resource "aws_acm_certificate_validation" "this" {
   certificate_arn         = aws_acm_certificate.this.arn
-  validation_record_fqdns = [for r in aws_route53_record.validation : r.fqdn]
+  validation_record_fqdns = var.external_dns ? null : [for r in aws_route53_record.validation : r.fqdn]
 }
 
 resource "aws_apigatewayv2_domain_name" "this" {
@@ -67,7 +70,7 @@ resource "aws_apigatewayv2_domain_name" "this" {
 }
 
 resource "aws_route53_record" "alias" {
-  for_each = toset(["A", "AAAA"])
+  for_each = var.external_dns ? toset([]) : toset(["A", "AAAA"])
 
   zone_id = var.route53_zone_id
   name    = var.domain_name
