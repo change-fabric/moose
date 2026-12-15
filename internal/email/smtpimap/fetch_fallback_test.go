@@ -2,11 +2,15 @@ package smtpimap
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/tls"
 	"encoding/base64"
 	"errors"
 	"io"
+	"log"
 	"net"
+	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -109,6 +113,10 @@ const bridgeStructure = `(` +
 type bridgeProxy struct {
 	port    int
 	rewrite atomic.Bool
+	// onlyUID limits the rewrite to the FETCH line of one UID (0: all).
+	onlyUID atomic.Uint32
+	// lieSize reports every RFC822.SIZE as 10 bytes.
+	lieSize atomic.Bool
 	mu      sync.Mutex
 	cmds    strings.Builder
 }
@@ -158,8 +166,14 @@ func (bp *bridgeProxy) serve(c net.Conn, backend int) {
 	for {
 		line, err := r.ReadString('\n')
 		if line != "" {
-			if bp.rewrite.Load() && strings.HasPrefix(line, "* ") && strings.Contains(line, " FETCH (") {
-				line = replaceStructure(line)
+			if strings.HasPrefix(line, "* ") && strings.Contains(line, " FETCH (") {
+				uid := bp.onlyUID.Load()
+				if bp.rewrite.Load() && (uid == 0 || strings.Contains(line, "UID "+strconv.Itoa(int(uid))+" ")) {
+					line = replaceStructure(line)
+				}
+				if bp.lieSize.Load() {
+					line = sizeRe.ReplaceAllString(line, "RFC822.SIZE 10")
+				}
 			}
 			if _, werr := io.WriteString(c, line); werr != nil {
 				return
@@ -170,6 +184,8 @@ func (bp *bridgeProxy) serve(c net.Conn, backend int) {
 		}
 	}
 }
+
+var sizeRe = regexp.MustCompile(`RFC822\.SIZE \d+`)
 
 // replaceStructure swaps the parenthesised BODY or BODYSTRUCTURE value in a
 // FETCH line for bridgeStructure.
@@ -207,6 +223,20 @@ func bridgeFixture(t *testing.T) (*fixture, *bridgeProxy, *Provider, string) {
 	t.Helper()
 	f := newFixture(t, func(o *fixtureOpts) { o.imapPlain = true })
 	bp := newBridgeProxy(t, f)
+	id := appendPlain(t, f, mixedAltPNG("bridge"))
+	cfg := f.config()
+	cfg.IMAPPort = bp.port
+	p, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f, bp, p, id
+}
+
+// appendPlain stores raw in INBOX of a cleartext fixture, unread, and returns
+// its message id.
+func appendPlain(t *testing.T, f *fixture, raw []byte) string {
+	t.Helper()
 	conn, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(f.imapPort)))
 	if err != nil {
 		t.Fatal(err)
@@ -216,7 +246,6 @@ func bridgeFixture(t *testing.T) (*fixture, *bridgeProxy, *Provider, string) {
 	if err := c.Login(testUser, testPass).Wait(); err != nil {
 		t.Fatal(err)
 	}
-	raw := mixedAltPNG("bridge")
 	cmd := c.Append("INBOX", int64(len(raw)), &imap.AppendOptions{Time: time.Now()})
 	if _, err := cmd.Write(raw); err != nil {
 		t.Fatal(err)
@@ -228,13 +257,7 @@ func bridgeFixture(t *testing.T) (*fixture, *bridgeProxy, *Provider, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := f.config()
-	cfg.IMAPPort = bp.port
-	p, err := New(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return f, bp, p, messageID("INBOX", data.UIDValidity, data.UID)
+	return messageID("INBOX", data.UIDValidity, data.UID)
 }
 
 // proxyFetchErr fetches the body structure through the proxy with a plain
@@ -422,5 +445,57 @@ func TestBasicBodyStructureKeepsDispositionAndFilename(t *testing.T) {
 	}
 	if strings.Contains(f.imapWire.String(), "BODYSTRUCTURE") {
 		t.Error("provider asked for the extended BODYSTRUCTURE")
+	}
+}
+
+func TestFallbackBoundsReadWhenServerMisreportsSize(t *testing.T) {
+	_, bp, p, id := bridgeFixture(t)
+	old := rawFallbackCap
+	rawFallbackCap = 100
+	t.Cleanup(func() { rawFallbackCap = old })
+	bp.lieSize.Store(true) // RFC822.SIZE says 10; the message is far over 100
+	if _, err := p.GetMessage(ctx, id); !errors.Is(err, provider.ErrTooLarge) || !strings.Contains(err.Error(), "over the 100 byte limit") {
+		t.Fatalf("GetMessage err = %v, want ErrTooLarge", err)
+	}
+	if _, _, err := p.OpenAttachment(ctx, id, "2"); !errors.Is(err, provider.ErrTooLarge) {
+		t.Errorf("OpenAttachment err = %v, want ErrTooLarge", err)
+	}
+	if !strings.Contains(bp.commands(), "BODY.PEEK[]<0.101>") {
+		t.Errorf("whole-message read not bounded to cap+1:\n%s", bp.commands())
+	}
+}
+
+func TestSearchSkipsOversizedFallbackAndLogsCount(t *testing.T) {
+	f, _, p, small := bridgeFixture(t)
+	appendPlain(t, f, append(mixedAltPNG("big"), []byte(strings.Repeat("x", 400))...))
+	old := rawFallbackCap
+	rawFallbackCap = int64(len(mixedAltPNG("bridge")) + 50)
+	t.Cleanup(func() { rawFallbackCap = old })
+	var logs bytes.Buffer
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	res, err := p.Search(ctx, provider.Query{})
+	if err != nil || len(res.Messages) != 1 || res.Messages[0].ID != small {
+		t.Fatalf("search = %+v, %v", res, err)
+	}
+	if got := logs.String(); !strings.Contains(got, "1 of 2 messages skipped") || strings.Contains(got, "big") {
+		t.Errorf("log = %q, want a count and no content", got)
+	}
+}
+
+func TestSearchFallsBackOnlyForTheBrokenMessage(t *testing.T) {
+	f, bp, p, broken := bridgeFixture(t)
+	clean := appendPlain(t, f, mixedAltPNG("clean"))
+	_, _, uid, err := parseMessageID(broken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bp.onlyUID.Store(uint32(uid))
+	res, err := p.Search(ctx, provider.Query{})
+	if err != nil || len(res.Messages) != 2 || res.Messages[0].ID != clean || res.Messages[1].ID != broken || !res.Messages[1].HasAttachments {
+		t.Fatalf("search = %+v, %v", res, err)
+	}
+	if n := strings.Count(bp.commands(), "BODY.PEEK[]<0."); n != 1 {
+		t.Errorf("whole-message reads = %d, want 1 (the broken message only):\n%s", n, bp.commands())
 	}
 }

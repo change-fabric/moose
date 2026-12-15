@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/mail"
 	"net/textproto"
 	"sort"
@@ -395,7 +396,31 @@ func (s *session) fetchMessages(name string, validity uint32, uids []imap.UID, b
 		BodySection:   []*imap.FetchItemBodySection{section},
 	}).Collect()
 	if isStructureErr(err) {
-		return s.fetchRawMessages(name, validity, uids, bodyCap > 0)
+		if err := s.reconnect(name); err != nil {
+			return nil, err
+		}
+		if len(uids) == 1 {
+			return s.fetchRawMessage(name, validity, uids[0], bodyCap > 0)
+		}
+		// Retry one message at a time so only the one whose structure
+		// fails is read whole.
+		var out []provider.Message
+		skipped := 0
+		for _, u := range uids {
+			got, err := s.fetchMessages(name, validity, []imap.UID{u}, bodyCap)
+			if errors.Is(err, provider.ErrTooLarge) {
+				skipped++
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, got...)
+		}
+		if skipped > 0 {
+			log.Printf("smtpimap: %d of %d messages skipped: body structure unparseable and over the %d byte whole-message limit", skipped, len(uids), rawFallbackCap)
+		}
+		return out, nil
 	}
 	if err != nil {
 		return nil, s.err(err)
@@ -460,8 +485,14 @@ type fetched struct {
 }
 
 // fetchRaw reads one whole message with BODY.PEEK[] (never BODY[], so \Seen
-// is left alone) after checking its RFC822.SIZE against rawFallbackCap.
+// is left alone). It checks RFC822.SIZE against rawFallbackCap first, then
+// asks for at most rawFallbackCap+1 bytes and reads no more than that from the
+// literal, so a server that misreports the size cannot push more into memory.
 func (s *session) fetchRaw(uid imap.UID) (fetched, error) {
+	tooLarge := func(size string) error {
+		return fmt.Errorf("%w: message is %s bytes, over the %d byte limit for reading it whole (its body structure could not be parsed)",
+			provider.ErrTooLarge, size, rawFallbackCap)
+	}
 	var set imap.UIDSet
 	set.AddNum(uid)
 	info, err := s.c.Fetch(set, &imap.FetchOptions{UID: true, Flags: true, InternalDate: true, RFC822Size: true}).Collect()
@@ -472,48 +503,57 @@ func (s *session) fetchRaw(uid imap.UID) (fetched, error) {
 		return fetched{}, fmt.Errorf("%w: uid %d", provider.ErrNotFound, uid)
 	}
 	if info[0].RFC822Size > rawFallbackCap {
-		return fetched{}, fmt.Errorf("%w: message is %d bytes, over the %d byte limit for reading it whole (its body structure could not be parsed)",
-			provider.ErrTooLarge, info[0].RFC822Size, rawFallbackCap)
+		return fetched{}, tooLarge(fmt.Sprint(info[0].RFC822Size))
 	}
-	got, err := s.c.Fetch(set, &imap.FetchOptions{UID: true, BodySection: []*imap.FetchItemBodySection{{Peek: true}}}).Collect()
-	if err != nil {
+	limit := rawFallbackCap + 1
+	section := &imap.FetchItemBodySection{Peek: true, Partial: &imap.SectionPartial{Offset: 0, Size: limit}}
+	cmd := s.c.Fetch(set, &imap.FetchOptions{UID: true, BodySection: []*imap.FetchItemBodySection{section}})
+	var buf bytes.Buffer
+	found := false
+	for msg := cmd.Next(); msg != nil; msg = cmd.Next() {
+		for item := msg.Next(); item != nil; item = msg.Next() {
+			sec, ok := item.(imapclient.FetchItemDataBodySection)
+			if !ok || sec.Literal == nil || found {
+				continue
+			}
+			found = true
+			buf.Grow(int(min(sec.Literal.Size(), limit)))
+			if _, err := buf.ReadFrom(io.LimitReader(sec.Literal, limit)); err != nil {
+				_ = cmd.Close()
+				return fetched{}, s.err(err)
+			}
+		}
+	}
+	if err := cmd.Close(); err != nil {
 		return fetched{}, s.err(err)
 	}
-	if len(got) == 0 || len(got[0].BodySection) == 0 {
+	if !found {
 		return fetched{}, fmt.Errorf("%w: uid %d", provider.ErrNotFound, uid)
 	}
-	return fetched{uid: uid, flags: info[0].Flags, date: info[0].InternalDate, raw: got[0].BodySection[0].Bytes}, nil
+	if int64(buf.Len()) > rawFallbackCap {
+		return fetched{}, tooLarge("more than " + fmt.Sprint(rawFallbackCap))
+	}
+	return fetched{uid: uid, flags: info[0].Flags, date: info[0].InternalDate, raw: buf.Bytes()}, nil
 }
 
-// fetchRawMessages is the fallback for a body structure the client cannot
-// parse: each message is read whole and its parts come from net/mail and
+// fetchRawMessage is the fallback for a body structure the client cannot
+// parse: the message is read whole and its parts come from net/mail and
 // mime/multipart, numbered as the server numbers them. A message over
-// rawFallbackCap fails a single-message read with ErrTooLarge and is skipped
-// in a search or thread.
-func (s *session) fetchRawMessages(name string, validity uint32, uids []imap.UID, full bool) ([]provider.Message, error) {
-	if err := s.reconnect(name); err != nil {
+// rawFallbackCap fails with ErrTooLarge.
+func (s *session) fetchRawMessage(name string, validity uint32, uid imap.UID, full bool) ([]provider.Message, error) {
+	f, err := s.fetchRaw(uid)
+	if errors.Is(err, provider.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
 		return nil, err
 	}
-	var out []provider.Message
-	for _, u := range uids {
-		f, err := s.fetchRaw(u)
-		if errors.Is(err, provider.ErrTooLarge) && len(uids) > 1 {
-			continue
-		}
-		if errors.Is(err, provider.ErrNotFound) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		parts, _ := rawParts(f.raw)
-		m, err := s.buildMessage(name, validity, f, parts, full)
-		if err != nil {
-			continue
-		}
-		out = append(out, m)
+	parts, _ := rawParts(f.raw)
+	m, err := s.buildMessage(name, validity, f, parts, full)
+	if err != nil {
+		return nil, nil // an unparseable message is skipped, not fatal
 	}
-	return out, nil
+	return []provider.Message{m}, nil
 }
 
 func hasFlag(flags []imap.Flag, f imap.Flag) bool {
