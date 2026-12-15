@@ -13,6 +13,7 @@ github.com/change-fabric/moose/cmd/moose-calendar 53.7
 github.com/change-fabric/moose/cmd/moose-drive 0.0
 github.com/change-fabric/moose/cmd/moose-drive-lambda 4.1
 github.com/change-fabric/moose/cmd/moose-email 62.5
+github.com/change-fabric/moose/cmd/moose-gateway 0.0
 github.com/change-fabric/moose/cmd/moose-migrate-colors 41.1
 github.com/change-fabric/moose/cmd/moose-migrate-request-content 19.7
 github.com/change-fabric/moose/cmd/moose-relay-proxy 15.9
@@ -65,6 +66,7 @@ github.com/change-fabric/moose/internal/email/provider 85.7
 github.com/change-fabric/moose/internal/email/sendflow 81.1
 github.com/change-fabric/moose/internal/email/smtpimap 86.3
 github.com/change-fabric/moose/internal/email/tools 88.7
+github.com/change-fabric/moose/internal/gateway 91.5
 github.com/change-fabric/moose/internal/graphapi 89.1
 github.com/change-fabric/moose/internal/htmltext 100.0
 github.com/change-fabric/moose/internal/mcpkit 93.9

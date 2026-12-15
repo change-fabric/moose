@@ -5,10 +5,14 @@
     "tag:moose-hub":    ["autogroup:admin"],
     "tag:moose-relay":  ["autogroup:admin"],
     "tag:moose-client": ["autogroup:admin"],
+    "tag:moose-lambda": ["autogroup:admin"],
+    "tag:proton-bridge": ["autogroup:admin"],
   },
   "grants": [
     {"src": ["autogroup:member", "tag:moose-client"], "dst": ["tag:moose-hub", "tag:moose-relay"], "ip": ["tcp:443"]},
     {"src": ["group:moose-ops"], "dst": ["10.42.0.0/24"], "ip": ["tcp:443"]},
+    // Proton gateway (deploy/proton-bridge): only the Lambda tag reaches Bridge's two ports.
+    {"src": ["tag:moose-lambda"], "dst": ["tag:proton-bridge"], "ip": ["tcp:1143", "tcp:1025"]},
   ],
   "autoApprovers": {"routes": {"10.42.0.0/24": ["tag:moose-relay"]}},
 }

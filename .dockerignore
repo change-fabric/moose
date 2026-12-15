@@ -1,0 +1,8 @@
+# Keep deployment secrets and local env files out of every image build context.
+.git
+.env
+.env.*
+**/.env
+**/.env.*
+**/proton.env
+**/secrets

@@ -6,14 +6,16 @@ GO ?= ./scripts/go
 VERSION_DRIVE ?= $(shell git describe --tags --match 'drive/v*' --always --dirty 2>/dev/null | sed 's|^drive/v||' | grep . || echo dev)
 VERSION_EMAIL ?= $(shell git describe --tags --match 'email/v*' --always --dirty 2>/dev/null | sed 's|^email/v||' | grep . || echo dev)
 VERSION_CALENDAR ?= $(shell git describe --tags --match 'calendar/v*' --always --dirty 2>/dev/null | sed 's|^calendar/v||' | grep . || echo dev)
+VERSION_GATEWAY ?= $(shell git describe --tags --match 'gateway/v*' --always --dirty 2>/dev/null | sed 's|^gateway/v||' | grep . || echo dev)
 # Shared tools (the moose CLI, relay proxy) ride the drive version line.
 VERSION ?= $(VERSION_DRIVE)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 LDFLAGS_DRIVE := -s -w -X main.version=$(VERSION_DRIVE)
 LDFLAGS_EMAIL := -s -w -X main.version=$(VERSION_EMAIL)
 LDFLAGS_CALENDAR := -s -w -X main.version=$(VERSION_CALENDAR)
+LDFLAGS_GATEWAY := -s -w -X main.version=$(VERSION_GATEWAY)
 # Server binaries get their own version; everything else under cmd/ uses LDFLAGS.
-SERVER_CMDS := moose-drive moose-drive-lambda moose-email moose-email-lambda moose-calendar moose-approver moose-attach-sweeper
+SERVER_CMDS := moose-drive moose-drive-lambda moose-email moose-email-lambda moose-calendar moose-approver moose-attach-sweeper moose-gateway
 # Spike tools build only with -tags spike, so make build skips them.
 SPIKE_CMDS := moose-graph-spike
 OTHER_CMDS := $(filter-out $(addprefix cmd/,$(SERVER_CMDS) $(SPIKE_CMDS)),$(wildcard cmd/*))
@@ -29,6 +31,7 @@ build:
 	@if [ -d cmd/moose-calendar ]; then CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS_CALENDAR)" -o dist/ ./cmd/moose-calendar; fi
 	@if [ -d cmd/moose-approver ]; then CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS_EMAIL)" -o dist/ ./cmd/moose-approver; fi
 	@if [ -d cmd/moose-attach-sweeper ]; then CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS_EMAIL)" -o dist/ ./cmd/moose-attach-sweeper; fi
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS_GATEWAY)" -o dist/ ./cmd/moose-gateway
 
 qa-inbox-test:
 	./scripts/qa-inbox_test.sh
