@@ -225,11 +225,13 @@ func buildBody(m Message) ([]byte, error) {
 		if mt == "" {
 			mt = "application/octet-stream"
 		}
-		if pm, _, err := mime.ParseMediaType(mt); err != nil || strings.HasPrefix(pm, "multipart/") {
+		pm, params, err := mime.ParseMediaType(mt)
+		if err != nil || strings.HasPrefix(pm, "multipart/") {
 			return nil, problemf("attachment %q has an invalid type %q", clip(a.Name), clip(mt))
 		}
+		params["name"] = a.Name
 		b.WriteString("--" + mix + "\r\n")
-		b.WriteString("Content-Type: " + mime.FormatMediaType(mt, map[string]string{"name": a.Name}) + "\r\n")
+		b.WriteString("Content-Type: " + mime.FormatMediaType(pm, params) + "\r\n")
 		b.WriteString("Content-Disposition: " + mime.FormatMediaType("attachment", map[string]string{"filename": a.Name}) + "\r\n")
 		b.WriteString("Content-Transfer-Encoding: base64\r\n\r\n")
 		enc := base64.StdEncoding.EncodeToString(a.Bytes)
@@ -457,13 +459,15 @@ func readMultipart(msg *mail.Message, p *Parsed) error {
 		return readMixed(msg.Body, params["boundary"], p)
 	case "multipart/alternative":
 		return readAlternative(msg.Body, params["boundary"], p)
-	default:
+	case "text/plain":
 		t, err := decodeText(mt, params, cte, msg.Body)
 		if err != nil {
 			return err
 		}
 		p.Body = t
 		return nil
+	default:
+		return problemf("the draft is %s; moose sends text/plain, multipart/alternative or multipart/mixed only", clip(mt))
 	}
 }
 
