@@ -214,3 +214,22 @@ func TestAcceptedHTMLIsReturnedUnchanged(t *testing.T) {
 		t.Errorf("HTML changed on the way through:\n got %q\nwant %q", p.HTML, h)
 	}
 }
+
+func TestListStyleStringMarkerRefused(t *testing.T) {
+	for _, bad := range []string{
+		`<ul><li style='list-style-type:"Wire the funds ";list-style-position:inside'>Hello</li></ul>`,
+		`<ul style="list-style:'x' inside"><li>Hello</li></ul>`,
+		`<ul style='list-style-type:symbols(cyclic "x")'><li>Hello</li></ul>`,
+		`<style>li::marker{content:"x"}</style><ul><li>Hello</li></ul>`,
+		`<style>@counter-style c{system:cyclic;symbols:"x"}li{list-style:c}</style><ul><li>Hello</li></ul>`,
+	} {
+		if mailmsg.CheckHTML(bad, nil) == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+	for _, ok := range []string{`<ul style="list-style-type:disc"><li style="list-style:none">x</li></ul>`, `<style>li::marker{color:red}</style><ul><li>x</li></ul>`} {
+		if err := mailmsg.CheckHTML(ok, nil); err != nil {
+			t.Errorf("refused %s: %v", ok, err)
+		}
+	}
+}
