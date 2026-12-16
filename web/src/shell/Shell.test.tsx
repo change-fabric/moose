@@ -35,16 +35,31 @@ describe("Shell", () => {
     expect(tabs[1]?.getAttribute("aria-current")).toBe("page");
   });
 
-  it("switches to Approvals in place and keeps the path a hard load would use", () => {
-    window.history.replaceState(null, "", "/connect/google");
-    render(<Shell />);
-    expect(screen.getByRole("link", { name: "Approvals" }).getAttribute("href")).toBe("/approve/queue");
-    fireEvent.click(screen.getByRole("link", { name: "Approvals" }));
-    expect(window.location.pathname).toBe("/approve/queue");
-    expect(screen.getByRole("link", { name: "Approvals" }).getAttribute("aria-current")).toBe("page");
-    expect(screen.getByRole("tablist", { name: "Approvals" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("link", { name: "Accounts" }));
-    expect(window.location.pathname).toBe("/connect/google");
+  // Each tab is served under its own policy, so the browser must load the other
+  // one. The listener stands in for that load and records who let it happen.
+  it.each([
+    ["/connect/google", "Accounts", "Approvals", "/approve/queue"],
+    ["/approve/queue/history", "Approvals", "Accounts", "/connect/google"],
+  ])("on %s leaves the other tab to the browser and stays put on its own", (path, own, other, href) => {
+    window.history.replaceState(null, "", path);
+    const left: string[] = [];
+    const onClick = (e: Event) => {
+      if (!e.defaultPrevented) left.push((e.target as Element).closest("a")?.getAttribute("href") ?? "");
+      e.preventDefault();
+    };
+    window.addEventListener("click", onClick);
+    try {
+      render(<Shell />);
+      fireEvent.click(screen.getByRole("link", { name: other }));
+      expect(left).toEqual([href]);
+      expect(window.location.pathname).toBe(path);
+      fireEvent.click(screen.getByRole("link", { name: own }));
+      expect(left).toEqual([href]);
+      fireEvent.click(screen.getByRole("link", { name: own }), { metaKey: true });
+      expect(left).toHaveLength(2);
+    } finally {
+      window.removeEventListener("click", onClick);
+    }
   });
 
   it("uses no inline style attributes", () => {

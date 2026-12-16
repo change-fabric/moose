@@ -10,6 +10,7 @@
 .icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; vertical-align: -3px; }
 
 .btn {
+  text-decoration: none;
   display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2);
   min-height: var(--target); padding: 0 var(--space-4);
   font: inherit; font-weight: 600; color: var(--ink); background: var(--surface);
@@ -24,6 +25,8 @@
 .notice { display: flex; gap: var(--space-2); align-items: flex-start; padding: var(--space-3); border: 1px solid var(--success); border-radius: var(--radius); background: var(--success-soft); color: var(--success); font-weight: 600; margin: 0 0 var(--space-4); }
 .field-error { display: flex; gap: var(--space-2); align-items: flex-start; margin: var(--space-2) 0 0; color: var(--error); font-weight: 600; }
 .field-error .icon { margin-top: 2px; }
+.blocked { margin: 0 0 var(--space-4); }
+.blocked .btn { margin-top: var(--space-3); }
 .note { margin: 0 0 var(--space-3); }
 .note.bad { display: flex; gap: var(--space-2); color: var(--error); font-weight: 600; }
 .note.bad .icon { margin-top: 2px; }

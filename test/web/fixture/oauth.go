@@ -66,9 +66,25 @@ func (p *fakeProvider) set(provider string, n nextSignIn) {
 	p.next[provider] = n
 }
 
-func fakeEndpoint(origin, provider string) oauth2.Endpoint {
-	base := origin + "/__fixture/oauth/" + provider
-	return oauth2.Endpoint{AuthURL: base + "/authorize", TokenURL: base + "/token", AuthStyle: oauth2.AuthStyleInParams}
+// authOrigins is where the browser meets each fake provider's authorize page,
+// by provider. Empty means the stack's own origin. Real providers are always
+// another origin, which is what the workspace's form-action policy is about, so
+// the browser tests serve them on -provider-listen.
+type authOrigins map[string]string
+
+// providerOrigins gives Google and Microsoft an https origin each on one port.
+func providerOrigins(port string) authOrigins {
+	return authOrigins{connect.ProviderGoogle: "https://localhost:" + port, connect.ProviderMicrosoft: "https://127.0.0.1:" + port}
+}
+
+// fakeEndpoint keeps the token exchange, which is server to server, on origin.
+func fakeEndpoint(origin string, auth authOrigins, provider string) oauth2.Endpoint {
+	path := "/__fixture/oauth/" + provider
+	page := origin
+	if o := auth[provider]; o != "" {
+		page = o
+	}
+	return oauth2.Endpoint{AuthURL: page + path + "/authorize", TokenURL: origin + path + "/token", AuthStyle: oauth2.AuthStyleInParams}
 }
 
 func (p *fakeProvider) routes(mux *http.ServeMux) {
@@ -115,9 +131,9 @@ func (p *fakeProvider) routes(mux *http.ServeMux) {
 }
 
 // fakeGoogle is the Google adapter pointed at the fake provider.
-func fakeGoogle(origin string) connect.Adapter {
+func fakeGoogle(origin string, auth authOrigins) connect.Adapter {
 	cfg := connect.GoogleConfig("fake-google-client", "fake-google-secret", origin)
-	cfg.Endpoint = fakeEndpoint(origin, connect.ProviderGoogle)
+	cfg.Endpoint = fakeEndpoint(origin, auth, connect.ProviderGoogle)
 	return connect.NewGoogleAdapter(cfg, func(_ context.Context, ts oauth2.TokenSource) (connect.Profile, error) {
 		t, err := ts.Token()
 		if err != nil {
@@ -130,9 +146,9 @@ func fakeGoogle(origin string) connect.Adapter {
 // fakeGoogleCalendar is the calendar-only Google adapter pointed at the fake
 // provider, which answers on Google's endpoints and callback. Its identity is
 // the token's address, lowercased, as a primary calendar id would be.
-func fakeGoogleCalendar(origin string) connect.Adapter {
+func fakeGoogleCalendar(origin string, auth authOrigins) connect.Adapter {
 	cfg := connect.GoogleConfig("fake-google-client", "fake-google-secret", origin)
-	cfg.Endpoint = fakeEndpoint(origin, connect.ProviderGoogle)
+	cfg.Endpoint = fakeEndpoint(origin, auth, connect.ProviderGoogle)
 	return connect.NewGoogleCalendarAdapter(cfg, func(_ context.Context, ts oauth2.TokenSource) (connect.Profile, error) {
 		t, err := ts.Token()
 		if err != nil {
@@ -147,9 +163,9 @@ func fakeGoogleCalendar(origin string) connect.Adapter {
 // profile is the token's address, with a stable work-tenant uid.
 type fakeMicrosoft struct{ *connect.MicrosoftAdapter }
 
-func newFakeMicrosoft(origin string) fakeMicrosoft {
+func newFakeMicrosoft(origin string, auth authOrigins) fakeMicrosoft {
 	cfg := connect.MicrosoftConfig("fake-ms-client", "fake-ms-secret", origin)
-	cfg.Endpoint = fakeEndpoint(origin, connect.ProviderMicrosoft)
+	cfg.Endpoint = fakeEndpoint(origin, auth, connect.ProviderMicrosoft)
 	return fakeMicrosoft{connect.NewMicrosoftAdapter(cfg)}
 }
 

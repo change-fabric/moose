@@ -7,6 +7,9 @@ import { defineConfig, devices } from "@playwright/test";
 // over in-process SMTP and IMAP servers, runs only the cases tagged @smtpimap;
 // the other two never run them. The fourth, email.proton.enabled in front of an
 // in-process fake Bridge, runs only the cases tagged @proton.
+//
+// The fake providers sign in on their own https origins (port + 1000, a
+// self-signed certificate), so the workspace's form-action policy is in play.
 const FIXTURE = process.env.MOOSE_FIXTURE_BIN ?? "/src/dist/webfixture";
 const STACKS = {
   google: { port: 8101, providers: "google" },
@@ -24,7 +27,7 @@ const browsers = {
 const projects = (["chromium", "webkit"] as const).flatMap((b) =>
   (Object.keys(STACKS) as Set[]).map((set) => ({
     name: `${b}-${set}`,
-    use: { ...browsers[b], baseURL: `http://localhost:${STACKS[set].port}`, providers: STACKS[set].providers },
+    use: { ...browsers[b], baseURL: `http://localhost:${STACKS[set].port}`, ignoreHTTPSErrors: true, providers: STACKS[set].providers },
     ...(set === "smtpimap" || set === "proton" ? { grep: new RegExp(`@${set}`) } : { grepInvert: /@smtpimap|@proton/ }),
   })),
 );
@@ -73,7 +76,7 @@ export default defineConfig({
   reporter: [["list"], ["json", { outputFile: "results/report.json" }]],
   use: { trace: "retain-on-failure", screenshot: "only-on-failure" },
   webServer: DEPLOYED ? undefined : (Object.keys(STACKS) as Set[]).map((set) => ({
-    command: `${FIXTURE} -listen 127.0.0.1:${STACKS[set].port} -providers ${STACKS[set].providers}`,
+    command: `${FIXTURE} -listen 127.0.0.1:${STACKS[set].port} -providers ${STACKS[set].providers} -provider-listen 127.0.0.1:${STACKS[set].port + 1000}`,
     url: `http://localhost:${STACKS[set].port}/__fixture/info`,
     reuseExistingServer: false,
     timeout: 30_000,

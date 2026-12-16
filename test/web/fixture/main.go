@@ -10,6 +10,9 @@
 //	fixture -listen 127.0.0.1:8103 -providers google,smtpimap
 //	fixture -listen 127.0.0.1:8104 -providers google,proton
 //
+// -provider-listen 127.0.0.1:9101 also serves the fake providers over https
+// with a self-signed certificate, on an origin of their own as real ones are.
+//
 // Control routes (all under /__fixture/, POST unless noted):
 //
 //	reset?providers=&corpus=&enrolled=   rebuild the stack from scratch
@@ -37,6 +40,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"strconv"
@@ -54,6 +58,7 @@ type Server struct {
 	oauth  fakeProvider
 	smtp   string // MOOSE_FIXTURE_SMTP, checked by checkSMTP
 	origin string
+	auth   authOrigins
 	commit string
 	mu     sync.RWMutex
 	attMu  sync.Mutex
@@ -68,7 +73,7 @@ func (f *Server) stack() *stack {
 }
 
 func (f *Server) reset(o Options) error {
-	next, err := newStack(o, f.origin)
+	next, err := newStack(o, f.origin, f.auth)
 	if err != nil {
 		return err
 	}
@@ -222,11 +227,34 @@ func checkOrigin(origin string) error {
 	return fmt.Errorf("fixture: origin %q is not local (localhost, a loopback address, *.localhost or *.test)", origin)
 }
 
+// serveProviders starts the fake providers over https on addr and points the
+// stacks built after it at them.
+func (f *Server) serveProviders(addr string) (*httptest.Server, error) {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	_, port, err := net.SplitHostPort(ln.Addr().String())
+	if err != nil {
+		_ = ln.Close()
+		return nil, err
+	}
+	mux := http.NewServeMux()
+	f.oauth.routes(mux)
+	srv := httptest.NewUnstartedServer(mux)
+	_ = srv.Listener.Close()
+	srv.Listener = ln
+	srv.StartTLS()
+	f.auth = providerOrigins(port)
+	return srv, nil
+}
+
 func main() {
 	listen := flag.String("listen", "127.0.0.1:8101", "address to serve on")
 	originFlag := flag.String("origin", "", "public origin; default http://localhost:<port>")
 	providers := flag.String("providers", "google", "google, google,microsoft, google,smtpimap or google,proton")
 	corpus := flag.String("corpus", "small", "small, large or empty")
+	providerListen := flag.String("provider-listen", "", "address for the fake providers' own https origins; default: the stack's origin")
 	flag.Parse()
 	_, port, err := net.SplitHostPort(*listen)
 	if err != nil {
@@ -246,6 +274,13 @@ func main() {
 		}
 	}
 	f := &Server{origin: origin, commit: os.Getenv("MOOSE_FIXTURE_COMMIT"), smtp: smtpAddr}
+	if *providerListen != "" {
+		ps, err := f.serveProviders(*providerListen)
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer ps.Close()
+	}
 	if err := f.reset(Options{Providers: *providers, Corpus: *corpus, Enrolled: true}); err != nil {
 		log.Fatal(err)
 	}

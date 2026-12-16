@@ -437,3 +437,46 @@ func TestAttachmentLinkDownloadsThenExpires(t *testing.T) {
 		t.Fatalf("missing part id: %d", r.Code)
 	}
 }
+
+// The browser tests need the providers where real ones are: on another origin,
+// one each, allowed by the accounts page's form-action and not by the approvals
+// page's.
+func TestProviderListenGivesEachProviderAnOriginOnlyAccountsAllows(t *testing.T) {
+	f := &Server{origin: testOrigin}
+	srv, err := f.serveProviders("127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(srv.Close)
+	if err := f.reset(Options{Providers: "google,microsoft", Corpus: "small", Enrolled: true}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.stack().Close() })
+	_, port, _ := strings.Cut(strings.TrimPrefix(srv.URL, "https://"), ":")
+	for _, tc := range []struct{ path, want string }{
+		{"/connect/google", "form-action 'self' https://localhost:" + port + " https://127.0.0.1:" + port},
+		{"/approve/queue", "form-action 'self'"},
+	} {
+		r := httptest.NewRequest(http.MethodGet, testOrigin+tc.path, nil)
+		r.AddCookie(signedIn(t, f))
+		rec := httptest.NewRecorder()
+		f.Handler().ServeHTTP(rec, r)
+		var got string
+		for _, d := range strings.Split(rec.Header().Get("Content-Security-Policy"), ";") {
+			if d = strings.TrimSpace(d); strings.HasPrefix(d, "form-action") {
+				got = strings.ReplaceAll(d, " https://login.live.com", "")
+			}
+		}
+		if got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.path, got, tc.want)
+		}
+	}
+	res, err := srv.Client().Get(srv.URL + "/connect/google")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusNotFound {
+		t.Errorf("the provider origin serves moose pages: %d", res.StatusCode)
+	}
+}

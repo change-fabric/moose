@@ -25,7 +25,9 @@ a local sealer and fake provider adapters, seeded with accounts in every state
 (custom near-white and near-black colors, a very long address, reconnect,
 partial calendar, Microsoft read-only and personal tenant on the
 `microsoft.enabled` set) and a pending queue and history. It is never built into
-a release. Control routes under `/__fixture/` reset it, sign a browser in, move
+a release. The fake providers' sign-in pages are on https origins of their own
+(`-provider-listen`, a self-signed certificate), as real ones are, so the page's
+`form-action` policy is tested too. Control routes under `/__fixture/` reset it, sign a browser in, move
 its clock, decide a request out of band, report an outcome, and answer WebAuthn
 options with a software passkey.
 
