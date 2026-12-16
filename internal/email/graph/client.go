@@ -241,7 +241,7 @@ func (c *Client) Search(ctx context.Context, q provider.Query) (provider.SearchR
 // Prefer header (issue #141), so the same message would otherwise get one id
 // from a text search and another from a filter search, GetMessage or
 // CreateDraft. An id Graph cannot translate is kept as returned and logged as a
-// warning, with a count and the error code but never the id. UNVERIFIED
+// warning, with a count and the error code but never the id. See
 // spike row "search-immutable-id" in docs/microsoft-graph-spike.md.
 func (c *Client) immutableIDs(ctx context.Context, msgs []message) error {
 	if len(msgs) == 0 {
