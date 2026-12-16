@@ -60,8 +60,11 @@ type stubMsg struct {
 	modified time.Time
 	sent     time.Time
 	msgID    string
-	hasAtt   bool
-	htmlBody bool
+	// inReplyTo is set by createReply only, as Exchange does; it is served as an
+	// extended property when a GET expands it.
+	inReplyTo string
+	hasAtt    bool
+	htmlBody  bool
 }
 
 // folderIDs are the ids in testdata/synthetic/mailfolders.json.
@@ -172,7 +175,12 @@ func (s *stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.list(w, r, folder)
 	case len(segs) == 2 && segs[0] == "messages":
 		if m := s.find(segs[1]); m != nil {
-			writeJSON(w, s.render(m, true))
+			v := s.render(m, true)
+			// Extended properties come back only when the request expands them.
+			if m.inReplyTo != "" && strings.Contains(r.URL.Query().Get("$expand"), "String 0x1042") {
+				v["singleValueExtendedProperties"] = []map[string]string{{"id": "String 0x1042", "value": m.inReplyTo}, {"id": "String 0x1039", "value": m.inReplyTo}}
+			}
+			writeJSON(w, v)
 			return
 		}
 		gerr(w, http.StatusNotFound, "error_item_not_found.json", nil)

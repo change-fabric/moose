@@ -22,6 +22,17 @@ import (
 // so the canonical rebuild always has the text body mailmsg requires.
 const preferText = `outlook.body-content-type="text"`
 
+// The reply headers of a message as Exchange stores them: PidTagInReplyToId and
+// PidTagInternetReferences. That createReply sets them on the draft is
+// UNVERIFIED (spike row "draft-reply-headers").
+const (
+	propInReplyTo  = "String 0x1042"
+	propReferences = "String 0x1039"
+)
+
+// replyHeaders asks for both properties on a message GET.
+const replyHeaders = "singleValueExtendedProperties($filter=id eq '" + propInReplyTo + "' or id eq '" + propReferences + "')"
+
 const draftSelect = "id,internetMessageId,conversationId,parentFolderId,isDraft,hasAttachments," +
 	"from,toRecipients,ccRecipients,bccRecipients,subject,body,lastModifiedDateTime,sentDateTime"
 
@@ -44,6 +55,21 @@ type draftMsg struct {
 		ContentType string `json:"contentType"`
 		Content     string `json:"content"`
 	} `json:"body"`
+	Props []struct {
+		ID    string `json:"id"`
+		Value string `json:"value"`
+	} `json:"singleValueExtendedProperties"`
+}
+
+// prop returns the value of one extended property, or "". Graph may answer with
+// the tag in another case than it was asked for.
+func (m draftMsg) prop(id string) string {
+	for _, p := range m.Props {
+		if strings.EqualFold(p.ID, id) {
+			return strings.Join(strings.Fields(p.Value), " ")
+		}
+	}
+	return ""
 }
 
 func mkRecipients(in []mail.Address) []recipient {
@@ -79,7 +105,9 @@ func draftJSON(raw []byte) ([]byte, error) {
 // bytes are a pure function of the message's fields: the same draft reads the
 // same every time, whatever headers Exchange keeps for itself. Date is pinned
 // to the given time (lastModifiedDateTime for a draft, sentDateTime for a Sent
-// copy), and no Message-ID is written. A message moose cannot send as plain
+// copy), and no Message-ID is written. In-Reply-To and References are kept: the
+// approved bytes are staged as a new draft, and CreateDraft needs the
+// In-Reply-To to put that draft in the original's conversation. A message moose cannot send as plain
 // text (attachments, no recipients) is a mailmsg.Problem.
 func canonical(m draftMsg, date time.Time) ([]byte, error) {
 	if m.HasAttachments {
@@ -106,6 +134,7 @@ func canonical(m draftMsg, date time.Time) ([]byte, error) {
 	raw, err := mailmsg.Build(mailmsg.Message{
 		From: from.String(), To: fmtAddrs(m.To), Cc: fmtAddrs(m.Cc), Bcc: fmtAddrs(m.Bcc),
 		Subject: m.Subject, Body: m.Body.Content,
+		InReplyTo: m.prop(propInReplyTo), References: m.prop(propReferences),
 	}, date)
 	if err != nil {
 		return nil, err
@@ -118,7 +147,7 @@ func messagePath(id string) string { return "/me/messages/" + graphapi.Segment(i
 // getDraftMsg reads one message in the shape the canonical rebuild needs.
 func (c *Client) getDraftMsg(ctx context.Context, id string) (draftMsg, error) {
 	var m draftMsg
-	err := c.g.GetJSON(ctx, messagePath(id), url.Values{"$select": {draftSelect}}, http.Header{"Prefer": {preferText}}, &m)
+	err := c.g.GetJSON(ctx, messagePath(id), url.Values{"$select": {draftSelect}, "$expand": {replyHeaders}}, http.Header{"Prefer": {preferText}}, &m)
 	return m, err
 }
 

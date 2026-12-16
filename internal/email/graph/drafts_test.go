@@ -534,3 +534,30 @@ func TestCreateDraftReplyNeverAnswersADraft(t *testing.T) {
 		t.Errorf("last request = %s, want POST /me/messages", last)
 	}
 }
+
+// The approved bytes come from GetDraftRaw and are staged as a fresh draft, so
+// the reply target must survive that round trip: otherwise the draft threads
+// but the message that is sent starts a new conversation (issue #136).
+func TestAnApprovedReplyIsSentInTheOriginalsConversation(t *testing.T) {
+	c, s := newGraph(t)
+	ctx := context.Background()
+	orig := seed(t, s, provider.MailboxInbox, "Quarterly plan", "the original", time.Now(), false)
+	d, err := c.CreateDraft(ctx, provider.DraftInput{Raw: reply(t, "<"+orig.ID+"@example.com>")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := c.GetDraftRaw(ctx, d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := c.StageDraft(ctx, snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.IssueSend(ctx, st.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := s.msg(st.ID).conv, s.msg(orig.ID).conv; got != want {
+		t.Errorf("sent reply is in conversation %q, want the original's %q", got, want)
+	}
+}

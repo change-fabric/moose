@@ -110,7 +110,8 @@ func (s *stub) draftRoutes(w http.ResponseWriter, r *http.Request, path string) 
 		quote := "<html>quoted: " + orig.body + "</html>"
 		m := &stubMsg{id: "AAMkReply" + strconv.Itoa(s.seq) + "=", conv: orig.conv,
 			folder: folderIDs[provider.MailboxDraft], isDraft: true, date: s.tick(), msgID: "<reply" + strconv.Itoa(s.seq) + "@example.com>",
-			to: []provider.Address{orig.from}, subject: "RE: " + orig.subject, body: quote, htmlBody: true}
+			to: []provider.Address{orig.from}, subject: "RE: " + orig.subject, body: quote, htmlBody: true,
+			inReplyTo: s.render(orig, false)["internetMessageId"].(string)}
 		if in.Message != nil {
 			s.replyIn = in.Message
 			s.apply(m, *in.Message)
