@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -143,7 +144,7 @@ func TestDeleteDraftUsesPermanentDeleteAndNeverTouchesANonDraft(t *testing.T) {
 		t.Fatalf("GetDraftRaw of a received message err = %v, want ErrNotFound", err)
 	}
 	for _, r := range s.Requests()[n:] {
-		if strings.HasPrefix(r, "POST") || strings.HasPrefix(r, "PATCH") {
+		if !strings.HasPrefix(r, "GET ") {
 			t.Errorf("a non-draft id caused a write: %s", r)
 		}
 	}
@@ -294,6 +295,12 @@ func TestAHTMLOrAttachmentDraftIsNotSendableAsText(t *testing.T) {
 	s.mu.Lock()
 	m := s.find(d.ID)
 	m.hasAtt, m.htmlBody = false, true
+	s.mu.Unlock()
+	if _, err = c.GetDraftRaw(ctx, d.ID); err != nil {
+		t.Fatalf("an HTML draft Graph converts to text on request err = %v, want none", err)
+	}
+	s.mu.Lock()
+	s.ignoreBodyPref = true
 	s.mu.Unlock()
 	if _, err = c.GetDraftRaw(ctx, d.ID); !mailmsg.IsProblem(err) {
 		t.Fatalf("a draft whose body Graph returns as HTML err = %v, want a mailmsg.Problem", err)
@@ -550,6 +557,10 @@ func TestAnApprovedReplyIsSentInTheOriginalsConversation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	p, err := mailmsg.Parse(snapshot)
+	if want := "<" + orig.ID + "@example.com>"; err != nil || p.InReplyTo != want || p.References != "<root@example.com> "+want {
+		t.Errorf("approved In-Reply-To %q References %q (%v), want the original and its chain", p.InReplyTo, p.References, err)
+	}
 	st, err := c.StageDraft(ctx, snapshot)
 	if err != nil {
 		t.Fatal(err)
@@ -559,5 +570,85 @@ func TestAnApprovedReplyIsSentInTheOriginalsConversation(t *testing.T) {
 	}
 	if got, want := s.msg(st.ID).conv, s.msg(orig.ID).conv; got != want {
 		t.Errorf("sent reply is in conversation %q, want the original's %q", got, want)
+	}
+}
+
+// A Message-ID may have a quoted local part; it is looked up as it is.
+func TestCreateDraftReplyFindsAQuotedMessageID(t *testing.T) {
+	c, s := newGraph(t)
+	orig := seed(t, s, provider.MailboxInbox, "Quarterly plan", "the original", time.Now(), false)
+	const id = `<"a b"@example.com>`
+	s.mu.Lock()
+	s.find(orig.ID).msgID = id
+	s.mu.Unlock()
+	d, err := c.CreateDraft(context.Background(), provider.DraftInput{Raw: reply(t, id)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := s.msg(orig.ID).conv; d.ThreadID != want {
+		t.Errorf("reply thread = %q, want the original's %q", d.ThreadID, want)
+	}
+}
+
+// replyServer answers the reply path with patch and purge for the PATCH and the
+// permanentDelete, and counts createReply and permanentDelete calls.
+func replyServer(t *testing.T, patch, purge http.HandlerFunc) (c *graph.Client, creates, purges *atomic.Int32) {
+	t.Helper()
+	creates, purges = new(atomic.Int32), new(atomic.Int32)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet:
+			writeJSON(w, map[string]any{"value": []map[string]string{{"id": "AAMkOrig="}}})
+		case strings.HasSuffix(r.URL.Path, "/createReply"):
+			creates.Add(1)
+			writeJSON(w, map[string]string{"id": "AAMkReply="})
+		case r.Method == http.MethodPatch:
+			patch(w, r)
+		case strings.HasSuffix(r.URL.Path, "/permanentDelete"):
+			purges.Add(1)
+			purge(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	g := graphapi.New(nil)
+	g.BaseURL = srv.URL + "/v1.0"
+	return graph.New(g), creates, purges
+}
+
+// The caller's deadline may be what failed the PATCH, so the cleanup must not
+// depend on it.
+func TestCreateDraftReplyCleansUpAfterTheCallersDeadline(t *testing.T) {
+	release := make(chan struct{})
+	c, _, purges := replyServer(t,
+		func(http.ResponseWriter, *http.Request) { <-release },
+		func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	defer close(release)
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	_, err := c.CreateDraft(ctx, provider.DraftInput{Raw: reply(t, "<orig@example.com>")})
+	if !errors.Is(err, context.DeadlineExceeded) || purges.Load() != 1 {
+		t.Errorf("err = %v with %d deletes, want the deadline and one delete", err, purges.Load())
+	}
+}
+
+// Callers retry a rate limit by creating the draft again. That is safe only
+// when the unfinished reply draft is gone.
+func TestCreateDraftReplyIsNotRetriedWhileADraftIsLeftBehind(t *testing.T) {
+	throttled := func(w http.ResponseWriter, _ *http.Request) {
+		gerr(w, http.StatusTooManyRequests, "error_throttled.json", nil)
+	}
+	gone := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }
+	for _, tc := range []struct {
+		name      string
+		purge     http.HandlerFunc
+		retryable bool
+	}{{"deleted", gone, true}, {"left behind", throttled, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, creates, _ := replyServer(t, throttled, tc.purge)
+			_, err := c.CreateDraft(context.Background(), provider.DraftInput{Raw: reply(t, "<orig@example.com>")})
+			if err == nil || errors.Is(err, provider.ErrRateLimited) != tc.retryable || creates.Load() != 1 {
+				t.Errorf("err = %v after %d creates, want retryable=%v", err, creates.Load(), tc.retryable)
+			}
+		})
 	}
 }

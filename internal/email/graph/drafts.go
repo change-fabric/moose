@@ -33,6 +33,9 @@ const (
 // replyHeaders asks for both properties on a message GET.
 const replyHeaders = "singleValueExtendedProperties($filter=id eq '" + propInReplyTo + "' or id eq '" + propReferences + "')"
 
+// cleanupTimeout bounds deleting a reply draft that could not be finished.
+const cleanupTimeout = 10 * time.Second
+
 const draftSelect = "id,internetMessageId,conversationId,parentFolderId,isDraft,hasAttachments," +
 	"from,toRecipients,ccRecipients,bccRecipients,subject,body,lastModifiedDateTime,sentDateTime"
 
@@ -221,14 +224,15 @@ func (c *Client) CreateDraft(ctx context.Context, in provider.DraftInput) (provi
 // findByInternetMessageID returns the ImmutableId of a message in this mailbox
 // whose internetMessageId is msgID, or "" when there is none (or msgID is
 // empty). Drafts are skipped: one can share the Message-ID (an earlier draft
-// of the same reply, a staging copy) and is never the message answered.
+// of the same reply, a staging copy) and is never the message answered. The id
+// is matched as it is: a quoted local part is legal, so it is not cleaned.
 func (c *Client) findByInternetMessageID(ctx context.Context, msgID string) (string, error) {
 	msgID = strings.TrimSpace(msgID)
 	if msgID == "" {
 		return "", nil
 	}
 	q := url.Values{
-		"$filter": {"internetMessageId eq " + odataString(clean(msgID)) + " and isDraft eq false"},
+		"$filter": {"internetMessageId eq " + odataString(msgID) + " and isDraft eq false"},
 		"$top":    {"1"},
 		"$select": {"id"},
 	}
@@ -251,7 +255,8 @@ func (c *Client) findByInternetMessageID(ctx context.Context, msgID string) (str
 // so Graph never holds a reply with only the quoted original. The docs do not
 // say whether message.body replaces the quoted original or is combined with
 // it, so the draft is then patched with the same fields, which makes the body
-// exactly moose's. If that PATCH fails the reply draft is deleted.
+// exactly moose's. If that PATCH fails the reply draft is deleted, under its own
+// deadline because the caller's may be what failed the PATCH.
 func (c *Client) createReply(ctx context.Context, origID string, body []byte) (provider.Draft, error) {
 	req, err := json.Marshal(map[string]json.RawMessage{"message": body})
 	if err != nil {
@@ -266,7 +271,14 @@ func (c *Client) createReply(ctx context.Context, origID string, body []byte) (p
 	}
 	var m draftMsg
 	if err := c.sendJSON(ctx, http.MethodPatch, messagePath(r.ID), body, &m); err != nil {
-		if derr := c.sendJSON(ctx, http.MethodPost, messagePath(r.ID)+"/permanentDelete", nil, nil); derr != nil {
+		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+		defer cancel()
+		if derr := c.sendJSON(dctx, http.MethodPost, messagePath(r.ID)+"/permanentDelete", nil, nil); derr != nil {
+			if errors.Is(err, provider.ErrRateLimited) {
+				// Callers retry a rate limit by creating the draft again, which
+				// would leave one more behind each time.
+				return provider.Draft{}, fmt.Errorf("graph: %v (and deleting the reply draft %s failed: %v)", err, r.ID, derr)
+			}
 			return provider.Draft{}, fmt.Errorf("%w (and deleting the reply draft %s failed: %v)", err, r.ID, derr)
 		}
 		return provider.Draft{}, err

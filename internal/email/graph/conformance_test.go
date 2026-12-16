@@ -42,6 +42,8 @@ type stub struct {
 	mutateSent func(*stubMsg)
 	// failPatch makes every PATCH of a message answer 500.
 	failPatch bool
+	// ignoreBodyPref serves an HTML body as HTML even when text is preferred.
+	ignoreBodyPref bool
 	// replyIn is the message parameter of the last createReply call.
 	replyIn *inMessage
 }
@@ -173,12 +175,16 @@ func (s *stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			folder = folderIDs[n]
 		}
 		s.list(w, r, folder)
-	case len(segs) == 2 && segs[0] == "messages":
+	case r.Method == http.MethodGet && len(segs) == 2 && segs[0] == "messages":
 		if m := s.find(segs[1]); m != nil {
 			v := s.render(m, true)
 			// Extended properties come back only when the request expands them.
 			if m.inReplyTo != "" && strings.Contains(r.URL.Query().Get("$expand"), "String 0x1042") {
-				v["singleValueExtendedProperties"] = []map[string]string{{"id": "String 0x1042", "value": m.inReplyTo}, {"id": "String 0x1039", "value": m.inReplyTo}}
+				v["singleValueExtendedProperties"] = []map[string]string{{"id": "String 0x1042", "value": m.inReplyTo}, {"id": "String 0x1039", "value": "<root@example.com> " + m.inReplyTo}}
+			}
+			// Exchange converts an HTML body when the request prefers text.
+			if b, ok := v["body"].(map[string]string); ok && !s.ignoreBodyPref && strings.Contains(r.Header.Get("Prefer"), `outlook.body-content-type="text"`) {
+				b["contentType"] = "text"
 			}
 			writeJSON(w, v)
 			return
