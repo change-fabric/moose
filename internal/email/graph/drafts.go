@@ -86,8 +86,9 @@ func mkRecipients(in []mail.Address) []recipient {
 }
 
 // draftJSON is the JSON body of POST /me/messages and PATCH /me/messages/{id}
-// (including the PATCH that follows createReply) for an approved message. Every field is always written, so a PATCH replaces
-// the draft's content rather than merging with it.
+// (including the PATCH that follows createReply) for an approved message. Every
+// field is always written, so a PATCH replaces the draft's content rather than
+// merging with it.
 func draftJSON(raw []byte) ([]byte, error) {
 	p, err := mailmsg.Parse(raw)
 	if err != nil {
@@ -110,8 +111,8 @@ func draftJSON(raw []byte) ([]byte, error) {
 // to the given time (lastModifiedDateTime for a draft, sentDateTime for a Sent
 // copy), and no Message-ID is written. In-Reply-To and References are kept: the
 // approved bytes are staged as a new draft, and CreateDraft needs the
-// In-Reply-To to put that draft in the original's conversation. A message moose cannot send as plain
-// text (attachments, no recipients) is a mailmsg.Problem.
+// In-Reply-To to put that draft in the original's conversation. A message moose
+// cannot send as plain text (attachments, no recipients) is a mailmsg.Problem.
 func canonical(m draftMsg, date time.Time) ([]byte, error) {
 	if m.HasAttachments {
 		return nil, &mailmsg.Problem{Msg: "the draft has attachments; moose sends plain-text messages without attachments only"}
@@ -193,8 +194,8 @@ func (c *Client) sendJSON(ctx context.Context, method, path string, body []byte,
 // draft, so a reply (raw names an In-Reply-To this mailbox holds outside its
 // drafts) is made with POST /me/messages/{id}/createReply, which puts it in the
 // original's conversation. Anything else, including a reply to a message this
-// mailbox does not hold, is a plain POST /me/messages. DraftInput.ThreadID is not used: Graph assigns the
-// conversation itself.
+// mailbox does not hold, is a plain POST /me/messages. DraftInput.ThreadID is
+// not used: Graph assigns the conversation itself.
 func (c *Client) CreateDraft(ctx context.Context, in provider.DraftInput) (provider.Draft, error) {
 	body, err := draftJSON(in.Raw)
 	if err != nil {
@@ -250,12 +251,12 @@ func (c *Client) findByInternetMessageID(ctx context.Context, msgID string) (str
 	return res.Value[0].ID, nil
 }
 
-// createReply makes a reply draft to origID that already carries moose's
-// fields (body is the full draftJSON, sent as createReply's message parameter),
-// so Graph never holds a reply with only the quoted original. The docs do not
-// say whether message.body replaces the quoted original or is combined with
-// it, so the draft is then patched with the same fields, which makes the body
-// exactly moose's. If that PATCH fails the reply draft is deleted, under its own
+// createReply makes a reply draft to origID that already carries moose's fields
+// (body is the full draftJSON, sent as createReply's message parameter), so
+// Graph never holds a reply with only the quoted original. The docs do not say
+// whether message.body replaces the quoted original or is combined with it, so
+// the draft is then patched with the same fields, which makes the body exactly
+// moose's. If that PATCH fails the reply draft is deleted, under its own
 // deadline because the caller's may be what failed the PATCH.
 func (c *Client) createReply(ctx context.Context, origID string, body []byte) (provider.Draft, error) {
 	req, err := json.Marshal(map[string]json.RawMessage{"message": body})
