@@ -23,8 +23,8 @@ import (
 const preferText = `outlook.body-content-type="text"`
 
 // The reply headers of a message as Exchange stores them: PidTagInReplyToId and
-// PidTagInternetReferences. That createReply sets them on the draft is
-// UNVERIFIED (spike row "draft-reply-headers").
+// PidTagInternetReferences. createReply sets them on the draft, where
+// internetMessageHeaders is absent (spike row "draft-reply-headers").
 const (
 	propInReplyTo  = "String 0x1042"
 	propReferences = "String 0x1039"
