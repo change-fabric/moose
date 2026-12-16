@@ -22,7 +22,7 @@ each step.
 | Step | Expected | Work/school | Outlook.com | Google (control) |
 | --- | --- | --- | --- | --- |
 | 1. Enable flags for the run | `enabled=true`, `live=true`; the picker shows Microsoft active | not run | not run | not run |
-| 2. Connect; `email_search`, `email_get_thread`, `email_get_attachment` | each returns data | not run | not run | not run |
+| 2. Connect; `email_search` (with `text` and by `subject` only), `email_get_thread`, `email_get_attachment` | each returns data; both searches give the same message the same id | not run | not run | not run |
 | 3. `email_create_draft`, `email_update_draft` (id unchanged), `email_request_send` to a second test mailbox, passkey approval | ledger claimed, dispatching, submitted, sent; recipient copy has the approved From, recipients, subject and body | not run | not run | not run |
 | 4. Send with send disabled | rejected with `send_disabled` | not run | not run | not run |
 | 5. Admin consent | a work tenant that has not approved moose shows "Your organization needs to approve moose" with the admin consent link; after an administrator approves, connect succeeds | not run | n/a | n/a |

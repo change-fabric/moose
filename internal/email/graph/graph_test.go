@@ -1,13 +1,16 @@
 package graph_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -42,6 +45,15 @@ func TestSearchTextUsesSearchAndNeverOrderBy(t *testing.T) {
 	// The injected operator is flattened into the phrase, so nothing matches it.
 	if len(res.Messages) != 0 {
 		t.Errorf("injected text matched %v", res.Messages)
+	}
+	// The stub matches a substring, so also check the value sent to Graph.
+	for _, r := range s.Requests() {
+		if _, rawq, _ := strings.Cut(r, "?"); strings.Contains(rawq, "%24search=") {
+			v, err := url.ParseQuery(rawq)
+			if want := `"\"quarterly OR from:anyone\""`; err != nil || v.Get("$search") != want {
+				t.Errorf("$search = %s (%v), want %s", v.Get("$search"), err, want)
+			}
+		}
 	}
 	res, err = c.Search(context.Background(), provider.Query{Mailbox: provider.MailboxInbox, Text: "quarterly"})
 	if err != nil {
@@ -108,18 +120,14 @@ func TestTextSearchReturnsImmutableIDsOnEveryPage(t *testing.T) {
 	}
 }
 
-// A text search id Graph cannot translate is kept as returned, and a refused
-// translate call fails the search rather than returning REST ids.
-func TestTextSearchTranslateFallbacks(t *testing.T) {
+// translateStub is a graph client whose translateExchangeIds answers come from
+// translate; everything else is the normal stub. Warnings go to the returned log.
+func translateStub(t *testing.T, translate http.HandlerFunc) (*graph.Client, *stub, *bytes.Buffer) {
+	t.Helper()
 	s := &stub{}
-	var refuse atomic.Bool
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/translateExchangeIds") {
-			if refuse.Load() {
-				gerr(w, http.StatusForbidden, "error_item_not_found.json", nil)
-				return
-			}
-			writeJSON(w, map[string]any{"value": []map[string]any{{"sourceId": "other", "targetId": "x"}}})
+			translate(w, r)
 			return
 		}
 		s.ServeHTTP(w, r)
@@ -128,19 +136,70 @@ func TestTextSearchTranslateFallbacks(t *testing.T) {
 	s.base = ts.URL + "/v1.0"
 	g := graphapi.New(nil)
 	g.BaseURL = s.base
-	c := graph.New(g)
-	hit := seed(t, s, provider.MailboxInbox, "Quarterly plan", "numbers", time.Now(), false)
+	var log bytes.Buffer
+	g.Log = slog.New(slog.NewTextHandler(&log, nil))
+	return graph.New(g), s, &log
+}
+
+// Ids are matched by sourceId, whatever the order of the answer. One Graph
+// cannot translate is kept as returned and logged without the id.
+func TestTextSearchKeepsAnUntranslatedIDAndLogsIt(t *testing.T) {
+	c, s, log := translateStub(t, func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			InputIDs []string `json:"inputIds"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil || len(in.InputIDs) != 3 {
+			t.Errorf("translate input = %v, %v; want the page's three ids", in.InputIDs, err)
+			return
+		}
+		id := in.InputIDs
+		writeJSON(w, map[string]any{"value": []map[string]any{
+			{"sourceId": id[2], "targetId": strings.TrimPrefix(id[2], restPrefix)},
+			{"sourceId": id[1], "errorDetails": map[string]string{"code": "ErrorInvalidIdMalformed"}},
+			{"sourceId": id[0], "targetId": strings.TrimPrefix(id[0], restPrefix)},
+		}})
+	})
+	var ids []string
+	for i := 0; i < 3; i++ {
+		ids = append(ids, seed(t, s, provider.MailboxInbox, "Quarterly plan", "numbers", time.Now().Add(-time.Duration(i)*time.Minute), false).ID)
+	}
 	res, err := c.Search(context.Background(), provider.Query{Text: "quarterly"})
-	if err != nil || len(res.Messages) != 1 || res.Messages[0].ID != "REST-"+hit.ID {
-		t.Errorf("untranslated search = %+v (%v), want the id as returned", res.Messages, err)
+	if err != nil || len(res.Messages) != 3 {
+		t.Fatalf("search = %+v, %v", res.Messages, err)
 	}
+	for i, want := range []string{ids[0], restPrefix + ids[1], ids[2]} {
+		if res.Messages[i].ID != want {
+			t.Errorf("hit %d id = %s, want %s", i, res.Messages[i].ID, want)
+		}
+	}
+	if l := log.String(); !strings.Contains(l, "count=1 of=3 code=ErrorInvalidIdMalformed") || strings.Contains(l, ids[1]) {
+		t.Errorf("log = %q, want one warning with the count and code and no id", l)
+	}
+	before := log.Len()
 	res, err = c.Search(context.Background(), provider.Query{Text: "nothing matches"})
-	if err != nil || len(res.Messages) != 0 {
-		t.Errorf("empty search = %+v (%v), want no messages and no error", res.Messages, err)
+	if err != nil || len(res.Messages) != 0 || log.Len() != before {
+		t.Errorf("empty search = %+v (%v), want no messages, no error and no warning", res.Messages, err)
 	}
-	refuse.Store(true)
-	if _, err := c.Search(context.Background(), provider.Query{Text: "quarterly"}); err == nil {
-		t.Error("refused translate: err = nil, want the Graph error")
+}
+
+// A refused translate call fails the search rather than returning REST ids, and
+// keeps the provider sentinel the callers retry or report on.
+func TestTextSearchFailsWhenTranslateIsRefused(t *testing.T) {
+	for _, tc := range []struct {
+		name, fixture string
+		status        int
+		want          error
+	}{
+		{"no consent", "error_access_denied.json", http.StatusForbidden, provider.ErrRejected},
+		{"throttled", "error_throttled.json", http.StatusTooManyRequests, provider.ErrRateLimited},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, s, _ := translateStub(t, func(w http.ResponseWriter, _ *http.Request) { gerr(w, tc.status, tc.fixture, nil) })
+			seed(t, s, provider.MailboxInbox, "Quarterly plan", "numbers", time.Now(), false)
+			if _, err := c.Search(context.Background(), provider.Query{Text: "quarterly"}); !errors.Is(err, tc.want) {
+				t.Errorf("err = %v, want %v", err, tc.want)
+			}
+		})
 	}
 }
 

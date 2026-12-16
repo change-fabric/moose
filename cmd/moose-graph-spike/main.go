@@ -83,6 +83,7 @@ func probes() []probe {
 		{"calendar-403", false, probeCalendar403},
 		{"wellknown-folders", false, probeWellKnownFolders},
 		{"immutable-id", false, probeImmutableID},
+		{"search-immutable-id", false, probeSearchImmutableID},
 		{"search-filter", false, probeSearchFilter},
 		{"inefficient-filter", false, probeInefficientFilter},
 		{"kql-quoting", false, probeKQLQuoting},

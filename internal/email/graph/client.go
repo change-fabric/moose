@@ -240,7 +240,8 @@ func (c *Client) Search(ctx context.Context, q provider.Query) (provider.SearchR
 // answers $search with REST ids even when the request carries the ImmutableId
 // Prefer header (issue #141), so the same message would otherwise get one id
 // from a text search and another from a filter search, GetMessage or
-// CreateDraft. An id Graph cannot translate is kept as returned. UNVERIFIED
+// CreateDraft. An id Graph cannot translate is kept as returned and logged as a
+// warning, with a count and the error code but never the id. UNVERIFIED
 // spike row "search-immutable-id" in docs/microsoft-graph-spike.md.
 func (c *Client) immutableIDs(ctx context.Context, msgs []message) error {
 	if len(msgs) == 0 {
@@ -256,21 +257,33 @@ func (c *Client) immutableIDs(ctx context.Context, msgs []message) error {
 		Value []struct {
 			SourceID string `json:"sourceId"`
 			TargetID string `json:"targetId"`
+			Error    struct {
+				Code string `json:"code"`
+			} `json:"errorDetails"`
 		} `json:"value"`
 	}
 	if err := c.sendJSON(ctx, http.MethodPost, "/me/translateExchangeIds", body, &res); err != nil {
 		return err
 	}
 	ids := make(map[string]string, len(res.Value))
+	code := ""
 	for _, r := range res.Value {
 		if r.SourceID != "" && r.TargetID != "" {
 			ids[r.SourceID] = r.TargetID
+		} else if code == "" {
+			code = r.Error.Code
 		}
 	}
+	kept := 0
 	for i := range msgs {
 		if id, ok := ids[msgs[i].ID]; ok {
 			msgs[i].ID = id
+		} else {
+			kept++
 		}
+	}
+	if kept > 0 && c.g.Log != nil {
+		c.g.Log.WarnContext(ctx, "graph: search ids not translated", "count", kept, "of", len(msgs), "code", code)
 	}
 	return nil
 }
