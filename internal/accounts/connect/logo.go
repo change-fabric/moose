@@ -78,9 +78,10 @@ func (s *Server) saveLogo(w http.ResponseWriter, r *http.Request, owner string, 
 	s.apiUpdated(w, r, owner, a.ID)
 }
 
-// apiLogo serves one stored logo to its signed-in owner. The id in the path
-// changes with every upload, so the browser may keep the picture; signing out
-// clears it (Clear-Site-Data).
+// apiLogo serves one stored logo to its signed-in owner. It stays no-store like
+// the rest of these routes: an open approval keeps the id of a logo that was
+// since replaced or deleted, and a cached copy would still appear beside the
+// address.
 func (s *Server) apiLogo(w http.ResponseWriter, r *http.Request) {
 	owner, ok := s.apiOwner(w, r)
 	if !ok {
@@ -95,8 +96,6 @@ func (s *Server) apiLogo(w http.ResponseWriter, r *http.Request) {
 		s.apiOpFail(w, internalErr("get logo", err))
 		return
 	}
-	h := w.Header()
-	h.Set("Content-Type", "image/png")
-	h.Set("Cache-Control", "private, max-age=86400")
+	w.Header().Set("Content-Type", "image/png")
 	_, _ = w.Write(png)
 }

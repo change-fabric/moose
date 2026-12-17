@@ -48,6 +48,11 @@ for (const [name, width] of [["desktop", WIDE], ["phone", NARROW]] as const) {
       await expect(panel.getByRole("status")).toHaveText("Logo removed.");
       await expect(panel.getByRole("button", { name: "Add logo" })).toBeFocused();
       await expect(mark).toHaveCount(0);
+      await openApprovals(page);
+      await row(page, /Wearing a logo/).click();
+      await expect(addr).toHaveText(ADDRESS);
+      await expect(from.locator(".swatch-id")).toHaveText("S");
+      await expect(logo).toHaveCount(0);
       expect(blocked, "the page policy allows the logo").toEqual([]);
     });
   });

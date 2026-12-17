@@ -22,10 +22,11 @@ github.com/change-fabric/moose/internal/accounts/accountspage 100.0
 github.com/change-fabric/moose/internal/accounts/connect 88.1
 github.com/change-fabric/moose/internal/accounts/envelope 88.1
 github.com/change-fabric/moose/internal/accounts/fanout 34.9
+github.com/change-fabric/moose/internal/accounts/logo 96.1
 github.com/change-fabric/moose/internal/accounts/oauthwire 0.0
 github.com/change-fabric/moose/internal/accounts/palette 93.3
 github.com/change-fabric/moose/internal/accounts/scopes 94.8
-github.com/change-fabric/moose/internal/accounts/store 27.1
+github.com/change-fabric/moose/internal/accounts/store 29.4
 github.com/change-fabric/moose/internal/accounts/store/dynamo 86.2
 github.com/change-fabric/moose/internal/accounts/store/sqlite 81.9
 github.com/change-fabric/moose/internal/approvalevent 100.0

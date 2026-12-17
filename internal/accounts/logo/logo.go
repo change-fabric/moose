@@ -13,12 +13,11 @@ import (
 	stddraw "image/draw"
 	"image/jpeg"
 	"image/png"
+	"math"
 	"net/http"
 
 	"golang.org/x/image/draw"
 	"golang.org/x/image/webp"
-
-	"github.com/change-fabric/moose/internal/accounts/palette"
 )
 
 const (
@@ -66,7 +65,8 @@ var decoders = map[string]decoder{
 // Normalize decodes raw and returns it as a Side by Side opaque PNG. The whole
 // picture is kept: one that is not square is centred on a plate.
 func Normalize(raw []byte) ([]byte, error) {
-	d, ok := decoders[http.DetectContentType(raw)]
+	kind := http.DetectContentType(raw)
+	d, ok := decoders[kind]
 	if !ok {
 		return nil, ErrType
 	}
@@ -80,6 +80,10 @@ func Normalize(raw []byte) ([]byte, error) {
 	if cfg.Width < 1 || cfg.Height < 1 {
 		return nil, ErrUnreadable
 	}
+	turn := 1
+	if kind == "image/jpeg" {
+		turn = orientation(raw)
+	}
 	src, err := d.decode(bytes.NewReader(raw))
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrUnreadable, err)
@@ -89,6 +93,8 @@ func Normalize(raw []byte) ([]byte, error) {
 	w, h := max(1, cfg.Width*Side/longest), max(1, cfg.Height*Side/longest)
 	fit := image.NewRGBA(image.Rect(0, 0, w, h))
 	draw.CatmullRom.Scale(fit, fit.Bounds(), src, src.Bounds(), draw.Src, nil)
+	fit = upright(fit, turn)
+	w, h = fit.Bounds().Dx(), fit.Bounds().Dy()
 	back, ok := plate(fit)
 	if !ok {
 		return nil, ErrBlank
@@ -108,26 +114,69 @@ func Normalize(raw []byte) ([]byte, error) {
 // minContrast is WCAG's floor for a graphic against what it sits on.
 const minContrast = 3
 
+var (
+	white = color.RGBA{R: 255, G: 255, B: 255, A: 255}
+	dark  = color.RGBA{R: 0x18, G: 0x19, B: 0x1d, A: 255}
+)
+
 // plate picks what goes behind the picture. A stored logo is opaque so it looks
-// the same in light and dark mode. A picture with its own background extends it;
-// a transparent one gets white, or near-black when its ink is too pale for
-// white. ok is false when there is nothing to see.
+// the same in light and dark mode. An opaque picture extends its own background.
+// A transparent one gets white unless its palest ink would be lost there and
+// near-black shows its darkest ink better. ok is false when there is nothing to
+// see.
 func plate(m *image.RGBA) (back color.RGBA, ok bool) {
-	if c := m.RGBAAt(0, 0); c.A >= 250 {
+	// How much ink (alpha) there is at each luminance, in 256 steps.
+	var ink [256]int
+	total, opaque := 0, true
+	for i := 0; i < len(m.Pix); i += 4 {
+		a := int(m.Pix[i+3])
+		if a < 250 { // scaling can round an opaque pixel down a step
+			opaque = false
+		}
+		if a == 0 {
+			continue
+		}
+		straight := func(v uint8) uint8 { return uint8(min(255, int(v)*255/a)) }
+		l := luminance(straight(m.Pix[i]), straight(m.Pix[i+1]), straight(m.Pix[i+2]))
+		ink[int(l*255+0.5)] += a
+		total += a
+	}
+	switch {
+	case total == 0:
+		return color.RGBA{}, false
+	case opaque:
+		c := m.RGBAAt(0, 0)
 		c.A = 255
 		return c, true
 	}
-	// RGBA is premultiplied, so these sums are already weighted by alpha.
-	var r, g, b, a uint64
-	for i := 0; i < len(m.Pix); i += 4 {
-		r, g, b, a = r+uint64(m.Pix[i]), g+uint64(m.Pix[i+1]), b+uint64(m.Pix[i+2]), a+uint64(m.Pix[i+3])
+	// The darkest and the palest ink, each past a tenth of the whole so that
+	// smoothed edges do not decide.
+	at := func(share int) float64 {
+		sum := 0
+		for l, n := range ink {
+			if sum += n; sum*10 >= total*share {
+				return float64(l) / 255
+			}
+		}
+		return 1
 	}
-	if a == 0 {
-		return color.RGBA{}, false
+	onWhite := contrast(at(9), 1)
+	if onWhite >= minContrast || onWhite >= contrast(at(1), luminance(dark.R, dark.G, dark.B)) {
+		return white, true
 	}
-	ink := fmt.Sprintf("#%02x%02x%02x", r*255/a, g*255/a, b*255/a)
-	if palette.Contrast(ink, "#ffffff") < minContrast {
-		return color.RGBA{R: 0x18, G: 0x19, B: 0x1d, A: 255}, true
-	}
-	return color.RGBA{R: 255, G: 255, B: 255, A: 255}, true
+	return dark, true
 }
+
+// luminance is WCAG relative luminance.
+func luminance(r, g, b uint8) float64 {
+	lin := func(v uint8) float64 {
+		c := float64(v) / 255
+		if c <= 0.03928 {
+			return c / 12.92
+		}
+		return math.Pow((c+0.055)/1.055, 2.4)
+	}
+	return 0.2126*lin(r) + 0.7152*lin(g) + 0.0722*lin(b)
+}
+
+func contrast(a, b float64) float64 { return (max(a, b) + 0.05) / (min(a, b) + 0.05) }

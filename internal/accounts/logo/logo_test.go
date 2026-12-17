@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"hash/crc32"
 	"image"
 	"image/color"
@@ -107,6 +108,24 @@ func TestNormalizeKeepsTheWholePictureOnAPlate(t *testing.T) {
 	if p := at(m, 1, 1); p.R > 60 || !near(at(m, 64, 64), white) {
 		t.Errorf("white ink sits on %v, want near-black", p)
 	}
+	// Ink that touches the corner is not a background.
+	for name, c := range map[string]color.RGBA{"black": {0, 0, 0, 255}, "blue": {20, 40, 160, 255}, "white": white} {
+		e := image.NewNRGBA(image.Rect(0, 0, 200, 200))
+		for _, bar := range []image.Rectangle{image.Rect(0, 0, 40, 200), image.Rect(0, 0, 200, 40), image.Rect(0, 160, 200, 200)} {
+			draw.Draw(e, bar, image.NewUniform(c), image.Point{}, draw.Src)
+		}
+		m, _ = normalize(t, encPNG(t, e))
+		if ink, back := at(m, 5, 5), at(m, 80, 64); !near(ink, c) || (back == white) == (c == white) {
+			t.Errorf("a tight %s E has ink %v on %v", name, ink, back)
+		}
+	}
+	// A pale symbol over a smaller black word: white keeps the word readable.
+	two := image.NewNRGBA(image.Rect(0, 0, 200, 200))
+	draw.Draw(two, image.Rect(40, 10, 160, 130), image.NewUniform(color.RGBA{255, 204, 0, 255}), image.Point{}, draw.Src)
+	draw.Draw(two, image.Rect(20, 150, 180, 180), image.NewUniform(color.Black), image.Point{}, draw.Src)
+	if m, _ = normalize(t, encPNG(t, two)); at(m, 1, 1) != white {
+		t.Errorf("a black word sits on %v, want white", at(m, 1, 1))
+	}
 	// A sliver still has one pixel of height.
 	normalize(t, encPNG(t, fill(1000, 1, red)))
 }
@@ -182,4 +201,68 @@ func TestNormalizeBoundsTheStoredSize(t *testing.T) {
 		t.Errorf("noise is stored as %d bytes", len(out))
 	}
 	t.Logf("worst case: %d bytes", len(out))
+}
+
+// exif puts an Orientation tag in front of a JPEG's own segments.
+func exif(jpg []byte, order binary.AppendByteOrder, mark string, o uint16) []byte {
+	b := []byte("Exif\x00\x00" + mark)
+	b = order.AppendUint16(b, 42)
+	b = order.AppendUint32(b, 8)      // the directory follows
+	b = order.AppendUint16(b, 2)      // two entries
+	b = order.AppendUint16(b, 0x010f) // a camera make, to be skipped
+	b = append(b, make([]byte, 10)...)
+	b = order.AppendUint16(b, 0x0112)
+	b = order.AppendUint16(b, 3)
+	b = order.AppendUint32(b, 1)
+	b = order.AppendUint16(b, o)
+	b = order.AppendUint16(b, 0)
+	out := binary.BigEndian.AppendUint16([]byte{0xff, 0xd8, 0xff, 0xe1}, uint16(len(b)+2))
+	return append(append(out, b...), jpg[2:]...)
+}
+
+// The stored picture is 200 by 100 with a red block in its top left quarter.
+// Each orientation says where that corner belongs when it is seen upright.
+func TestNormalizeTurnsAJPEGUpright(t *testing.T) {
+	blue := color.RGBA{20, 20, 200, 255}
+	m := fill(200, 100, blue)
+	draw.Draw(m, image.Rect(0, 0, 100, 50), image.NewUniform(red), image.Point{}, draw.Src)
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, m, &jpeg.Options{Quality: 95}); err != nil {
+		t.Fatal(err)
+	}
+	jpg := buf.Bytes()
+	// Quarter centres of the 128 by 64 picture, centred on the plate, and of
+	// the 64 by 128 one when it is turned on its side.
+	flat := map[string]image.Point{"top left": {32, 48}, "top right": {96, 48}, "bottom left": {32, 80}, "bottom right": {96, 80}}
+	side := map[string]image.Point{"top left": {48, 32}, "top right": {80, 32}, "bottom left": {48, 96}, "bottom right": {80, 96}}
+	check := func(name string, raw []byte, spots map[string]image.Point, corner string) {
+		t.Helper()
+		got, _ := normalize(t, raw)
+		for where, p := range spots {
+			want := blue
+			if where == corner {
+				want = red
+			}
+			if c := at(got, p.X, p.Y); !near(c, want) {
+				t.Errorf("%s: %s is %v, want %v", name, where, c, want)
+			}
+		}
+	}
+	for i, corner := range []string{"top left", "top right", "bottom right", "bottom left", "top left", "top right", "bottom right", "bottom left"} {
+		o, spots := uint16(i+1), flat
+		if o >= 5 {
+			spots = side
+		}
+		check(fmt.Sprintf("II %d", o), exif(jpg, binary.LittleEndian, "II", o), spots, corner)
+		check(fmt.Sprintf("MM %d", o), exif(jpg, binary.BigEndian, "MM", o), spots, corner)
+	}
+	// A tag that makes no sense is ignored, and never reads out of bounds.
+	check("no tag", jpg, flat, "top left")
+	check("orientation 9", exif(jpg, binary.LittleEndian, "II", 9), flat, "top left")
+	check("bad byte order", exif(jpg, binary.LittleEndian, "XX", 6), flat, "top left")
+	far := exif(jpg, binary.LittleEndian, "II", 6)
+	binary.LittleEndian.PutUint32(far[16:], 0xfffffff0) // the directory offset
+	check("far directory", far, flat, "top left")
+	short := append([]byte{0xff, 0xd8, 0xff, 0xe1, 0, 12}, "Exif\x00\x00II*\x00"...)
+	check("short block", append(short, jpg[2:]...), flat, "top left")
 }

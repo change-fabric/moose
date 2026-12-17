@@ -73,7 +73,7 @@ func TestLogoUploadServeReplaceRemove(t *testing.T) {
 		t.Fatalf("served logo: %v, %v", m, err)
 	}
 	for k, want := range map[string]string{
-		"Content-Type": "image/png", "X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=86400",
+		"Content-Type": "image/png", "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store",
 	} {
 		if got := res.Header.Get(k); got != want {
 			t.Errorf("%s = %q, want %q", k, got, want)
@@ -90,8 +90,8 @@ func TestLogoUploadServeReplaceRemove(t *testing.T) {
 	if second == first {
 		t.Error("a replaced logo kept its id, so a browser would show the old one")
 	}
-	if res, _ := r.api("GET", logoPath+"/"+first, nil, nil); res.StatusCode != http.StatusNotFound || res.Header.Get("Cache-Control") != "no-store" {
-		t.Errorf("the replaced logo: %d, Cache-Control %q", res.StatusCode, res.Header.Get("Cache-Control"))
+	if res, _ := r.api("GET", logoPath+"/"+first, nil, nil); res.StatusCode != http.StatusNotFound {
+		t.Errorf("the replaced logo: %d", res.StatusCode)
 	}
 
 	res, _ = r.mutate("DELETE", logoPath, nil)
