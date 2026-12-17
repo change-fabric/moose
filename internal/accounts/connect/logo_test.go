@@ -125,8 +125,8 @@ func TestLogoRefusals(t *testing.T) {
 	r.seedAll()
 	tok := r.token()
 	good := picture(t)
-	wide := append([]byte{}, good...)
-	wide[16] = 1 // the header now claims 16 million pixels across
+	corrupt := append([]byte{}, good...)
+	corrupt[16] = 1 // the header's checksum no longer matches, so it cannot be read
 	for _, c := range []struct {
 		name, path string
 		raw        []byte
@@ -138,7 +138,7 @@ func TestLogoRefusals(t *testing.T) {
 		{"no account", "/connect/api/accounts/nope/logo", good, tok, http.StatusNotFound, "not_found"},
 		{"svg", logoPath, []byte(`<svg xmlns="http://www.w3.org/2000/svg"/>`), tok, http.StatusUnsupportedMediaType, "logo_type"},
 		{"too many bytes", logoPath, append(append([]byte{}, good...), make([]byte, logo.MaxUpload)...), tok, http.StatusRequestEntityTooLarge, "logo_too_large"},
-		{"broken", logoPath, wide, tok, http.StatusUnprocessableEntity, "logo_unreadable"},
+		{"broken", logoPath, corrupt, tok, http.StatusUnprocessableEntity, "logo_unreadable"},
 		{"transparent", logoPath, blank(t, 20), tok, http.StatusUnprocessableEntity, "logo_blank"},
 		{"too many pixels", logoPath, blank(t, logo.MaxSide+1), tok, http.StatusUnprocessableEntity, "logo_dimensions"},
 	} {

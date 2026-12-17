@@ -313,6 +313,8 @@ func TestNormalizeTurnsAJPEGUpright(t *testing.T) {
 	far := exif(jpg, binary.LittleEndian, "II", 6)
 	binary.LittleEndian.PutUint32(far[16:], 0xfffffff0) // the directory offset
 	check("far directory", far, flat, "top left")
+	padded := append([]byte{0xff, 0xd8, 0xff}, exif(jpg, binary.LittleEndian, "II", 6)[2:]...)
+	check("fill byte before the marker", padded, side, "top right")
 	short := append([]byte{0xff, 0xd8, 0xff, 0xe1, 0, 12}, "Exif\x00\x00II*\x00"...)
 	check("short block", append(short, jpg[2:]...), flat, "top left")
 }

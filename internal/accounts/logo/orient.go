@@ -12,6 +12,10 @@ import (
 func orientation(jpg []byte) int {
 	// Segments are FF, a marker, and a big-endian length that counts itself.
 	for p := 2; p+4 <= len(jpg) && jpg[p] == 0xff; {
+		if jpg[p+1] == 0xff {
+			p++ // a fill byte: any number of FF may come before a marker
+			continue
+		}
 		marker, size := jpg[p+1], int(binary.BigEndian.Uint16(jpg[p+2:]))
 		if marker == 0xda || size < 2 || p+2+size > len(jpg) {
 			return 1 // pixels start here, or the file lies about its length
