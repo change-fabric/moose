@@ -138,7 +138,7 @@ func (t handlerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 // approverBridge is the connect page's view of the approver, in process.
 type approverBridge struct{ sendflow.ConnectApprover }
 
-func newStack(opts Options, origin string) (*stack, error) {
+func newStack(opts Options, origin string, auth authOrigins) (*stack, error) {
 	if opts.Providers == "" {
 		opts.Providers = "google"
 	}
@@ -226,9 +226,9 @@ func newStack(opts Options, origin string) (*stack, error) {
 	s.send = &sendflow.Service{Store: s.emailSt, Seal: seal, Approver: s.client, Providers: s.provs,
 		ReceiptKey: pub, RPID: rpID, Live: true, Now: s.clk.Now, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 
-	adapters := []connect.Adapter{fakeGoogle(origin), fakeGoogleCalendar(origin)}
+	adapters := []connect.Adapter{fakeGoogle(origin, auth), fakeGoogleCalendar(origin, auth)}
 	if opts.Providers == "google,microsoft" {
-		adapters = append(adapters, newFakeMicrosoft(origin))
+		adapters = append(adapters, newFakeMicrosoft(origin, auth))
 	}
 	deps := connect.Deps{
 		Store: s.emailSt, Seal: seal, Adapters: adapters, BaseURL: origin, InsecureCookies: true,

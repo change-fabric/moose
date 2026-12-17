@@ -3,10 +3,29 @@ import { ApiError, loadAccounts } from "./api";
 import { AccountRow } from "./AccountRow";
 import { CheckIcon, WarningIcon } from "./icons";
 import { ProviderPicker } from "./ProviderPicker";
+import { ROUTES } from "../shell/router";
 import type { Account, AccountsResponse } from "./types";
 import "./accounts.css";
 
 type Load = { status: "loading" } | { status: "error"; error: ApiError } | { status: "ready"; data: AccountsResponse };
+
+// Blocked says that the browser refused to follow a form to the provider. It
+// takes focus because the control that was pressed can be far down the list.
+function Blocked() {
+  const ref = useRef<HTMLAnchorElement>(null);
+  useEffect(() => ref.current?.focus(), []);
+  return (
+    <div className="blocked" role="alert">
+      <p className="field-error">
+        <WarningIcon /> Your browser blocked the move to the provider's sign-in page. No account was connected. Load this page again, then retry.
+      </p>
+      <p className="muted">If it is blocked again, loading the page will not help. Ask whoever runs this moose whether your sign-in page is allowed.</p>
+      <a ref={ref} className="btn" href={ROUTES.accounts}>
+        Load the page again
+      </a>
+    </div>
+  );
+}
 
 // The accounts workspace: one bordered list, a single primary action, and Sign
 // out. The primary is Connect (it opens the provider picker) unless an account
@@ -17,7 +36,23 @@ type Load = { status: "loading" } | { status: "error"; error: ApiError } | { sta
 export function Accounts() {
   const [load, setLoad] = useState<Load>({ status: "loading" });
   const [picking, setPicking] = useState(false);
+  // How many times the browser has refused a hop; each one shows the message anew.
+  const [blocked, setBlocked] = useState(0);
   const connect = useRef<HTMLButtonElement>(null);
+
+  // A form whose redirect the page's policy refuses leaves the page as it was,
+  // with nothing to see. The violation event is the only sign of it. The picker
+  // closes because it would cover the message.
+  useEffect(() => {
+    const on = (e: SecurityPolicyViolationEvent) => {
+      // A report-only policy fires the same event but blocks nothing.
+      if (e.effectiveDirective !== "form-action" || e.disposition !== "enforce") return;
+      setPicking(false);
+      setBlocked((n) => n + 1);
+    };
+    document.addEventListener("securitypolicyviolation", on);
+    return () => document.removeEventListener("securitypolicyviolation", on);
+  }, []);
 
   const fetchAll = useCallback(() => {
     setLoad({ status: "loading" });
@@ -82,7 +117,8 @@ export function Accounts() {
         </button>
       </header>
 
-      {data.notice && (
+      {blocked > 0 && <Blocked key={blocked} />}
+      {blocked === 0 && data.notice && (
         <p className="notice" role="status">
           <CheckIcon /> {data.notice}
         </p>
