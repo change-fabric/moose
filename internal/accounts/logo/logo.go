@@ -134,11 +134,15 @@ func plate(m *image.RGBA) (back color.RGBA, ok bool) {
 	// as much as the alpha falls towards its neighbours, by luminance.
 	var edge [256]int
 	cover, total := 0, 0
+	hole := false
 	b := m.Bounds()
 	for y := range b.Dy() {
 		for x := range b.Dx() {
 			c := m.RGBAAt(x, y)
 			a := int(c.A)
+			if a < 128 && x > 0 && y > 0 && x < b.Dx()-1 && y < b.Dy()-1 {
+				hole = true
+			}
 			if a == 0 {
 				continue
 			}
@@ -155,8 +159,10 @@ func plate(m *image.RGBA) (back color.RGBA, ok bool) {
 	if cover == 0 {
 		return color.RGBA{}, false
 	}
-	// A stray soft pixel does not make a picture transparent.
-	if c := m.RGBAAt(0, 0); c.A >= 250 && cover*100 >= 95*255*b.Dx()*b.Dy() {
+	// A stray soft pixel on the edge does not make a picture transparent. A
+	// see-through pixel inside it does: it may be a letter cut out of a tile,
+	// which a plate of the tile's own colour would fill in.
+	if c := m.RGBAAt(0, 0); c.A >= 250 && !hole && cover*100 >= 95*255*b.Dx()*b.Dy() {
 		c.A = 255
 		return c, true
 	}

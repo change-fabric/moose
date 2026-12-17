@@ -126,6 +126,15 @@ func TestNormalizeKeepsTheWholePictureOnAPlate(t *testing.T) {
 	if m, _ = normalize(t, encPNG(t, soft)); !near(at(m, 64, 2), red) {
 		t.Errorf("margin of a banner with a soft edge is %v, want red", at(m, 64, 2))
 	}
+	// A small letter cut out of a tile stays a hole the plate shows through,
+	// not filled in with the tile's own colour.
+	tile := fill(512, 512, color.RGBA{0, 0x52, 0xcc, 255})
+	for _, bar := range []image.Rectangle{image.Rect(220, 200, 236, 312), image.Rect(220, 200, 290, 214), image.Rect(220, 249, 280, 263), image.Rect(220, 298, 290, 312)} {
+		draw.Draw(tile, bar, image.Transparent, image.Point{}, draw.Src)
+	}
+	if m, _ = normalize(t, encPNG(t, tile)); near(at(m, 57, 64), color.RGBA{0, 0x52, 0xcc, 255}) {
+		t.Errorf("a letter cut out of a tile was filled in: %v", at(m, 57, 64))
+	}
 	// A sliver still has one pixel of height.
 	normalize(t, encPNG(t, fill(1000, 1, red)))
 }
