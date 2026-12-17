@@ -6,6 +6,7 @@ package logo
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"image"
@@ -15,6 +16,7 @@ import (
 	"image/png"
 	"math"
 	"net/http"
+	"slices"
 
 	"golang.org/x/image/draw"
 	"golang.org/x/image/webp"
@@ -81,7 +83,7 @@ func Normalize(raw []byte) ([]byte, error) {
 		return nil, ErrUnreadable
 	}
 	turn := 1
-	if kind == "image/jpeg" {
+	if kind == "image/jpeg" { // browsers disagree on turning a WebP
 		turn = orientation(raw)
 	}
 	src, err := d.decode(bytes.NewReader(raw))
@@ -114,57 +116,76 @@ func Normalize(raw []byte) ([]byte, error) {
 // minContrast is WCAG's floor for a graphic against what it sits on.
 const minContrast = 3
 
-var (
-	white = color.RGBA{R: 255, G: 255, B: 255, A: 255}
-	dark  = color.RGBA{R: 0x18, G: 0x19, B: 0x1d, A: 255}
-)
+// plates are what a transparent picture can sit on, in order of preference.
+// The grey is for ink that is part white and part black.
+var plates = []color.RGBA{
+	{R: 0xff, G: 0xff, B: 0xff, A: 0xff},
+	{R: 0x18, G: 0x19, B: 0x1d, A: 0xff},
+	{R: 0x75, G: 0x75, B: 0x75, A: 0xff},
+}
 
 // plate picks what goes behind the picture. A stored logo is opaque so it looks
-// the same in light and dark mode. An opaque picture extends its own background.
-// A transparent one gets white unless its palest ink would be lost there and
-// near-black shows its darkest ink better. ok is false when there is nothing to
-// see.
+// the same in light and dark mode. A picture with its own background extends
+// it. A transparent one gets the first plate its ink can be seen on, or failing
+// that the one that shows it best. ok is false when there is nothing to see.
 func plate(m *image.RGBA) (back color.RGBA, ok bool) {
-	// How much ink (alpha) there is at each luminance, in 256 steps.
-	var ink [256]int
-	total, opaque := 0, true
-	for i := 0; i < len(m.Pix); i += 4 {
-		a := int(m.Pix[i+3])
-		if a < 250 { // scaling can round an opaque pixel down a step
-			opaque = false
+	// Only ink beside something clearer touches the plate: white lettering
+	// inside a dark badge does not need a dark plate. So each pixel counts for
+	// as much as the alpha falls towards its neighbours, by luminance.
+	var edge [256]int
+	cover, total := 0, 0
+	b := m.Bounds()
+	for y := range b.Dy() {
+		for x := range b.Dx() {
+			c := m.RGBAAt(x, y)
+			a := int(c.A)
+			if a == 0 {
+				continue
+			}
+			cover += a
+			fall := 0
+			for _, n := range []color.RGBA{m.RGBAAt(x-1, y), m.RGBAAt(x+1, y), m.RGBAAt(x, y-1), m.RGBAAt(x, y+1)} {
+				fall += max(0, a-int(n.A))
+			}
+			straight := func(v uint8) uint8 { return uint8(min(255, int(v)*255/a)) }
+			edge[int(luminance(straight(c.R), straight(c.G), straight(c.B))*255+0.5)] += fall
+			total += fall
 		}
-		if a == 0 {
-			continue
-		}
-		straight := func(v uint8) uint8 { return uint8(min(255, int(v)*255/a)) }
-		l := luminance(straight(m.Pix[i]), straight(m.Pix[i+1]), straight(m.Pix[i+2]))
-		ink[int(l*255+0.5)] += a
-		total += a
 	}
-	switch {
-	case total == 0:
+	if cover == 0 {
 		return color.RGBA{}, false
-	case opaque:
-		c := m.RGBAAt(0, 0)
+	}
+	// A stray soft pixel does not make a picture transparent.
+	if c := m.RGBAAt(0, 0); c.A >= 250 && cover*100 >= 95*255*b.Dx()*b.Dy() {
 		c.A = 255
 		return c, true
 	}
-	// The darkest and the palest ink, each past a tenth of the whole so that
-	// smoothed edges do not decide.
-	at := func(share int) float64 {
-		sum := 0
-		for l, n := range ink {
-			if sum += n; sum*10 >= total*share {
-				return float64(l) / 255
+	best := 0.0
+	for _, p := range plates {
+		on := luminance(p.R, p.G, p.B)
+		byContrast := make([]int, len(edge))
+		for l := range byContrast {
+			byContrast[l] = l
+		}
+		against := func(l int) float64 { return contrast(float64(l)/255, on) }
+		slices.SortFunc(byContrast, func(a, b int) int { return cmp.Compare(against(a), against(b)) })
+		// What all but the worst tenth of the ink reaches, so that smoothed
+		// edges do not decide.
+		worst, seen := 0.0, 0
+		for _, l := range byContrast {
+			if seen += edge[l]; seen*10 > total {
+				worst = against(l)
+				break
 			}
 		}
-		return 1
+		if worst >= minContrast {
+			return p, true
+		}
+		if worst > best {
+			back, best = p, worst
+		}
 	}
-	onWhite := contrast(at(9), 1)
-	if onWhite >= minContrast || onWhite >= contrast(at(1), luminance(dark.R, dark.G, dark.B)) {
-		return white, true
-	}
-	return dark, true
+	return back, true
 }
 
 // luminance is WCAG relative luminance.

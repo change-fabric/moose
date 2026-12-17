@@ -200,7 +200,7 @@ export function AccountRow({ account, entry, presets, csrf, primary = false, onC
           {refresh && <div className="row-action">{startForm(refresh, true)}</div>}
 
           <ColorPicker account={account} presets={presets} csrf={csrf} onChange={onChange} />
-          <LogoPicker account={account} csrf={csrf} onChange={onChange} />
+          {account.status !== "disconnected" && <LogoPicker account={account} csrf={csrf} onChange={onChange} />}
 
           <p className="muted last-used">{account.last_used}</p>
 

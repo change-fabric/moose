@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"github.com/change-fabric/moose/internal/accounts/logo"
+	"github.com/change-fabric/moose/internal/accounts/palette"
 )
 
 // A 1x1 opaque WebP.
@@ -119,15 +120,55 @@ func TestNormalizeKeepsTheWholePictureOnAPlate(t *testing.T) {
 			t.Errorf("a tight %s E has ink %v on %v", name, ink, back)
 		}
 	}
-	// A pale symbol over a smaller black word: white keeps the word readable.
-	two := image.NewNRGBA(image.Rect(0, 0, 200, 200))
-	draw.Draw(two, image.Rect(40, 10, 160, 130), image.NewUniform(color.RGBA{255, 204, 0, 255}), image.Point{}, draw.Src)
-	draw.Draw(two, image.Rect(20, 150, 180, 180), image.NewUniform(color.Black), image.Point{}, draw.Src)
-	if m, _ = normalize(t, encPNG(t, two)); at(m, 1, 1) != white {
-		t.Errorf("a black word sits on %v, want white", at(m, 1, 1))
+	// One soft row does not cost a banner its background.
+	soft := fill(400, 100, red)
+	draw.Draw(soft, image.Rect(0, 99, 400, 100), image.NewUniform(color.NRGBA{200, 20, 20, 128}), image.Point{}, draw.Src)
+	if m, _ = normalize(t, encPNG(t, soft)); !near(at(m, 64, 2), red) {
+		t.Errorf("margin of a banner with a soft edge is %v, want red", at(m, 64, 2))
 	}
 	// A sliver still has one pixel of height.
 	normalize(t, encPNG(t, fill(1000, 1, red)))
+}
+
+// Every colour that touches the plate has to be seen on it.
+func TestNormalizePicksAPlateForMixedInk(t *testing.T) {
+	black, navy, green := color.RGBA{A: 255}, color.RGBA{0x1a, 0x2b, 0x5c, 255}, color.RGBA{0, 0x3b, 0x1f, 255}
+	yellow, blue := color.RGBA{255, 204, 0, 255}, color.RGBA{0, 0x52, 0xcc, 255}
+	type bar struct {
+		r image.Rectangle
+		c color.RGBA
+	}
+	symbol, inside, word := image.Rect(40, 10, 160, 130), image.Rect(52, 22, 148, 118), image.Rect(20, 150, 180, 180)
+	for name, tc := range map[string]struct {
+		bars  []bar
+		white bool // the plate has to be the white one
+	}{
+		"white symbol outlined in black, black word": {[]bar{{symbol, black}, {inside, white}, {word, black}}, true},
+		"white symbol outlined in navy, navy word":   {[]bar{{symbol, navy}, {inside, white}, {word, navy}}, true},
+		"green badge with a white bar":               {[]bar{{symbol, green}, {image.Rect(60, 60, 140, 80), white}}, true},
+		"yellow symbol, black word":                  {[]bar{{symbol, yellow}, {word, black}}, false},
+		"white symbol, black word":                   {[]bar{{symbol, white}, {word, black}}, false},
+		"blue symbol, white word":                    {[]bar{{symbol, blue}, {word, white}}, false},
+	} {
+		src := image.NewNRGBA(image.Rect(0, 0, 200, 200))
+		for _, b := range tc.bars {
+			draw.Draw(src, b.r, image.NewUniform(b.c), image.Point{}, draw.Src)
+		}
+		m, _ := normalize(t, encPNG(t, src))
+		back := at(m, 1, 1)
+		if tc.white && back != white {
+			t.Errorf("%s: plate is %v, want white", name, back)
+		}
+		hex := func(c color.RGBA) string { return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B) }
+		for _, b := range tc.bars {
+			if b.r == inside || b.r.Dy() == 20 {
+				continue // enclosed, so it never meets the plate
+			}
+			if got := palette.Contrast(hex(b.c), hex(back)); got < 2.5 {
+				t.Errorf("%s: %v on %v has contrast %.2f", name, b.c, back, got)
+			}
+		}
+	}
 }
 
 // chunk appends a PNG chunk before IEND.
