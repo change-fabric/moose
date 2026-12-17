@@ -167,13 +167,16 @@ func buildConnect(ctx context.Context, cfg config.Config, log *slog.Logger, load
 		guard = &session.Guard{Manager: mgr, Revocations: session.StoreRevocations{Store: st},
 			Insecure: base.Scheme != "https", Log: log}
 	}
+	// owner must be whoever auth signs in, since logos are stored under that
+	// login and read back under owner.
 	var auth connect.Authenticator = connect.SessionAuth{Guard: guard}
+	owner := e.Owner
 	if cfg.Env == config.EnvDev && cfg.DevIdentity != "" {
 		log.Warn("moose-email: dev identity signs every connect request in as " + cfg.DevIdentity)
-		auth = connect.StaticOwner(cfg.DevIdentity)
+		auth, owner = connect.StaticOwner(cfg.DevIdentity), cfg.DevIdentity
 	}
 	deps := connect.Deps{
-		Store: st, Seal: seal, Adapters: adapters, Auth: auth, Owner: e.Owner, Guard: guard, ServiceSecret: key, Approver: enableAp,
+		Store: st, Seal: seal, Adapters: adapters, Auth: auth, Owner: owner, Guard: guard, ServiceSecret: key, Approver: enableAp,
 		BaseURL: e.BaseURL, InsecureCookies: base.Scheme != "https", Log: log,
 		CalendarEnabled: e.Calendar.Enabled,
 	}
