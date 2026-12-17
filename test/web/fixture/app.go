@@ -232,7 +232,7 @@ func newStack(opts Options, origin string, auth authOrigins) (*stack, error) {
 	}
 	deps := connect.Deps{
 		Store: s.emailSt, Seal: seal, Adapters: adapters, BaseURL: origin, InsecureCookies: true,
-		Approver: approverBridge{sendflow.ConnectApprover{Approver: s.client}}, Auth: connect.SessionAuth{Guard: s.guard},
+		Approver: approverBridge{sendflow.ConnectApprover{Approver: s.client}}, Auth: connect.SessionAuth{Guard: s.guard}, Owner: owner,
 		Guard: s.guard, ServiceSecret: s.secret, CalendarEnabled: true, Now: s.clk.Now, Bundle: bundle, Enables: s.send,
 	}
 	if smtp {

@@ -7,10 +7,12 @@ import (
 	"image/png"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/change-fabric/moose/internal/accounts/connect"
+	"github.com/change-fabric/moose/internal/accounts/connect/connecttest"
 	"github.com/change-fabric/moose/internal/accounts/logo"
 	"github.com/change-fabric/moose/internal/accounts/store"
 )
@@ -98,6 +100,53 @@ func TestLogoUploadServeReplaceRemove(t *testing.T) {
 	r.wantStatus(res, http.StatusOK)
 	if v := r.view("acct-custom"); v.Logo != "" || v.Color.Hex != "#3a6ea5" {
 		t.Errorf("after removal: logo %q color %s", v.Logo, v.Color.Hex)
+	}
+}
+
+// An approval link opens without a session, so the picture does too, by its id.
+// Nothing else about the account does.
+func TestLogoIsServedByIDWithoutASession(t *testing.T) {
+	r := newAPIRig(t, setGoogle, false)
+	r.seedAll()
+	res, _ := r.upload(logoPath, picture(t), r.token())
+	r.wantStatus(res, http.StatusOK)
+	id := r.view("acct-custom").Logo
+
+	srv, err := connect.New(connect.Deps{
+		Store: r.st, Seal: r.seal, Adapters: []connect.Adapter{connecttest.Google("pat@example.com")}, BaseURL: r.app.URL,
+		Auth: connect.SessionAuth{Guard: r.guard}, Guard: r.guard, Owner: owner,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+	for _, c := range []struct {
+		method, path string
+		status       int
+	}{
+		{"GET", logoPath + "/" + id, http.StatusOK},
+		{"GET", logoPath + "/wrong", http.StatusNotFound},
+		{"GET", "/connect/api/accounts/acct-sending/logo/" + id, http.StatusNotFound},
+		{"GET", "/connect/api/accounts", http.StatusUnauthorized},
+		{"PUT", logoPath, http.StatusUnauthorized},
+		{"DELETE", logoPath, http.StatusUnauthorized},
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(c.method, r.app.URL+c.path, nil))
+		if rec.Code != c.status {
+			t.Errorf("%s %s signed out: %d, want %d", c.method, c.path, rec.Code, c.status)
+		}
+		if c.status == http.StatusOK && (rec.Header().Get("Content-Type") != "image/png" || rec.Header().Get("Cache-Control") != "no-store" || len(rec.Result().Cookies()) != 0) {
+			t.Errorf("headers of the served logo: %v", rec.Header())
+		}
+	}
+
+	res, _ = r.mutate("DELETE", logoPath, nil)
+	r.wantStatus(res, http.StatusOK)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", r.app.URL+logoPath+"/"+id, nil))
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("a removed logo, signed out: %d, want 404", rec.Code)
 	}
 }
 

@@ -143,6 +143,9 @@ type Deps struct {
 	// named here, or Google through OAuth, can be connected or reconnected.
 	Adapters []Adapter
 	Auth     Authenticator
+	// Owner is the single tenant owner. With it an account logo is served to
+	// whoever holds its id (see apiLogo); empty keeps logos behind the session.
+	Owner string
 	// Guard owns sign-out and, with ServiceSecret, the HMAC revocation API the
 	// approver calls. The caller wraps the whole app in Guard.Middleware so a
 	// pending revocation is retried on every request. Nil in dev setups that

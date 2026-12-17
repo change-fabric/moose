@@ -23,7 +23,7 @@ func TestBannerShowsTheAccountInItsPaletteColour(t *testing.T) {
 		`>Work</p>`, // nickname, large
 		`<span class="local">alice</span><wbr><span class="at">@</span><span class="domain">example.com</span>`, // local part and domain separated
 		`class="dn">Alice Doe`,                                    // display name
-		`class="monogram" aria-hidden="true">W`,                   // monogram
+		`class="monogram"><span aria-hidden="true">W`,             // monogram
 		`Sending from &middot; ` + palette.LegacyAt(0).Name,       // colour named in text, not by colour alone
 		`Last sent from this account 3h ago to 2 recipients`,      // metadata-only context
 		`Approving confirms: Send from Work (alice@example.com).`, // approving names the account (D7)

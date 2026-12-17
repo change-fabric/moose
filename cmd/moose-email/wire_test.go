@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/change-fabric/moose/internal/accounts/connect"
 	"github.com/change-fabric/moose/internal/accounts/oauthwire"
+	"github.com/change-fabric/moose/internal/accounts/store"
 	"github.com/change-fabric/moose/internal/approver/receipt"
 	"github.com/change-fabric/moose/internal/config"
 )
@@ -238,6 +240,38 @@ func TestOAuthProtectsMCPAndServesTheAuthorizationServer(t *testing.T) {
 		if res.StatusCode != want {
 			t.Errorf("GET %s = %d, want %d", path, res.StatusCode, want)
 		}
+	}
+}
+
+// An approval link opens without a session and shows the account's logo, so the
+// deployed wiring must name the owner whose logos are served.
+func TestLogoIsServedWithoutASession(t *testing.T) {
+	// A dev identity that differs from email.owner owns the accounts, so the
+	// logo must be read back under it.
+	for _, dev := range []string{"", "alice"} {
+		ctx, cfg := context.Background(), oauthConfig(t)
+		cfg.DevIdentity = dev
+		w, err := buildConnect(ctx, cfg, quiet, noAWS)
+		if err != nil {
+			t.Fatal(err)
+		}
+		owner := cmp.Or(dev, cfg.Email.Owner)
+		a := store.Account{Owner: owner, ID: "acc_1", Provider: store.ProviderGoogle, ProviderUID: "u1", Address: "a@example.com", Nickname: "a", Status: store.StatusOK}
+		if err := w.store.CreateAccount(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.store.SetAccountLogo(ctx, a.Owner, a.ID, []byte("png")); err != nil {
+			t.Fatal(err)
+		}
+		if a, err = w.store.GetAccount(ctx, a.Owner, a.ID); err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		w.connect.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/connect/api/accounts/acc_1/logo/"+a.LogoID, nil))
+		if rec.Code != http.StatusOK || rec.Body.String() != "png" {
+			t.Errorf("dev identity %q: %d %q", dev, rec.Code, rec.Body)
+		}
+		w.store.Close()
 	}
 }
 

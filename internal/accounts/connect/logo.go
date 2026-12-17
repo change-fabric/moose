@@ -78,14 +78,22 @@ func (s *Server) saveLogo(w http.ResponseWriter, r *http.Request, owner string, 
 	s.apiUpdated(w, r, owner, a.ID)
 }
 
-// apiLogo serves one stored logo to its signed-in owner. It stays no-store like
-// the rest of these routes: an open approval keeps the id of a logo that was
-// since replaced or deleted, and a cached copy would still appear beside the
-// address.
+// apiLogo serves one stored logo. It is the one read here that needs no
+// session: an approval link opens without one and shows the logo beside the
+// From address. The logo's random id is the key to it, a new one per upload,
+// and it is written only where the owner or the holder of an approval link
+// reads it.
+//
+// It stays no-store like the rest of these routes: an open approval keeps the
+// id of a logo that was since replaced or deleted, and a cached copy would
+// still appear beside the address.
 func (s *Server) apiLogo(w http.ResponseWriter, r *http.Request) {
-	owner, ok := s.apiOwner(w, r)
-	if !ok {
-		return
+	owner := s.d.Owner
+	if owner == "" {
+		var ok bool
+		if owner, ok = s.apiOwner(w, r); !ok {
+			return
+		}
 	}
 	png, err := s.d.Store.AccountLogo(r.Context(), owner, r.PathValue("id"), r.PathValue("logo"))
 	if errors.Is(err, store.ErrNotFound) {

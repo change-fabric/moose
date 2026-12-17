@@ -169,6 +169,42 @@ func TestApprovalPageAndStatePoll(t *testing.T) {
 	}
 }
 
+// The page may load one picture, the sending account's logo, and only while it
+// shows one. The letter is there either way, for when the logo does not load.
+func TestApprovalPageAllowsOnlyTheAccountsLogo(t *testing.T) {
+	r := newRig(t)
+	create := func(key, logo string, siblings ...api.Sibling) string {
+		payload, _ := json.Marshal(api.SendEnablePayload{Owner: testOwner, AccountID: "acc_work", FromAddress: "alice@example.com"})
+		preview, _ := json.Marshal(api.Preview{Action: "Enable sending", AccountID: "acc_work", Nickname: "Work", FromAddress: "alice@example.com", Logo: logo, Siblings: siblings})
+		resp, _, err := r.client.Create(context.Background(), api.CreateBody{IdempotencyKey: key, Kind: api.KindAccountSendEnable, Payload: payload, Preview: preview})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.RequestID
+	}
+	const path = "/connect/api/accounts/acc_work/logo/"
+	for _, c := range []struct{ name, id, logo, img string }{
+		{"logo", create("k1", "logo1"), path + "logo1", " img-src " + testOrigin + path + "logo1;"},
+		{"no logo", create("k2", ""), "", ""},
+		{"look-alike", create("k3", "logo1", api.Sibling{AccountID: "acc_two", Nickname: "Other", Address: "a1ice@example.com"}), "", ""},
+		// An id cannot end the directive and start another.
+		{"hostile id", create("k4", "x; script-src *"), path + "x%3B%20script-src%20%2A", " img-src " + testOrigin + path + "x%3B%20script-src%20%2A;"},
+	} {
+		page := r.do(http.MethodGet, "/approve/r/"+c.id, "", nil)
+		body, csp := page.Body.String(), page.Header().Get("Content-Security-Policy")
+		_, rest, _ := strings.Cut(csp, "connect-src 'self';")
+		if want := c.img + " base-uri 'none'; form-action 'none'; frame-ancestors 'none'"; rest != want {
+			t.Errorf("%s: policy %q, want it to end %q", c.name, csp, want)
+		}
+		if got := strings.Contains(body, `<img id="logo" src="`+c.logo+`" alt="Account logo">`); got != (c.logo != "") || strings.Contains(body, "<img") != (c.logo != "") {
+			t.Errorf("%s: the picture on the page is wrong", c.name)
+		}
+		if !strings.Contains(body, `<span aria-hidden="true">W</span>`) {
+			t.Errorf("%s: the page lacks the account's letter", c.name)
+		}
+	}
+}
+
 func TestUnknownRequestIs404OnPageAndState(t *testing.T) {
 	r := newRig(t)
 	if c := r.do(http.MethodGet, "/approve/r/nope", "", nil).Code; c != http.StatusNotFound {
