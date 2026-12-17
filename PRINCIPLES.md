@@ -61,6 +61,13 @@ TTL lag (up to 48 hours), and readers check expiry. Attachments sit in a
 private bucket for about an hour until the sweeper deletes them; extracted
 text is never stored. Credentials are KMS-sealed.
 
+The one picture moose stores is an account logo the owner uploads: redrawn as
+a 128 pixel PNG (at most about 50 KB, nothing of the original file), in a row
+of its own in the email table until it is replaced, removed or the account is
+disconnected. That table has point-in-time recovery, so a deleted logo stays
+restorable from its backups for up to 35 days. An approval's sealed preview
+holds only the logo's random id.
+
 Enforcer: cmd/moose-attach-sweeper/main_test.go TestRunDeletesOldObjectsAndPublishesTheMetric
 Enforcer: internal/accounts/envelope/envelope_test.go TestRoundTripAndNoPlaintextInBlob
 Enforcer: internal/approver/store/store_test.go TestHistoryContentSealedNoPlaintext
@@ -73,6 +80,9 @@ Enforcer: internal/approver/store/store_test.go TestReaderAcceptsLegacyAndSealed
 Enforcer: internal/approver/history_test.go TestWritersEmitSealedShapeOnly
 Enforcer: internal/email/outbox/outbox_test.go TestOutboxHoldsNoPayload
 Enforcer: internal/config/config_approver_test.go TestHistoryRetentionBounds
+Enforcer: internal/accounts/logo/logo_test.go TestNormalizeDropsMetadataAndTrailingBytes
+Enforcer: internal/accounts/logo/logo_test.go TestNormalizeBoundsTheStoredSize
+Enforcer: internal/accounts/connect/logo_test.go TestLogoIsDeletedOnDisconnect
 
 ## Every route is named in ingress.tf
 

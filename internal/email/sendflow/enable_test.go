@@ -218,6 +218,9 @@ func TestEnableRequestCarriesTheBannerFields(t *testing.T) {
 	if err := r.st.UpdateAccount(ctx, a.Owner, a.ID, store.AccountPatch{ColorIndex: store.Ptr(3), DisplayName: store.Ptr("Pat Work"), Color: store.Ptr("#287f79"), Pattern: store.Ptr("dots")}); err != nil {
 		t.Fatal(err)
 	}
+	if err := r.st.SetAccountLogo(ctx, a.Owner, a.ID, []byte("png")); err != nil {
+		t.Fatal(err)
+	}
 	r.addAccount("acc_two", "me@examp1e.com") // a look-alike address
 	res, err := r.svc.RequestEnable(ctx, r.account(), a.Address)
 	if err != nil {
@@ -229,6 +232,9 @@ func TestEnableRequestCarriesTheBannerFields(t *testing.T) {
 	}
 	if pv.Color != "#287f79" || pv.Pattern != "dots" {
 		t.Fatalf("enable preview color %q pattern %q, want #287f79 dots", pv.Color, pv.Pattern)
+	}
+	if pv.Logo == "" || pv.Logo != r.account().LogoID {
+		t.Fatalf("enable preview logo %q, want the account's %q", pv.Logo, r.account().LogoID)
 	}
 	if len(pv.Siblings) != 1 || pv.Siblings[0].Address != "me@examp1e.com" {
 		t.Fatalf("siblings = %+v", pv.Siblings)

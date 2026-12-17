@@ -316,7 +316,7 @@ func must(t *testing.T, err error) {
 
 func TestCreateRequestCarriesTheWholeChangeAndCreatesNothing(t *testing.T) {
 	r := newRig(t, true)
-	r.acct.Color, r.acct.Pattern = "#8253a6", "crosshatch"
+	r.acct.Color, r.acct.Pattern, r.acct.LogoID = "#8253a6", "crosshatch", "logo1"
 	out := r.create("Kickoff", "me@example.com", "Bob@Other.example", "carol@example.com")
 	if out.Status != "pending" || out.ApprovalURL == "" || out.RequestID == "" {
 		t.Fatalf("out = %+v", out)
@@ -339,8 +339,8 @@ func TestCreateRequestCarriesTheWholeChangeAndCreatesNothing(t *testing.T) {
 		}
 	}
 	pv := r.ap.Preview(out.RequestID)
-	if pv.Color != "#8253a6" || pv.Pattern != "crosshatch" {
-		t.Errorf("invite preview color %q pattern %q, want the account's stored look", pv.Color, pv.Pattern)
+	if pv.Color != "#8253a6" || pv.Pattern != "crosshatch" || pv.Logo != "logo1" {
+		t.Errorf("invite preview color %q pattern %q logo %q, want the account's stored look", pv.Color, pv.Pattern, pv.Logo)
 	}
 	if pv.AccountID != r.acct.ID || pv.FromAddress != "me@example.com" || pv.InviteEnabled == nil || !*pv.InviteEnabled || pv.CalendarGranted == nil || !*pv.CalendarGranted {
 		t.Errorf("preview = %+v", pv)

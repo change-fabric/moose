@@ -22,7 +22,7 @@ export function installFetch(fix: AccountsResponse, routes: Routes = {}) {
     const url = String(input);
     const method = init?.method ?? "GET";
     const headers = new Headers(init?.headers);
-    const call: Call = { method, url, csrf: headers.get("X-CSRF-Token"), body: init?.body ? JSON.parse(String(init.body)) : undefined };
+    const call: Call = { method, url, csrf: headers.get("X-CSRF-Token"), body: init?.body instanceof Blob ? init.body : init?.body ? JSON.parse(String(init.body)) : undefined };
     calls.push(call);
     let reply: Reply | undefined;
     if (method === "GET" && url.startsWith("/connect/api/accounts")) reply = { body: fix };

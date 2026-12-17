@@ -1,10 +1,11 @@
 import { useId, useState } from "react";
+import { AccountMark } from "./AccountMark";
 import { ApiError, disableSend, disconnect, enableSend, grantCalendar } from "./api";
 import { ColorPicker } from "./ColorPicker";
 import { CheckIcon, ChevronIcon, MinusIcon, WarningIcon } from "./icons";
+import { LogoPicker } from "./LogoPicker";
 import { navigate } from "./nav";
 import { ProviderMark } from "./ProviderMark";
-import { Swatch } from "./Swatch";
 import type { Account, ActionResponse, CapabilityId, CatalogEntry, Capability, Preset } from "./types";
 
 const CAP_TITLE: Record<CapabilityId, string> = { read: "Read email", send: "Send email", calendar: "Calendar" };
@@ -114,9 +115,9 @@ export function AccountRow({ account, entry, presets, csrf, primary = false, onC
     <li className={`acct${account.attention ? " is-attention" : ""}`} data-account={account.id}>
       <div className="acct-head">
         <button type="button" className="acct-toggle" aria-expanded={open} aria-controls={open ? panel : undefined} onClick={() => setOpen(!open)}>
-          <Swatch paint={account.color} className="swatch-id">
+          <AccountMark paint={account.color} accountId={account.id} logo={account.logo}>
             {account.address.slice(0, 1).toUpperCase()}
-          </Swatch>
+          </AccountMark>
           <span className="acct-main">
             <span className="addr">{account.address}</span>
             <span className="acct-sub">
@@ -199,6 +200,7 @@ export function AccountRow({ account, entry, presets, csrf, primary = false, onC
           {refresh && <div className="row-action">{startForm(refresh, true)}</div>}
 
           <ColorPicker account={account} presets={presets} csrf={csrf} onChange={onChange} />
+          <LogoPicker account={account} csrf={csrf} onChange={onChange} />
 
           <p className="muted last-used">{account.last_used}</p>
 
@@ -207,7 +209,7 @@ export function AccountRow({ account, entry, presets, csrf, primary = false, onC
             {account.can_disconnect ? (
               <>
                 <p className="muted">
-                  This deletes the stored {label} tokens for {account.address}. Claude loses access until you connect it again.
+                  This deletes the stored {label} tokens{account.logo ? " and the logo" : ""} for {account.address}. Claude loses access until you connect it again.
                 </p>
                 {!confirming ? (
                   <button type="button" className="btn danger-btn" onClick={() => setConfirming(true)}>

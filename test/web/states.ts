@@ -87,6 +87,14 @@ export const STATES: State[] = [
     },
   },
   {
+    name: "approvals-logo",
+    open: async (p) => {
+      await openApprovals(p);
+      await row(p, /A long sender address/).click();
+      await expect(p.getByRole("img", { name: "Account logo" })).toBeVisible();
+    },
+  },
+  {
     name: "approvals-calendar",
     open: async (p) => {
       await openApprovals(p);

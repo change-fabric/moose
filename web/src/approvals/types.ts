@@ -28,6 +28,9 @@ export interface From {
   color: string;
   color_name: string;
   pattern: string;
+  // The id of the account's logo. The server leaves it out beside a look-alike
+  // warning, where only the address may speak for the account.
+  logo?: string;
   tokens: Tokens;
   show_nick: boolean;
   eyebrow: string;

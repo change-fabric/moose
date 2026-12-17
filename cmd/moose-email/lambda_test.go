@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -87,5 +89,30 @@ func TestLambdaServesMCPAndRESTEvents(t *testing.T) {
 	}
 	if res := invoke(t, h, gwEvent("GET", "/.well-known/oauth-protected-resource", "", "")); res.StatusCode != 200 || !strings.Contains(res.Body, "resource") {
 		t.Errorf("metadata via the Lambda: %d %s", res.StatusCode, res.Body)
+	}
+}
+
+// An account logo is binary both ways. API Gateway hands the upload over as
+// base64 and expects the picture back as base64, or the bytes are mangled.
+func TestLambdaCarriesBinaryBothWays(t *testing.T) {
+	raw := []byte("\x89PNG\r\n\x1a\n\x00\xff\xfe")
+	var got []byte
+	h := lambdaHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(raw)
+	}), nil, nil, quietLog(), io.Discard)
+	var ev events.APIGatewayV2HTTPRequest
+	if err := json.Unmarshal(gwEvent("PUT", "/connect/api/accounts/a/logo", "", base64.StdEncoding.EncodeToString(raw)), &ev); err != nil {
+		t.Fatal(err)
+	}
+	ev.IsBase64Encoded = true
+	b, _ := json.Marshal(ev)
+	res := invoke(t, h, b)
+	if string(got) != string(raw) {
+		t.Errorf("the handler read %q", got)
+	}
+	if body, err := base64.StdEncoding.DecodeString(res.Body); !res.IsBase64Encoded || err != nil || string(body) != string(raw) {
+		t.Errorf("response base64 %v, body %q", res.IsBase64Encoded, res.Body)
 	}
 }

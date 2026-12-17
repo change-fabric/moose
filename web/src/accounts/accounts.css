@@ -65,7 +65,7 @@
 .caps { list-style: none; margin: 0 0 var(--space-4); padding: 0; border-top: 1px solid var(--border); }
 .cap { display: flex; flex-wrap: wrap; gap: var(--space-3); justify-content: space-between; align-items: flex-start; padding: var(--space-3) 0; border-bottom: 1px solid var(--border); }
 .cap-text { flex: 1 1 14rem; min-width: 0; }
-.cap h2, .color h2, .danger h2 { margin: 0; font-size: var(--text-base); font-weight: 600; line-height: 20px; }
+.cap h2, .color h2, .logo-pick h2, .danger h2 { margin: 0; font-size: var(--text-base); font-weight: 600; line-height: 20px; }
 .cap-summary { display: flex; align-items: center; gap: var(--space-1); margin: var(--space-1) 0 0; font-weight: 600; }
 .cap-summary.ok { color: var(--success); }
 .cap-summary.bad { color: var(--error); }
@@ -85,10 +85,19 @@
 .swatch { background-color: var(--swatch); color: var(--swatch-ink); font-weight: 700; }
 .swatch .icon { stroke-width: 2.5; }
 .swatch-id { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: var(--radius-pill); font-size: var(--text-lg); }
+/* The logo sits inside the color, which stays visible as a patterned frame. The
+   stored picture is opaque, and the ring keeps the frame's edge in both modes
+   whatever the account color is. */
+.swatch-id.has-logo { border-radius: var(--radius); box-shadow: 0 0 0 1px var(--control-edge); }
+.logo { display: block; width: 32px; height: 32px; border-radius: var(--radius-sm); overflow: hidden; font-size: 8px; line-height: 10px; background: var(--surface); color: var(--ink); }
 .swatch-preview { display: grid; place-items: center; width: 40px; height: 40px; border-radius: var(--radius-pill); }
 .pat-diagonal { background-image: repeating-linear-gradient(45deg, color-mix(in srgb, var(--pat) 28%, transparent) 0 4px, transparent 4px 9px); }
 .pat-dots { background-image: radial-gradient(color-mix(in srgb, var(--pat) 35%, transparent) 2px, transparent 2px); background-size: 8px 8px; }
 .pat-crosshatch { background-image: conic-gradient(color-mix(in srgb, var(--pat) 30%, transparent) 25%, transparent 0 50%, color-mix(in srgb, var(--pat) 30%, transparent) 0 75%, transparent 0); background-size: 10px 10px; }
+
+/* Account logo */
+.logo-pick { margin-top: var(--space-4); }
+.logo-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin-top: var(--space-2); }
 
 /* Custom color: an anchored popover on desktop, a bottom sheet on mobile. */
 .custom-wrap { position: relative; }
