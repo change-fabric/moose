@@ -3,8 +3,8 @@ import { act, fireEvent, screen, within } from "@testing-library/react";
 import { GOOGLE_ONLY } from "./__fixtures__";
 import { renderAccounts } from "./harness";
 
-const violate = (effectiveDirective: string) =>
-  act(() => void document.dispatchEvent(Object.assign(new Event("securitypolicyviolation"), { effectiveDirective })));
+const violate = (effectiveDirective: string, disposition = "enforce") =>
+  act(() => void document.dispatchEvent(Object.assign(new Event("securitypolicyviolation"), { effectiveDirective, disposition })));
 
 describe("a provider hop the browser blocks", () => {
   it("closes the picker and shows a focused way to load the page again", async () => {
@@ -35,6 +35,14 @@ describe("a provider hop the browser blocks", () => {
   it("says nothing about any other violation", async () => {
     await renderAccounts(GOOGLE_ONLY);
     violate("img-src");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("ignores a report-only policy, which blocks nothing", async () => {
+    await renderAccounts(GOOGLE_ONLY);
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    violate("form-action", "report");
+    expect(screen.getByRole("dialog")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 });

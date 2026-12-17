@@ -4,7 +4,8 @@ import { expect, openAccounts, openApprovals, test, WIDE } from "./lib";
 // Accounts and Approvals are one shell under two policies: only Accounts lets a
 // form be redirected to a provider. A document keeps the policy it was loaded
 // with, so however the owner gets to a section, it must be under its own. The
-// fixture's providers are on origins of their own, as real ones are.
+// fixture's providers are on origins of their own, as real ones are. Each way
+// starts in the other section, so a shell that kept one document would fail.
 test.use({ viewport: { width: WIDE, height: 900 } });
 
 const accountsShown = (page: Page) => expect(page.getByRole("list", { name: "Connected accounts" })).toBeVisible();
@@ -37,7 +38,8 @@ const WAYS_TO_ACCOUNTS: Record<string, (page: Page) => Promise<void>> = {
     await toAccounts(page);
   },
   "the tabs, there and back": async (page) => {
-    await openAccounts(page);
+    await openApprovals(page);
+    await toAccounts(page);
     await toApprovals(page);
     await toAccounts(page);
   },
@@ -77,7 +79,8 @@ const WAYS_TO_APPROVALS: Record<string, (page: Page) => Promise<void>> = {
     await toApprovals(page);
   },
   "the back button": async (page) => {
-    await openApprovals(page);
+    await openAccounts(page);
+    await toApprovals(page);
     await toAccounts(page);
     await page.goBack();
     await approvalsShown(page);

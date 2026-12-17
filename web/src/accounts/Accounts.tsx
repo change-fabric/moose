@@ -45,7 +45,8 @@ export function Accounts() {
   // closes because it would cover the message.
   useEffect(() => {
     const on = (e: SecurityPolicyViolationEvent) => {
-      if (e.effectiveDirective !== "form-action") return;
+      // A report-only policy fires the same event but blocks nothing.
+      if (e.effectiveDirective !== "form-action" || e.disposition !== "enforce") return;
       setPicking(false);
       setBlocked((n) => n + 1);
     };

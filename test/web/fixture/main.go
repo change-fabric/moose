@@ -275,11 +275,10 @@ func main() {
 	}
 	f := &Server{origin: origin, commit: os.Getenv("MOOSE_FIXTURE_COMMIT"), smtp: smtpAddr}
 	if *providerListen != "" {
-		ps, err := f.serveProviders(*providerListen)
-		if err != nil {
+		// The provider server lives as long as the process.
+		if _, err := f.serveProviders(*providerListen); err != nil {
 			log.Fatal(err)
 		}
-		defer ps.Close()
 	}
 	if err := f.reset(Options{Providers: *providers, Corpus: *corpus, Enrolled: true}); err != nil {
 		log.Fatal(err)
