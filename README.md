@@ -100,6 +100,7 @@ Drive-specific code lives under `internal/drive`; shared packages stay at the to
 | `internal/accounts/accountprov` | Builds a provider client for a stored account: unseals the credential and refreshes tokens |
 | `internal/accounts/fanout` | Account reference resolver (`Resolve`) and the bounded multi-account fan-out with signed paging cursors |
 | `internal/oauthas` | Hand-rolled OAuth 2.1 authorization server for the public MCP resources (`/email/mcp`, and `/calendar/mcp` while `email.calendar.enabled`): DCR, authorization code with PKCE S256, opaque tokens, rotating refresh. Grants and tokens are bound to one resource (RFC 8707) and a token for one is rejected on the other. Login is a passkey sign-in on a phone (QR interstitial); each resource sits behind `auth.RequireBearerToken` (`Verifier` lets another server do the same from the shared store) |
+| `internal/accounts/logo` | Redraws an uploaded account logo as a small opaque PNG |
 | `internal/accounts/palette` | The 12 curated account colours (every pair at CIE76 deltaE 20 or more under protan, deutan and tritan) |
 | `internal/htmltext` | HTML to plain text for message bodies |
 | `internal/approver/api` | moose-approver service API: HMAC-signed create (idempotent by key), status, consume; payload and preview types; the client moose-email uses |

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -413,16 +414,59 @@ func (s *impl) SetDefaultAccount(ctx context.Context, owner, id string) error {
 	return s.b.Transact(ctx, []Op{{Kind: OpPut, Item: Item{PK: ownerPK(owner), SK: defaultSK, Data: encode(pointer{id})}}})
 }
 
+// logoPK keeps logos out of the owner's partition, which ListAccounts reads whole.
+func logoPK(owner, id string) string { return "LOGO#" + owner + "#" + id }
+
+const logoSK = "META"
+
+type logoRow struct {
+	ID  string `json:"id"`
+	PNG []byte `json:"png"`
+}
+
+func (s *impl) SetAccountLogo(ctx context.Context, owner, id string, png []byte) error {
+	row := logoRow{PNG: png}
+	op := Op{Kind: OpDelete, Item: Item{PK: logoPK(owner, id), SK: logoSK}}
+	if len(png) > 0 {
+		row.ID = strings.ToLower(rand.Text())
+		op = Op{Kind: OpPut, Item: Item{PK: logoPK(owner, id), SK: logoSK, Data: encode(row)}}
+	}
+	_, err := modifyWith(ctx, s.b, ownerPK(owner), acctSK(id), func(a *Account) error {
+		if row.ID != "" && a.Status == StatusDisconnected {
+			return ErrInvalidTransition
+		}
+		a.LogoID = row.ID
+		a.Updated = s.now().UTC()
+		return nil
+	}, func(Account) []Op { return []Op{op} })
+	return err
+}
+
+func (s *impl) AccountLogo(ctx context.Context, owner, id, logoID string) ([]byte, error) {
+	row, _, err := load[logoRow](ctx, s.b, logoPK(owner, id), logoSK)
+	if err != nil {
+		return nil, err
+	}
+	if row.ID != logoID {
+		return nil, ErrNotFound
+	}
+	return row.PNG, nil
+}
+
 func (s *impl) DisconnectAccount(ctx context.Context, owner, id string, now time.Time) error {
-	_, err := modify(ctx, s.b, ownerPK(owner), acctSK(id), func(a *Account) error {
+	_, err := modifyWith(ctx, s.b, ownerPK(owner), acctSK(id), func(a *Account) error {
 		a.RefreshToken = nil
 		a.Version++ // a write-back that read the old credential must not land
 		a.SendEnabled = false
 		a.InviteEnabled = false
 		a.Status = StatusDisconnected
 		a.LastError = ""
+		a.LogoID = ""
 		a.Updated = now.UTC()
 		return nil
+	}, func(Account) []Op {
+		// Unconditional, so a logo row no account names goes too.
+		return []Op{{Kind: OpDelete, Item: Item{PK: logoPK(owner, id), SK: logoSK}}}
 	})
 	return err
 }

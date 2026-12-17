@@ -108,7 +108,11 @@ type From struct {
 	Color     string   `json:"color"`
 	ColorName string   `json:"color_name"`
 	Pattern   string   `json:"pattern"`
-	Tokens    Tokens   `json:"tokens"`
+	// Logo is the id of the owner's logo for this account, empty when there is
+	// none or when the view carries a look-alike warning: two accounts can wear
+	// one logo, so it must not vouch for an address that needs comparing.
+	Logo   string `json:"logo,omitempty"`
+	Tokens Tokens `json:"tokens"`
 	// ShowNick is false when the nickname is only the address, so the address
 	// is shown once.
 	ShowNick bool `json:"show_nick"`
@@ -388,7 +392,11 @@ func newFrom(pv api.Preview, accountID, address, kind string, now time.Time) (*F
 		}
 		f.LastSent = fmt.Sprintf("Last sent from this account %s ago to %d %s", Since(now, pv.LastSent.At), pv.LastSent.Recipients, who)
 	}
-	return f, LookAlikes(Account{ID: accountID, Nickname: nick, Address: address, DisplayName: pv.DisplayName}, pv.Siblings)
+	warnings := LookAlikes(Account{ID: accountID, Nickname: nick, Address: address, DisplayName: pv.DisplayName}, pv.Siblings)
+	if len(warnings) == 0 {
+		f.Logo = pv.Logo
+	}
+	return f, warnings
 }
 
 func sameAddress(a, b string) bool {

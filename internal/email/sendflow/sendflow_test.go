@@ -223,11 +223,11 @@ func TestPreviewFieldsEqualTheFieldsParsedFromTheFinalBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	d, _ := r.prov.CreateDraft(ctx, provider.DraftInput{Raw: raw})
-	r.acct.Color, r.acct.Pattern = "#b34456", "diagonal"
+	r.acct.Color, r.acct.Pattern, r.acct.LogoID = "#b34456", "diagonal", "logo1"
 	it := r.request(d.ID)
 	pv := r.ap.Preview(it.RequestID)
-	if pv.Color != "#b34456" || pv.Pattern != "diagonal" {
-		t.Errorf("send preview color %q pattern %q, want the account's stored look", pv.Color, pv.Pattern)
+	if pv.Color != "#b34456" || pv.Pattern != "diagonal" || pv.Logo != "logo1" {
+		t.Errorf("send preview color %q pattern %q logo %q, want the account's stored look", pv.Color, pv.Pattern, pv.Logo)
 	}
 	// Parse the stored snapshot independently.
 	snap, err := r.svc.Seal.Open(ctx, r.approval(it.RequestID).Snapshot, envelope.Context{Owner: "pat", AccountID: r.acct.ID})

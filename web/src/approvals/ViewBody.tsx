@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef } from "react";
-import { Swatch } from "../accounts/Swatch";
+import { AccountMark } from "../accounts/AccountMark";
 import { WarningIcon } from "./icons";
 import { paintOf } from "./model";
 import type { ApprovalView, Calendar, Mail, Recipient, Segment, TrustApplied, Warning } from "./types";
@@ -281,9 +281,9 @@ export function ViewBody({ view, onRendered, ack, headingLevel = 2, record, trus
       {from && (
         <div className="from" role="group" aria-label={from.region}>
           {paint && (
-            <Swatch paint={paint} className="swatch-id">
+            <AccountMark paint={paint} accountId={from.account_id} logo={from.logo}>
               {from.monogram}
-            </Swatch>
+            </AccountMark>
           )}
           <div className="from-text">
             <p className="eyebrow">{from.eyebrow}</p>

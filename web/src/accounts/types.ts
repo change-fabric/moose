@@ -41,6 +41,8 @@ export interface Account {
   attention: boolean;
   is_default: boolean;
   color: AccountColor;
+  // The id of the account's logo; absent when it has none.
+  logo?: string;
   last_used: string;
   problem?: string;
   last_error?: string;

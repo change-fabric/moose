@@ -37,10 +37,11 @@ async function call<T>(method: string, path: string, csrf: string, body?: unknow
       credentials: "same-origin",
       headers: {
         Accept: "application/json",
-        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+        // A File names its own type; everything else is JSON.
+        ...(body === undefined || body instanceof Blob ? {} : { "Content-Type": "application/json" }),
         ...(csrf ? { [CSRF_HEADER]: csrf } : {}),
       },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined || body instanceof Blob ? body : JSON.stringify(body),
     });
   } catch {
     throw new ApiError(0, "offline", "moose could not be reached. Check your connection and try again.");
@@ -68,3 +69,5 @@ export const disconnect = (csrf: string, id: string, confirm: string) =>
   call<ActionResponse>("POST", acct(id, "disconnect"), csrf, { confirm });
 export const setColor = (csrf: string, id: string, color: { preset: string } | { hex: string }) =>
   call<ActionResponse>("PATCH", acct(id, "color"), csrf, color);
+export const setLogo = (csrf: string, id: string, file: Blob) => call<ActionResponse>("PUT", acct(id, "logo"), csrf, file);
+export const removeLogo = (csrf: string, id: string) => call<ActionResponse>("DELETE", acct(id, "logo"), csrf);

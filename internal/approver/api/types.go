@@ -323,6 +323,10 @@ type Preview struct {
 	// back to the legacy palette for it.
 	Color   string `json:"color,omitempty"`
 	Pattern string `json:"pattern,omitempty"`
+	// Logo names the account's logo when the request was made. It is an id, not
+	// the picture: the workspace asks moose-email for it, and gets nothing once
+	// that logo was replaced or removed.
+	Logo string `json:"logo,omitempty"`
 	// AccountStatus and SendEnabled are moose-email's view when it created
 	// the request; a send request for an account that is not ok and enabled
 	// is refused (R11). Dispatch rechecks them again.

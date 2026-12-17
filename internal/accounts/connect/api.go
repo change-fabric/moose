@@ -89,6 +89,9 @@ type AccountView struct {
 	Attention   bool      `json:"attention"`
 	IsDefault   bool      `json:"is_default"`
 	Color       ColorView `json:"color"`
+	// Logo is the id of the account's logo, for GET accounts/{id}/logo/{logo}.
+	// Absent when there is none and the client paints the colour alone.
+	Logo string `json:"logo,omitempty"`
 	// LastUsed is the sentence the page used ("Last used by Claude ...").
 	LastUsed      string `json:"last_used"`
 	Problem       string `json:"problem,omitempty"`
@@ -159,6 +162,9 @@ func (s *Server) apiRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+APIPrefix+"accounts/{id}/grant-calendar", s.apiGrantCalendar)
 	mux.HandleFunc("POST "+APIPrefix+"accounts/{id}/disconnect", s.apiDisconnect)
 	mux.HandleFunc("PATCH "+APIPrefix+"accounts/{id}/color", s.apiColor)
+	mux.HandleFunc("PUT "+APIPrefix+"accounts/{id}/logo", s.apiSetLogo)
+	mux.HandleFunc("DELETE "+APIPrefix+"accounts/{id}/logo", s.apiRemoveLogo)
+	mux.HandleFunc("GET "+APIPrefix+"accounts/{id}/logo/{logo}", s.apiLogo)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -294,7 +300,7 @@ func accountView(rv rowView, a store.Account, cat map[string]Entry) AccountView 
 			Name: look.Name, Hex: look.Hex, Ink: look.Ink, Overlay: look.D.Overlay, Tint: look.D.Tint, TintDark: look.D.TintDark,
 			Border: look.D.Border, Ring: look.D.Ring, Pattern: look.Pattern, Preset: palette.PresetIndex(look.Hex) >= 0,
 		},
-		LastUsed: rv.LastSync, Problem: rv.Problem, LastError: rv.LastError,
+		Logo: a.LogoID, LastUsed: rv.LastSync, Problem: rv.Problem, LastError: rv.LastError,
 		CanDisconnect: !rv.Disconnected, States: []string{}, Actions: []Action{},
 	}
 	if rv.CanReconnect {

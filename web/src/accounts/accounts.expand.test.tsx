@@ -193,6 +193,8 @@ describe("accounts list", () => {
     fireEvent.click(screen.getByRole("button", { name: "Disconnect account" }));
     await screen.findByText("This account is disconnected. Its tokens were deleted.");
     expect(api.writes()).toHaveLength(2);
+    // The server refuses a logo now, so none is offered.
+    expect(screen.queryByRole("button", { name: "Add logo" })).toBeNull();
   });
 
   it("shows the redirect notice once and clears it from the address bar", async () => {

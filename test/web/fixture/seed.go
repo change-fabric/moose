@@ -1,16 +1,21 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"strings"
 	"time"
 
 	"github.com/change-fabric/moose/internal/accounts/connect"
 	"github.com/change-fabric/moose/internal/accounts/envelope"
+	"github.com/change-fabric/moose/internal/accounts/logo"
 	"github.com/change-fabric/moose/internal/accounts/scopes"
 	estore "github.com/change-fabric/moose/internal/accounts/store"
 	"github.com/change-fabric/moose/internal/approver/api"
@@ -141,6 +146,44 @@ var (
 	msw    = who{"acct-ms-personal", "outlook", "pat@outlook.example", "Pat Taylor", "#2f8f5b", "crosshatch"}
 )
 
+// seedLogos gives three accounts a logo: pale ink on the near-white account and
+// dark ink on the near-black one, the two that contrast could lose, and one
+// beside the very long address.
+func (s *stack) seedLogos(ctx context.Context) error {
+	for id, ink := range map[string]color.Color{"acct-light": color.White, "acct-ink": color.Black, "acct-long": color.NRGBA{0x2f, 0x8f, 0x5b, 0xff}} {
+		// A ring on transparency.
+		m := image.NewNRGBA(image.Rect(0, 0, 256, 256))
+		for y := range 256 {
+			for x := range 256 {
+				if d := (x-128)*(x-128) + (y-128)*(y-128); d > 60*60 && d < 110*110 {
+					m.Set(x, y, ink)
+				}
+			}
+		}
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, m); err != nil {
+			return err
+		}
+		stored, err := logo.Normalize(buf.Bytes())
+		if err != nil {
+			return err
+		}
+		if err := s.emailSt.SetAccountLogo(ctx, owner, id, stored); err != nil {
+			return fmt.Errorf("logo %s: %w", id, err)
+		}
+	}
+	return nil
+}
+
+// logoOf is what moose-email puts in a preview: the account's logo id now.
+func (s *stack) logoOf(id string) string {
+	a, err := s.emailSt.GetAccount(context.Background(), owner, id)
+	if err != nil {
+		return ""
+	}
+	return a.LogoID
+}
+
 type mailSpec struct {
 	Key      string
 	From     who
@@ -165,7 +208,7 @@ func (s *stack) createMail(m mailSpec) (api.CreateResponse, error) {
 		TrustChanges: trustAll(m.To),
 	})
 	preview, _ := json.Marshal(api.Preview{
-		AccountID: m.From.ID, Nickname: m.From.Nick, FromAddress: m.From.Addr, DisplayName: m.From.Display, Color: m.From.Color, Pattern: m.From.Pattern,
+		AccountID: m.From.ID, Nickname: m.From.Nick, FromAddress: m.From.Addr, DisplayName: m.From.Display, Color: m.From.Color, Pattern: m.From.Pattern, Logo: s.logoOf(m.From.ID),
 		AccountStatus: "ok", SendEnabled: &on, Siblings: m.Siblings, SemanticMatch: m.Semantic, HourlyCap: 10, SentThisHour: m.Sent,
 		Message: &api.Message{From: m.From.Addr, To: m.To, Cc: m.Cc, Bcc: m.Bcc, Subject: m.Subject, Body: m.Body},
 	})
@@ -175,7 +218,7 @@ func (s *stack) createMail(m mailSpec) (api.CreateResponse, error) {
 
 func (s *stack) createEnable(from who, key string) (api.CreateResponse, error) {
 	payload, _ := json.Marshal(api.SendEnablePayload{Owner: owner, AccountID: from.ID, FromAddress: from.Addr})
-	preview, _ := json.Marshal(api.Preview{Action: "Enable sending", AccountID: from.ID, Nickname: from.Nick, FromAddress: from.Addr, DisplayName: from.Display, Color: from.Color, Pattern: from.Pattern})
+	preview, _ := json.Marshal(api.Preview{Action: "Enable sending", AccountID: from.ID, Nickname: from.Nick, FromAddress: from.Addr, DisplayName: from.Display, Color: from.Color, Pattern: from.Pattern, Logo: s.logoOf(from.ID)})
 	r, _, err := s.client.Create(context.Background(), api.CreateBody{IdempotencyKey: "fx-" + key, Kind: api.KindAccountSendEnable, Payload: payload, Preview: preview})
 	return r, err
 }
@@ -198,7 +241,7 @@ func (s *stack) createInvite(from who, key, title, desc string, attendees ...str
 	payload, _ := json.Marshal(p)
 	yes := true
 	preview, _ := json.Marshal(api.Preview{
-		AccountID: from.ID, Nickname: from.Nick, FromAddress: from.Addr, DisplayName: from.Display, Color: from.Color, Pattern: from.Pattern,
+		AccountID: from.ID, Nickname: from.Nick, FromAddress: from.Addr, DisplayName: from.Display, Color: from.Color, Pattern: from.Pattern, Logo: s.logoOf(from.ID),
 		AccountStatus: "ok", InviteEnabled: &yes, CalendarGranted: &yes,
 	})
 	r, _, err := s.client.Create(context.Background(), api.CreateBody{IdempotencyKey: "fx-" + key, Kind: api.KindCalendarInvite, Payload: payload, Preview: preview})
@@ -213,6 +256,9 @@ func (s *stack) seed() error {
 		if err := s.emailSt.CreateAccount(ctx, a); err != nil {
 			return fmt.Errorf("account %s: %w", a.ID, err)
 		}
+	}
+	if err := s.seedLogos(ctx); err != nil {
+		return err
 	}
 	if s.mail != nil {
 		a, err := s.smtpAccount(ctx)

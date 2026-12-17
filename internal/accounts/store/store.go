@@ -122,9 +122,13 @@ type Account struct {
 	// and Pattern supersede it: Color is canonical lowercase #rrggbb and
 	// Pattern one of palette.Patterns. Both are empty on accounts created
 	// before they were stored, until cmd/moose-migrate-colors fills them.
-	ColorIndex  int        `json:"color_index"`
-	Color       string     `json:"color,omitempty"`
-	Pattern     string     `json:"pattern,omitempty"`
+	ColorIndex int    `json:"color_index"`
+	Color      string `json:"color,omitempty"`
+	Pattern    string `json:"pattern,omitempty"`
+	// LogoID names the account's current logo, empty when it has none. The
+	// picture is in a row of its own (AccountLogo), so listing accounts never
+	// reads it. Only SetAccountLogo and DisconnectAccount change it.
+	LogoID      string     `json:"logo_id,omitempty"`
 	Status      string     `json:"status"`
 	LastSyncAt  *time.Time `json:"last_sync_at,omitempty"`
 	LastError   string     `json:"last_error,omitempty"`
@@ -499,8 +503,15 @@ type Accounts interface {
 	FindAccountByAddress(ctx context.Context, owner, address string) (Account, error)
 	// SetDefaultAccount makes id the owner's only default account, atomically.
 	SetDefaultAccount(ctx context.Context, owner, id string) error
-	// DisconnectAccount deletes the sealed tokens, turns send off and sets the
-	// status to disconnected. The nickname row and id are kept, so a later
+	// SetAccountLogo stores png as the account's logo under a new LogoID,
+	// replacing any earlier one; an empty png removes it. A disconnected
+	// account cannot be given one (ErrInvalidTransition).
+	SetAccountLogo(ctx context.Context, owner, id string, png []byte) error
+	// AccountLogo returns the logo named logoID. Any other logo the account
+	// holds now, or none, is ErrNotFound.
+	AccountLogo(ctx context.Context, owner, id, logoID string) ([]byte, error)
+	// DisconnectAccount deletes the sealed tokens and the logo, turns send off
+	// and sets the status to disconnected. The nickname row and id are kept, so a later
 	// reconnect keeps the same identity.
 	DisconnectAccount(ctx context.Context, owner, id string, now time.Time) error
 }

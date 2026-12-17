@@ -344,6 +344,35 @@ func TestViewSignalsAndVerbs(t *testing.T) {
 	}
 }
 
+// The banner names the account's logo, except next to a look-alike warning: two
+// accounts can wear one logo, so there the address has to speak for itself.
+func TestViewNamesTheLogoUnlessTheAccountHasALookAlike(t *testing.T) {
+	for name, c := range map[string]struct {
+		siblings []api.Sibling
+		want     string
+	}{
+		"alone":             {nil, "logo1"},
+		"unlike sibling":    {[]api.Sibling{{AccountID: "acc_ms", Nickname: "Shop", Address: "orders@shop.example"}}, "logo1"},
+		"look-alike beside": {[]api.Sibling{{AccountID: "acc_two", Nickname: "Other", Address: "a1ice@example.com"}}, ""},
+	} {
+		f := newFake()
+		r := f.mail("apr_logo", work, mailOpts{Siblings: c.siblings})
+		var pv api.Preview
+		if err := json.Unmarshal(f.previews[r.ID], &pv); err != nil {
+			t.Fatal(err)
+		}
+		pv.Logo = "logo1"
+		f.previews[r.ID], _ = json.Marshal(pv)
+		v, err := view.Build(context.Background(), f, r, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v.From.Logo != c.want || (len(v.Warnings) > 0) != (c.want == "") {
+			t.Errorf("%s: logo %q with %d warnings, want %q", name, v.From.Logo, len(v.Warnings), c.want)
+		}
+	}
+}
+
 // Message text is data: the view keeps it verbatim and a renderer escapes it.
 // The JSON encoding escapes markup characters too, so a view pasted into a
 // page cannot open a tag.

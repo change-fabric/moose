@@ -456,6 +456,71 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		}
 	})
 
+	t.Run("LogoSetReplaceRemoveAndDisconnect", func(t *testing.T) {
+		s := newStore(t)
+		a := newAcct("pat", "Work", "a@x.example", 0)
+		b := newAcct("pat", "Other", "b@x.example", 0)
+		must(t, s.CreateAccount(ctx, a))
+		must(t, s.CreateAccount(ctx, b))
+		logoID := func() string {
+			got, err := s.GetAccount(ctx, "pat", a.ID)
+			must(t, err)
+			return got.LogoID
+		}
+		gone := func(when, id string) {
+			t.Helper()
+			if png, err := s.AccountLogo(ctx, "pat", a.ID, id); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("%s: logo %q = %q, %v, want ErrNotFound", when, id, png, err)
+			}
+		}
+		gone("before any", "")
+
+		must(t, s.SetAccountLogo(ctx, "pat", a.ID, []byte("\x89one")))
+		first := logoID()
+		if png, err := s.AccountLogo(ctx, "pat", a.ID, first); first == "" || err != nil || string(png) != "\x89one" {
+			t.Fatalf("logo %q = %q, %v", first, png, err)
+		}
+		// A logo answers only for its own owner and account.
+		for _, c := range [][2]string{{"other", a.ID}, {"pat", b.ID}} {
+			if _, err := s.AccountLogo(ctx, c[0], c[1], first); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("logo of %v err = %v, want ErrNotFound", c, err)
+			}
+		}
+		// A patch and a credential write leave it alone.
+		must(t, s.UpdateAccount(ctx, "pat", a.ID, store.AccountPatch{ColorIndex: store.Ptr(2)}))
+		if logoID() != first {
+			t.Fatal("a patch changed the logo")
+		}
+
+		must(t, s.SetAccountLogo(ctx, "pat", a.ID, []byte("two")))
+		second := logoID()
+		if second == first {
+			t.Fatal("a new logo kept the old id")
+		}
+		gone("replaced", first)
+
+		must(t, s.SetAccountLogo(ctx, "pat", a.ID, nil))
+		if logoID() != "" {
+			t.Fatal("a removed logo is still named")
+		}
+		gone("removed", second)
+
+		must(t, s.SetAccountLogo(ctx, "pat", a.ID, []byte("three")))
+		third := logoID()
+		must(t, s.DisconnectAccount(ctx, "pat", a.ID, now))
+		if logoID() != "" {
+			t.Fatal("a disconnected account still names a logo")
+		}
+		gone("disconnected", third)
+		if err := s.SetAccountLogo(ctx, "pat", a.ID, []byte("late")); !errors.Is(err, store.ErrInvalidTransition) {
+			t.Fatalf("logo on a disconnected account err = %v, want ErrInvalidTransition", err)
+		}
+		gone("refused", "")
+		if err := s.SetAccountLogo(ctx, "pat", "acc_missing", []byte("x")); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("logo on a missing account err = %v, want ErrNotFound", err)
+		}
+	})
+
 	t.Run("PatchLeavesUnsetFieldsAlone", func(t *testing.T) {
 		s := newStore(t)
 		a := newAcct("pat", "Work", "a@x.example", 4)
