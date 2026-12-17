@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"html/template"
+	"net/url"
 	"strings"
 
 	"github.com/change-fabric/moose/internal/accounts/palette"
@@ -30,6 +31,10 @@ var baseCSS = webui.Tokens + webui.Base + webui.SignIn + `
 .banner-body{display:flex;gap:1rem;align-items:center;padding:1rem}
 .banner-body>div:last-child{min-width:0}
 .monogram{flex:none;width:3.5rem;height:3.5rem;border-radius:50%;border:3px solid currentColor;display:flex;align-items:center;justify-content:center;font-size:1.728rem;font-weight:700}
+.monogram img{display:none}
+.monogram.has-logo{border:0}
+.monogram.has-logo span{display:none}
+.monogram.has-logo img{display:block;width:2.5rem;height:2.5rem;border-radius:.5rem;box-shadow:0 0 0 1px currentColor}
 .eyebrow{margin:0;font-size:.833rem;text-transform:uppercase;letter-spacing:.06em}
 .nick{margin:.25rem 0 0;font-size:1rem;line-height:1.25;overflow-wrap:anywhere}
 .addr{margin:.25rem 0 0;font-size:1rem;overflow-wrap:anywhere}
@@ -75,7 +80,7 @@ ul.plain li .note{display:block}
 .was{margin:.25rem 0 0;color:var(--muted,var(--ink));text-decoration:line-through;overflow-wrap:anywhere;white-space:pre-wrap}
 .recipient{padding:.5rem 0;border-top:1px solid var(--border);overflow-wrap:anywhere}
 .recipient .note{display:block}
-@media (max-width:30rem){.banner-body{gap:.75rem;padding:.75rem}.monogram{width:2.5rem;height:2.5rem;font-size:1.2rem;border-width:2px}dl.send{grid-template-columns:max-content minmax(0,1fr);gap:.25rem .75rem}dl.send dt{margin-top:0}}
+@media (max-width:30rem){.banner-body{gap:.75rem;padding:.75rem}.monogram{width:2.5rem;height:2.5rem;font-size:1.2rem;border-width:2px}.monogram.has-logo img{width:2rem;height:2rem}dl.send{grid-template-columns:max-content minmax(0,1fr);gap:.25rem .75rem}dl.send dt{margin-top:0}}
 `
 
 // accountRule is the CSS for one account's class. Every value is a derived,
@@ -107,6 +112,9 @@ type pageView struct {
 	// V is the approval being shown; nil on the pages that are not approvals.
 	V       *view.ApprovalView
 	Pending bool
+	// Logo is the path of the sending account's logo on this origin, empty when
+	// the view names none. It is the only picture the page may load.
+	Logo    string
 	Message string // state message for non-approval pages and settled requests
 	Body    string // which body template: register, login, queue
 	Account string
@@ -126,6 +134,9 @@ type pageView struct {
 func approvalPage(v *view.ApprovalView) pageView {
 	pv := pageView{Title: v.Title, Heading: v.Heading, Kind: v.Kind, V: v, Message: v.Message, Pending: v.State == view.StatePending}
 	pv.Exec = (v.State == view.StateApproved || v.State == view.StateConsumed) && api.IsSendKind(v.Kind)
+	if pv.Pending && v.From != nil && v.From.Logo != "" {
+		pv.Logo = "/connect/api/accounts/" + url.PathEscape(v.From.AccountID) + "/logo/" + url.PathEscape(v.From.Logo)
+	}
 	if v.ExpiresAt != nil {
 		pv.Expires = v.ExpiresAt.UTC().Format("15:04:05 UTC")
 	}
@@ -157,10 +168,10 @@ var funcs = template.FuncMap{"join": strings.Join, "addrs": func(rs []view.Recip
 }}
 
 var pageTmpl = template.Must(template.New("page").Funcs(funcs).Parse(`{{define "banner"}}
-{{with .From}}<div class="banner acct ab" role="region" aria-label="{{.Region}}">
+{{with .V.From}}<div class="banner acct ab" role="region" aria-label="{{.Region}}">
   <div class="strip pat-{{.Pattern}}" aria-hidden="true"></div>
   <div class="banner-body">
-    <div class="monogram" aria-hidden="true">{{.Monogram}}</div>
+    <div class="monogram"><span aria-hidden="true">{{.Monogram}}</span>{{if $.Logo}}<img id="logo" src="{{$.Logo}}" alt="Account logo">{{end}}</div>
     <div>
       <p class="eyebrow">{{.Eyebrow}} &middot; {{.ColorName}}</p>
       <p class="addr lead"><span class="local">{{.Local}}</span><wbr><span class="at">@</span><span class="domain">{{.Domain}}</span></p>
@@ -170,11 +181,11 @@ var pageTmpl = template.Must(template.New("page").Funcs(funcs).Parse(`{{define "
     </div>
   </div>
 </div>{{end}}
-{{if .Warnings}}
+{{if .V.Warnings}}
 <div class="lookalike" role="alert">
   <h2>Similar accounts found</h2>
   <p>Check the address before you approve. Wrong account? Deny this request.</p>
-  {{range .Warnings}}<div class="match">
+  {{range .V.Warnings}}<div class="match">
   <p class="why"><strong>{{join .Reasons ", "}}</strong></p>
   <dl class="cmp"><dt>Sending from</dt><dd class="mono">{{range .Ours}}{{if .Diff}}<mark>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}</dd>
   <dt>Similar saved account</dt><dd><span class="mono">{{range .Theirs}}{{if .Diff}}<mark>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}</span> ({{.Nickname}})</dd>
@@ -236,7 +247,7 @@ var pageTmpl = template.Must(template.New("page").Funcs(funcs).Parse(`{{define "
 <main id="main"{{if or (eq .Body "login") (eq .Kind "dashboard-session")}} class="signin"{{end}} data-kind="{{.Kind}}"{{if .Pending}} data-id="{{.V.ID}}" data-sha="{{.V.PayloadSHA256}}"{{if .V.NeedsFrom}} data-from="{{.V.From.AccountID}}"{{end}}{{end}}{{if .Continue}} data-continue="{{.Continue}}"{{end}}>
 <h1>{{.Heading}}</h1>
 {{if .Notice}}<p class="note">{{.Notice}}</p>{{end}}
-{{if .V}}{{if .Pending}}{{template "banner" .V}}{{end}}{{end}}
+{{if .V}}{{if .Pending}}{{template "banner" .}}{{end}}{{end}}
 {{if .Message}}<div class="card"><p>{{.Message}}</p></div>{{end}}
 {{if .Exec}}<p id="execution" class="note" role="status" aria-live="polite" data-poll="state">Approved. Sending now...</p>{{end}}
 {{if .V}}{{if not .Pending}}<p class="way-back"><a href="/approve/queue">Back to approvals</a></p>{{end}}{{end}}

@@ -146,14 +146,19 @@ func nonce() string {
 	return base64.RawURLEncoding.EncodeToString(b[:])
 }
 
-func secureHeaders(w http.ResponseWriter, n string) {
+// secureHeaders sets the page policy. img is the one picture the page may load,
+// as a full URL; empty allows none.
+func secureHeaders(w http.ResponseWriter, n, img string) {
+	if img != "" {
+		img = " img-src " + img + ";"
+	}
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "same-origin")
 	h.Set("X-Frame-Options", "DENY")
-	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'nonce-"+n+"'; style-src 'nonce-"+n+"'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'nonce-"+n+"'; style-src 'nonce-"+n+"'; connect-src 'self';"+img+" base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 }
 
 func (s *Server) writePage(w http.ResponseWriter, status int, v pageView) {
@@ -165,7 +170,11 @@ func (s *Server) writePage(w http.ResponseWriter, status int, v pageView) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	secureHeaders(w, n)
+	img := ""
+	if v.Logo != "" {
+		img = s.Origin + v.Logo
+	}
+	secureHeaders(w, n, img)
 	w.WriteHeader(status)
 	_, _ = w.Write(body)
 }

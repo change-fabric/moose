@@ -2,7 +2,8 @@ package pages
 
 // script is the one inline script every page carries. It only wires buttons
 // that exist on the page: approve (which also confirms the sending account) and deny, passkey registration
-// and the queue sign-in. It never builds markup from server data.
+// and the queue sign-in, and swaps the account's letter for its logo. It never
+// builds markup from server data.
 const script = `
 (function () {
   "use strict";
@@ -160,6 +161,14 @@ const script = `
     };
     poll();
   }
+  // The letter stays until the logo has really arrived, so a logo that was
+  // removed or cannot load leaves the page as it was.
+  var logo = $("logo");
+  if (logo) {
+    var showLogo = function () { if (logo.naturalWidth) logo.parentNode.className += " has-logo"; };
+    if (logo.complete) showLogo(); else logo.addEventListener("load", showLogo);
+  }
+
   var ap = $("approve"), dn = $("deny");
   if (ap) ap.addEventListener("click", function () { decide("approve"); });
   if (dn) dn.addEventListener("click", function () { decide("deny"); });

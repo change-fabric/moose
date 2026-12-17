@@ -66,7 +66,9 @@ a 128 pixel PNG (at most about 50 KB, nothing of the original file), in a row
 of its own in the email table until it is replaced, removed or the account is
 disconnected. That table has point-in-time recovery, so a deleted logo stays
 restorable from its backups for up to 35 days. An approval's sealed preview
-holds only the logo's random id.
+holds only the logo's random id. The picture is served without a sign-in to
+whoever has that id, because an approval link opens without one; a new upload
+gets a new id and a removed logo's id stops working.
 
 Enforcer: cmd/moose-attach-sweeper/main_test.go TestRunDeletesOldObjectsAndPublishesTheMetric
 Enforcer: internal/accounts/envelope/envelope_test.go TestRoundTripAndNoPlaintextInBlob
@@ -83,6 +85,7 @@ Enforcer: internal/config/config_approver_test.go TestHistoryRetentionBounds
 Enforcer: internal/accounts/logo/logo_test.go TestNormalizeDropsMetadataAndTrailingBytes
 Enforcer: internal/accounts/logo/logo_test.go TestNormalizeBoundsTheStoredSize
 Enforcer: internal/accounts/connect/logo_test.go TestLogoIsDeletedOnDisconnect
+Enforcer: internal/accounts/connect/logo_test.go TestLogoIsServedByIDWithoutASession
 
 ## Every route is named in ingress.tf
 

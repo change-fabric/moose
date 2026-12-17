@@ -163,6 +163,14 @@ export const STATES: State[] = [
     },
   },
   {
+    name: "approval-standalone-logo",
+    signedIn: false,
+    open: async (p, s) => {
+      await p.goto(`/approve/r/${s.id("mail-long")}`);
+      await expect(p.getByRole("img", { name: "Account logo" })).toBeVisible();
+    },
+  },
+  {
     name: "approval-expired",
     signedIn: false,
     open: async (p, s) => {

@@ -173,7 +173,7 @@ func buildConnect(ctx context.Context, cfg config.Config, log *slog.Logger, load
 		auth = connect.StaticOwner(cfg.DevIdentity)
 	}
 	deps := connect.Deps{
-		Store: st, Seal: seal, Adapters: adapters, Auth: auth, Guard: guard, ServiceSecret: key, Approver: enableAp,
+		Store: st, Seal: seal, Adapters: adapters, Auth: auth, Owner: e.Owner, Guard: guard, ServiceSecret: key, Approver: enableAp,
 		BaseURL: e.BaseURL, InsecureCookies: base.Scheme != "https", Log: log,
 		CalendarEnabled: e.Calendar.Enabled,
 	}

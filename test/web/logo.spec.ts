@@ -29,7 +29,7 @@ for (const [name, width] of [["desktop", WIDE], ["phone", NARROW]] as const) {
       await expect(mark).toBeVisible();
 
       // A request made now carries it; the address stays the larger thing.
-      await stack.request("logo", "Wearing a logo", "studio");
+      const id = await stack.request("logo", "Wearing a logo", "studio");
       await openApprovals(page);
       await row(page, /Wearing a logo/).click();
       const from = page.getByRole("group", { name: new RegExp(`Sending account: .*${ADDRESS}`) });
@@ -40,6 +40,20 @@ for (const [name, width] of [["desktop", WIDE], ["phone", NARROW]] as const) {
       const [l, a] = [await logo.boundingBox(), await addr.boundingBox()];
       expect(l!.width).toBe(32);
       expect(a!.width * a!.height).toBeGreaterThan(3 * l!.width * l!.height);
+
+      // The link from chat opens signed out, and shows it too.
+      const cookies = await page.context().cookies();
+      await page.context().clearCookies();
+      await page.goto(`/approve/r/${id}`);
+      const banner = page.getByRole("region", { name: new RegExp(ADDRESS) });
+      const linked = banner.getByRole("img", { name: "Account logo" });
+      await expect(linked).toBeVisible();
+      expect(await linked.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(128);
+      await expect(banner.locator(".monogram span")).toBeHidden();
+      const [ll, la] = [await linked.boundingBox(), await banner.locator(".addr").boundingBox()];
+      expect(ll!.width).toBe(width === NARROW ? 32 : 40);
+      expect(la!.width * la!.height).toBeGreaterThan(3 * ll!.width * ll!.height);
+      await page.context().addCookies(cookies);
 
       // Removed: Accounts and the open request both go back to the color.
       await openAccounts(page);
@@ -53,6 +67,10 @@ for (const [name, width] of [["desktop", WIDE], ["phone", NARROW]] as const) {
       await expect(addr).toHaveText(ADDRESS);
       await expect(from.locator(".swatch-id")).toHaveText("S");
       await expect(logo).toHaveCount(0);
+      await page.context().clearCookies();
+      await page.goto(`/approve/r/${id}`);
+      await expect(banner.locator(".monogram span")).toBeVisible();
+      await expect(linked).toHaveCount(0);
       expect(blocked, "the page policy allows the logo").toEqual([]);
     });
   });
