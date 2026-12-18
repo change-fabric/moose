@@ -19,7 +19,8 @@ dir="${MOOSE_BRIDGE_AGENT_DIR:-$HOME/Library/LaunchAgents}"
 out="$dir/$label.plist"
 
 mkdir -p "$dir"
-esc_bin="$(printf '%s' "$bin" | sed 's/[&|\\]/\\&/g')"
+xml_bin="$(printf '%s' "$bin" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g')"
+esc_bin="$(printf '%s' "$xml_bin" | sed 's/[&|\\]/\\&/g')"
 sed -e "s|@LABEL@|$label|g" -e "s|@BRIDGE_BIN@|$esc_bin|g" \
   "$here/com.example.proton-bridge.plist.tmpl" >"$out.tmp"
 mv "$out.tmp" "$out"
