@@ -14,15 +14,19 @@ import (
 
 // Defaults for the native draft-send reconciliation knobs on Service.
 const (
-	// DefaultReconcileGap is the wait between looks for the Sent copy. With
-	// MaxInlineReconcile it gives five attempts over about ten minutes.
+	// DefaultReconcileGap is the wait between looks for the Sent copy once the
+	// quick looks have missed. With MaxInlineReconcile it gives eight looks over
+	// about eight minutes.
 	DefaultReconcileGap = 2 * time.Minute
-	// MaxInlineReconcile is how many looks status calls make; after that the
-	// sweeper takes over.
-	MaxInlineReconcile = 5
+	// MaxInlineReconcile is how many looks status calls and Execute make; after
+	// that the sweeper takes over.
+	MaxInlineReconcile = 8
 	// DefaultReconcileWindow is how long an unresolved send is looked for before
 	// it is surfaced to the owner for a manual decision.
 	DefaultReconcileWindow = 24 * time.Hour
+	// QuickLookBudget bounds how long Execute keeps making quick looks after a
+	// native send.
+	QuickLookBudget = 15 * time.Second
 )
 
 func (s *Service) reconcileGap() time.Duration {
@@ -30,6 +34,25 @@ func (s *Service) reconcileGap() time.Duration {
 		return s.ReconcileGap
 	}
 	return DefaultReconcileGap
+}
+
+// quickGaps are the waits before the second, third and fourth looks for the
+// Sent copy. Exchange files it a few seconds after it accepts the send, often
+// after the look made straight away, so the next looks come soon (#216).
+var quickGaps = [...]time.Duration{3 * time.Second, 6 * time.Second, 12 * time.Second}
+
+// nextLook is when the next look for row's Sent copy is due: a quick gap
+// after each of the first looks, then the reconcile gap.
+func (s *Service) nextLook(row store.SendRow) time.Time {
+	last := row.LastReconcile
+	if last.IsZero() {
+		last = issuedAt(row)
+	}
+	gap := s.reconcileGap()
+	if i := row.ReconcileAttempts - 1; i >= 0 && i < len(quickGaps) && quickGaps[i] < gap {
+		gap = quickGaps[i]
+	}
+	return last.Add(gap)
 }
 
 func (s *Service) reconcileWindow() time.Duration {
@@ -168,20 +191,15 @@ func (s *Service) issueNative(ctx context.Context, ap store.Approval, a store.Ac
 		return o, nil
 	}
 	s.audit(ctx, a, toolSendStatus, ap.ID, nil, ap.RFC822SHA256, store.SendSubmitted)
-	// One look straight away: Exchange usually has the Sent copy within seconds.
+	// One look straight away; Execute follows up with quick looks.
 	return s.reconcileOnce(ctx, ap, a, submitted, p, ns)
 }
 
 // reconcile handles a status call for a submitted or unknown native send. It
-// looks for the Sent copy once when a look is due (the gap since the last one
-// has passed and fewer than MaxInlineReconcile were made), and otherwise just
-// reports the row.
+// looks for the Sent copy once when a look is due (nextLook has passed and
+// fewer than MaxInlineReconcile were made), and otherwise just reports the row.
 func (s *Service) reconcile(ctx context.Context, ap store.Approval, a store.Account, row store.SendRow) (StatusOut, error) {
-	last := row.LastReconcile
-	if last.IsZero() {
-		last = issuedAt(row)
-	}
-	if row.ReconcileAttempts >= MaxInlineReconcile || s.now().Sub(last) < s.reconcileGap() {
+	if row.ReconcileAttempts >= MaxInlineReconcile || s.now().Before(s.nextLook(row)) {
 		return s.fromRow(ap, a, row), nil
 	}
 	p, err := s.Providers.Provider(ctx, a)
@@ -510,11 +528,7 @@ func (s *Service) sweepRow(ctx context.Context, row store.SendRow, rep *SweepRep
 			rep.Skipped++
 			return nil
 		}
-		last := row.LastReconcile
-		if last.IsZero() {
-			last = issuedAt(row)
-		}
-		if s.now().Sub(last) < s.reconcileGap() {
+		if s.now().Before(s.nextLook(row)) {
 			rep.Skipped++
 			return nil
 		}

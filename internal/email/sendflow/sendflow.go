@@ -107,10 +107,14 @@ type Service struct {
 	// items before it returns and leaves the rest for the next call.
 	BatchBudget time.Duration
 	// ReconcileGap is the wait between looks for the Sent copy of a native
-	// draft-send (default 2 minutes), and ReconcileWindow how long an unresolved
+	// draft-send once the quick looks have missed (default 2 minutes; a smaller
+	// value also caps the quick gaps), and ReconcileWindow how long an unresolved
 	// send is looked for before it is surfaced to the owner (default 24 hours).
 	ReconcileGap    time.Duration
 	ReconcileWindow time.Duration
+	// Sleep waits between the quick looks Execute makes after a native send;
+	// nil waits on a timer. Tests advance their clock instead.
+	Sleep func(ctx context.Context, d time.Duration) error
 	// LeaseTTL is how long a claimed send is leased to one worker before
 	// another may take it over (DefaultLeaseTTL when zero). WorkerID names this
 	// worker in the lease; it defaults to a random id fixed for the process.

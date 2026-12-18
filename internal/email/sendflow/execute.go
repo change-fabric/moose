@@ -3,6 +3,7 @@ package sendflow
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/change-fabric/moose/internal/accounts/store"
 )
@@ -32,15 +33,128 @@ func (s *Service) Execute(ctx context.Context, requestID string) (StatusOut, err
 	}
 	switch ap.Kind {
 	case store.KindEmailSend, store.KindEmailSendBatch:
-		out, err := s.Status(ctx, ap.Owner, requestID)
-		if err == nil && out.Status == StatusReceiptInvalid {
-			return out, errf(CodeReceipt, "%s", out.Note)
+		start := s.now()
+		out, err := s.executeSend(ctx, ap)
+		if err != nil {
+			return out, err
 		}
-		return out, err
+		return s.quickLooks(ctx, ap, start, out), nil
 	case store.KindAccountSendEnable:
 		return s.executeEnable(ctx, ap)
 	}
 	return StatusOut{}, nil
+}
+
+func (s *Service) executeSend(ctx context.Context, ap store.Approval) (StatusOut, error) {
+	out, err := s.Status(ctx, ap.Owner, ap.ID)
+	if err == nil && out.Status == StatusReceiptInvalid {
+		return out, errf(CodeReceipt, "%s", out.Note)
+	}
+	return out, err
+}
+
+// quickLooks keeps looking for the Sent copy of the native sends in out while
+// a look falls due within QuickLookBudget of start. No agent calls back after
+// send on approval, so without these looks a send the first look missed stays
+// submitted until the sweeper's next tick (#216). The budget is wall-clock
+// time from start, so a slow first pass leaves no room for quick looks and the
+// event stays inside the Lambda timeout.
+func (s *Service) quickLooks(ctx context.Context, ap store.Approval, start time.Time, out StatusOut) StatusOut {
+	end := start.Add(QuickLookBudget)
+	var prev time.Time
+	for {
+		due, ok := s.nextQuickLook(ctx, out)
+		// A due time that does not move means the last pass made no look (the
+		// mailbox could not be opened, say): stop rather than spin.
+		if !ok || due.After(end) || s.now().After(end) || !due.After(prev) {
+			return out
+		}
+		prev = due
+		if err := s.sleep(ctx, due.Sub(s.now())); err != nil {
+			return out
+		}
+		out = s.lookAgain(ctx, ap, out)
+	}
+}
+
+// lookAgain asks Status about each submitted or unknown send in out on its
+// own. A send with a ledger row only reconciles, so a batch item left queued
+// is never sent from here; it waits for the next event or sweeper call. Once
+// every item has settled, the batch itself is read once more so it is
+// reported done and consumed.
+func (s *Service) lookAgain(ctx context.Context, ap store.Approval, out StatusOut) StatusOut {
+	if len(out.Items) == 0 {
+		next, err := s.Status(ctx, ap.Owner, ap.ID)
+		if err != nil {
+			s.logf("quick look", "request", ap.ID, "err", err.Error())
+			return out
+		}
+		return next
+	}
+	settled := true
+	for i, it := range out.Items {
+		if it.Status == store.SendSubmitted || it.Status == store.SendUnknown {
+			next, err := s.Status(ctx, ap.Owner, it.RequestID)
+			if err != nil {
+				s.logf("quick look", "request", it.RequestID, "err", err.Error())
+			} else {
+				out.Items[i] = next.ItemStatus
+			}
+		}
+		st := out.Items[i].Status
+		if !terminal(st) && st != StatusDenied && st != StatusExpired {
+			settled = false
+		}
+	}
+	if !settled {
+		return out
+	}
+	next, err := s.Status(ctx, ap.Owner, ap.ID)
+	if err != nil {
+		s.logf("quick look", "request", ap.ID, "err", err.Error())
+		return out
+	}
+	return next
+}
+
+// nextQuickLook is the earliest due look among the submitted or unknown sends
+// in out, and false when there is none.
+func (s *Service) nextQuickLook(ctx context.Context, out StatusOut) (time.Time, bool) {
+	ids := []string{out.RequestID}
+	if len(out.Items) > 0 {
+		ids = ids[:0]
+		for _, it := range out.Items {
+			ids = append(ids, it.RequestID)
+		}
+	}
+	var due time.Time
+	for _, id := range ids {
+		row, err := s.Store.GetSend(ctx, id)
+		if err != nil || !reconcilable(row) || row.ReconcileAttempts >= MaxInlineReconcile {
+			continue
+		}
+		if at := s.nextLook(row); due.IsZero() || at.Before(due) {
+			due = at
+		}
+	}
+	return due, !due.IsZero()
+}
+
+func (s *Service) sleep(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return nil
+	}
+	if s.Sleep != nil {
+		return s.Sleep(ctx, d)
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // executeEnable carries out the one enable request ap. Every error it returns
@@ -83,7 +197,9 @@ func (s *Service) executeEnable(ctx context.Context, ap store.Approval) (StatusO
 			if w.Owner != a.Owner || w.Status != store.ApprovalPending {
 				continue
 			}
-			if _, err := s.Execute(ctx, w.ID); err != nil {
+			// No quick looks here: several waiting sends must not each spend
+			// QuickLookBudget inside one invocation.
+			if _, err := s.executeSend(ctx, w); err != nil {
 				s.logf("enable: waiting send", "request", w.ID, "err", err.Error())
 			}
 		}
