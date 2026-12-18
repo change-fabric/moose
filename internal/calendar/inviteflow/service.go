@@ -575,7 +575,7 @@ func (s *Service) preview(ctx context.Context, a store.Account, action string) (
 			on = o.Address
 		}
 		pv.Siblings = append(pv.Siblings, api.Sibling{AccountID: o.ID, Nickname: on, Address: o.Address, DisplayName: o.DisplayName, Provider: o.Provider, Services: o.ServiceNames(),
-			HasLogo: o.LogoID != "", LogoSHA256: store.LogoSHA256(ctx, s.Store, o)})
+			HasLogo: o.LogoID != "", LogoSHA256: store.SiblingLogoSHA256(ctx, s.Store, a, o)})
 	}
 	return pv, nil
 }

@@ -328,7 +328,8 @@ type Preview struct {
 	// logo was replaced or removed.
 	Logo string `json:"logo,omitempty"`
 	// LogoSHA256 is the digest of that logo's picture. Each upload gets a new
-	// id, so only the digest shows that another account wears the same picture.
+	// id, so only the digest shows that another account wears the same stored
+	// picture (byte for byte; a re-encoded copy has another digest).
 	// A preview without it never shows the logo beside a look-alike warning.
 	LogoSHA256 string `json:"logo_sha256,omitempty"`
 	// AccountStatus and SendEnabled are moose-email's view when it created

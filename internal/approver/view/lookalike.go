@@ -53,16 +53,31 @@ const (
 // Latin, plus rn/m, vv/w and cl/d), or has the same display name. Warnings are
 // ordered nearest first.
 func LookAlikes(self Account, others []api.Sibling) []Warning {
+	ws, _ := lookAlikes(self, others)
+	return ws
+}
+
+// match is a sibling that could be mistaken for the account, and why.
+type match struct {
+	sibling api.Sibling
+	reasons []string
+}
+
+// lookAlikes is LookAlikes, also returning the matches the warnings came from,
+// so the logo is decided from the same comparison the owner is shown.
+func lookAlikes(self Account, others []api.Sibling) ([]Warning, []match) {
 	type scored struct {
 		w    Warning
 		dist int
 	}
 	var found []scored
+	var matches []match
 	for _, o := range others {
 		reasons, dist := compare(self, o)
 		if len(reasons) == 0 {
 			continue
 		}
+		matches = append(matches, match{o, reasons})
 		shared := ""
 		if slices.Contains(reasons, reasonSameName) {
 			shared = strings.TrimSpace(o.DisplayName)
@@ -79,7 +94,7 @@ func LookAlikes(self Account, others []api.Sibling) []Warning {
 	for i, f := range found {
 		out[i] = f.w
 	}
-	return out
+	return out, matches
 }
 
 // compare returns why o could be mistaken for self, empty when it could not,
@@ -113,19 +128,19 @@ func nameOnly(reasons []string) bool {
 	return len(reasons) == 1 && reasons[0] == reasonSameName
 }
 
-// logoBeside returns logo when it may stand beside self's address, empty when
-// it could vouch for the wrong account. Beside an address that looks like this
-// one, or the same address on another account, the address has to speak for
-// itself. Beside an account that only shares the display name the logo tells
-// the two apart, unless that account wears the same picture or one that could
-// not be compared. digest is the picture's SHA-256; without it the logo is
-// left out beside any look-alike.
-func logoBeside(self Account, logo, digest string, others []api.Sibling) string {
-	for _, o := range others {
-		reasons, _ := compare(self, o)
+// logoBeside returns logo when it may stand beside the account's address,
+// empty when it could vouch for the wrong account. Beside an address that looks
+// like this one, or the same address on another account, the address has to
+// speak for itself. Beside an account that only shares the display name the
+// logo tells the two apart, unless that account wears the same stored picture
+// (digest is its SHA-256, so a re-encoded or resized copy is not caught) or one
+// that could not be compared. Without a digest the logo is left out beside any
+// look-alike. The siblings are as they stood when the request was made.
+func logoBeside(logo, digest string, matches []match) string {
+	for _, m := range matches {
+		o := m.sibling
 		switch {
-		case len(reasons) == 0:
-		case !nameOnly(reasons), digest == "":
+		case !nameOnly(m.reasons), digest == "":
 			return ""
 		case o.HasLogo && (o.LogoSHA256 == "" || o.LogoSHA256 == digest):
 			return ""

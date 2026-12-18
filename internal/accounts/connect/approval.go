@@ -101,7 +101,7 @@ func sendEnablePreview(ctx context.Context, st store.Store, a store.Account) map
 			if n == "" {
 				n = o.Address
 			}
-			sibs = append(sibs, sibling{o.ID, n, o.Address, o.DisplayName, o.Provider, o.ServiceNames(), o.LogoID != "", store.LogoSHA256(ctx, st, o)})
+			sibs = append(sibs, sibling{o.ID, n, o.Address, o.DisplayName, o.Provider, o.ServiceNames(), o.LogoID != "", store.SiblingLogoSHA256(ctx, st, a, o)})
 		}
 	}
 	if len(sibs) > 0 {

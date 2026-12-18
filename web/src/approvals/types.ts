@@ -30,7 +30,7 @@ export interface From {
   pattern: string;
   // The id of the account's logo. The server leaves it out beside a look-alike
   // address, where only the address may speak for the account, and beside an
-  // account that shares the display name and wears the same picture.
+  // account that shares the display name and wears the same stored picture.
   logo?: string;
   tokens: Tokens;
   show_nick: boolean;

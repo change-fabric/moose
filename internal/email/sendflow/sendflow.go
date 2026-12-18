@@ -764,7 +764,7 @@ func (s *Service) accountPreview(ctx context.Context, a store.Account, action st
 			on = o.Address
 		}
 		pv.Siblings = append(pv.Siblings, api.Sibling{AccountID: o.ID, Nickname: on, Address: o.Address, DisplayName: o.DisplayName, Provider: o.Provider, Services: o.ServiceNames(),
-			HasLogo: o.LogoID != "", LogoSHA256: store.LogoSHA256(ctx, s.Store, o)})
+			HasLogo: o.LogoID != "", LogoSHA256: store.SiblingLogoSHA256(ctx, s.Store, a, o)})
 	}
 	if n, err := s.Store.HourlyCount(ctx, a.ID, s.now()); err == nil {
 		pv.HourlyCap, pv.SentThisHour = a.HourlyCap, n

@@ -139,3 +139,47 @@ func TestLogoSHA256NamesThePictureNotTheUpload(t *testing.T) {
 		t.Errorf("a logo id that names no stored picture: %q", d)
 	}
 }
+
+// countLogoReads counts picture reads, each up to about 50 KB.
+type countLogoReads struct {
+	store.Store
+	n int
+}
+
+func (c *countLogoReads) AccountLogo(ctx context.Context, owner, id, logoID string) ([]byte, error) {
+	c.n++
+	return c.Store.AccountLogo(ctx, owner, id, logoID)
+}
+
+// A sibling's picture is compared only with the sending account's own, so an
+// account without a logo reads no sibling picture at all.
+func TestSiblingLogoSHA256ReadsNothingForAnAccountWithoutALogo(t *testing.T) {
+	ctx := context.Background()
+	st, err := sqlite.OpenStore(ctx, filepath.Join(t.TempDir(), "e.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for _, id := range []string{"acc_self", "acc_sib"} {
+		if err := st.CreateAccount(ctx, store.Account{Owner: "pat", ID: id, Address: id + "@x.example", Nickname: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.SetAccountLogo(ctx, "pat", "acc_sib", []byte("pic")); err != nil {
+		t.Fatal(err)
+	}
+	self, _ := st.GetAccount(ctx, "pat", "acc_self")
+	sib, _ := st.GetAccount(ctx, "pat", "acc_sib")
+	counted := &countLogoReads{Store: st}
+	if d := store.SiblingLogoSHA256(ctx, counted, self, sib); d != "" || counted.n != 0 {
+		t.Errorf("no logo of our own: digest %q after %d reads, want none", d, counted.n)
+	}
+	if err := st.SetAccountLogo(ctx, "pat", "acc_self", []byte("other pic")); err != nil {
+		t.Fatal(err)
+	}
+	self, _ = st.GetAccount(ctx, "pat", "acc_self")
+	sum := sha256.Sum256([]byte("pic"))
+	if d := store.SiblingLogoSHA256(ctx, counted, self, sib); d != hex.EncodeToString(sum[:]) {
+		t.Errorf("with a logo of our own: digest %q, want the sibling's picture's", d)
+	}
+}

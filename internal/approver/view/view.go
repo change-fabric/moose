@@ -391,9 +391,9 @@ func newFrom(pv api.Preview, accountID, address, kind string, now time.Time) (*F
 		}
 		f.LastSent = fmt.Sprintf("Last sent from this account %s ago to %d %s", Since(now, pv.LastSent.At), pv.LastSent.Recipients, who)
 	}
-	self := Account{ID: accountID, Nickname: nick, Address: address, DisplayName: pv.DisplayName}
-	f.Logo = logoBeside(self, pv.Logo, pv.LogoSHA256, pv.Siblings)
-	return f, LookAlikes(self, pv.Siblings)
+	warnings, matches := lookAlikes(Account{ID: accountID, Nickname: nick, Address: address, DisplayName: pv.DisplayName}, pv.Siblings)
+	f.Logo = logoBeside(pv.Logo, pv.LogoSHA256, matches)
+	return f, warnings
 }
 
 func sameAddress(a, b string) bool {
