@@ -327,7 +327,7 @@ func TestShellCSP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := get(sh, "/connect/google", nil)
+	w := get(sh, "/connect", nil)
 	if w.Code != 200 {
 		t.Fatalf("status %d", w.Code)
 	}

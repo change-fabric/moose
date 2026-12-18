@@ -31,7 +31,7 @@ email:
   send:
     live: true               # every send still needs a passkey approval and the hourly cap
   # Set by Terraform in the Lambda environment, not here, because they are per tenant:
-  #   MOOSE_EMAIL_BASE_URL            public origin; turns on /connect/google
+  #   MOOSE_EMAIL_BASE_URL            public origin; turns on /connect
   #   MOOSE_EMAIL_KMS_KEY_ID          symmetric key that seals refresh tokens
   #   MOOSE_GOOGLE_OAUTH_SECRET_ARN   Secrets Manager secret {client_id, client_secret}
   # The OAuth 2.1 server that puts /mcp behind a bearer token is required with a public origin:

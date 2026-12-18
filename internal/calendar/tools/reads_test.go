@@ -586,7 +586,7 @@ func TestUnreadableAccountErrorsLinkTheConfiguredAccountsPage(t *testing.T) {
 	d, src, _ := deps(t)
 	e := src.byID["acc_full"].AddEvent(fake.PrimaryID, timed("x", 9))
 	for _, c := range []struct{ url, want string }{
-		{"https://moose.example.org/connect/google", "at https://moose.example.org/connect/google"},
+		{"https://moose.example.org/connect", "at https://moose.example.org/connect"},
 		{"", "on the moose accounts page"},
 	} {
 		d.AccountsURL = c.url

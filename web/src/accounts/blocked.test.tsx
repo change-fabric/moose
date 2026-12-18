@@ -15,7 +15,7 @@ describe("a provider hop the browser blocks", () => {
     const alert = screen.getByRole("alert");
     expect(alert.textContent).toContain("No account was connected");
     const again = within(alert).getByRole("link", { name: "Load the page again" });
-    expect(again.getAttribute("href")).toBe("/connect/google");
+    expect(again.getAttribute("href")).toBe("/connect");
     expect(document.activeElement).toBe(again);
 
     // A second try without loading the page brings the owner back to it.

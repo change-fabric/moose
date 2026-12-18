@@ -79,7 +79,7 @@ func TestContinuePageFinishesAnApprovedSignIn(t *testing.T) {
 }
 
 func hasSession(e *env, b *http.Client) bool {
-	u, _ := url.Parse(e.base + "/connect/google")
+	u, _ := url.Parse(e.base + "/connect")
 	for _, c := range b.Jar.Cookies(u) {
 		if c.Name == oauthas.DashboardCookie {
 			return true
@@ -98,7 +98,7 @@ func TestFallbackContinueIssuesTheSession(t *testing.T) {
 	e.ap.approve(t, e.ap.last().id)
 	res, _ := e.get(b, e.base+oauthas.LoginContinuePath)
 	wantStatus(t, "continue", res.StatusCode, 200)
-	if status, p := e.loginPoll(b); status != 200 || p.Status != "approved" || p.Redirect != "/connect/google" {
+	if status, p := e.loginPoll(b); status != 200 || p.Status != "approved" || p.Redirect != "/connect" {
 		t.Fatalf("poll after continue = %d %+v", status, p)
 	}
 	if !hasSession(e, b) {

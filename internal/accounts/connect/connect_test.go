@@ -163,7 +163,9 @@ func newRigWith(t *testing.T, calendar bool, edit func(*connect.Deps)) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mux.Handle(connect.Prefix, r.guard.Middleware(srv.Handler()))
+	h := r.guard.Middleware(srv.Handler())
+	mux.Handle(connect.Prefix, h)
+	mux.Handle(connect.PagePath, h)
 
 	jar, _ := cookiejar.New(nil)
 	r.client = &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -194,6 +196,26 @@ func (r *rig) login(who string) {
 	}
 	u, _ := url.Parse(r.app.URL)
 	r.client.Jar.SetCookies(u, []*http.Cookie{{Name: connect.SessionCookie, Value: v, Path: "/"}})
+}
+
+// The Google-era address and /connect/ redirect permanently to /connect,
+// keeping the query so ?connected= still reaches the page.
+func TestLegacyPathsRedirectToPage(t *testing.T) {
+	r := newRig(t)
+	for _, tc := range []struct{ path, want string }{
+		{connect.LegacyPagePath, connect.PagePath},
+		{connect.LegacyPagePath + "?connected=a%40x.example", connect.PagePath + "?connected=a%40x.example"},
+		{connect.Prefix, connect.PagePath},
+	} {
+		res, err := r.client.Get(r.app.URL + tc.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusMovedPermanently || res.Header.Get("Location") != tc.want {
+			t.Errorf("GET %s = %d %q, want 301 %q", tc.path, res.StatusCode, res.Header.Get("Location"), tc.want)
+		}
+	}
 }
 
 func (r *rig) logout() {
@@ -451,7 +473,7 @@ func TestConnectStoresAReadOnlyAccount(t *testing.T) {
 	if len(a.Scopes) != 2 || a.Scopes[0] != connect.ScopeReadonly || a.Scopes[1] != connect.ScopeCompose {
 		t.Errorf("scopes = %v", a.Scopes)
 	}
-	if loc := res.Header.Get("Location"); loc != "/connect/google?connected="+a.ID {
+	if loc := res.Header.Get("Location"); loc != "/connect?connected="+a.ID {
 		t.Errorf("redirect = %q", loc)
 	}
 	// The refresh token is sealed to {owner, account_id}: it opens only there.
@@ -523,7 +545,7 @@ func TestReconnectKeepsIdentity(t *testing.T) {
 	// Through the Reconnect button.
 	res, _ := r.connectAccount("pat@x.example", url.Values{"account_id": {orig.ID}})
 	r.wantStatus(res, http.StatusSeeOther)
-	if loc := res.Header.Get("Location"); loc != "/connect/google?reconnected="+orig.ID {
+	if loc := res.Header.Get("Location"); loc != "/connect?reconnected="+orig.ID {
 		t.Errorf("reconnect redirect = %q", loc)
 	}
 	got, _ := r.st.GetAccount(context.Background(), owner, orig.ID)

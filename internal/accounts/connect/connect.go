@@ -1,4 +1,4 @@
-// Package connect serves the connect page, /connect/google: the one hosted page
+// Package connect serves the connect page, /connect: the one hosted page
 // moose-email has besides login. It runs one OAuth web flow per provider
 // adapter (Google: offline access, gmail.readonly and gmail.compose; Microsoft:
 // the /common authority and the mail scopes), always with state and PKCE, at
@@ -42,9 +42,12 @@ import (
 // Paths served by Handler. Mount the handler at Prefix.
 const (
 	Prefix = "/connect/"
-	// PagePath is the accounts page. It keeps its Google-era address so
-	// bookmarks work; it lists every provider's accounts.
-	PagePath = "/connect/google"
+	// PagePath is the accounts page for every provider. Mount the handler at
+	// PagePath too, since Prefix alone does not match it.
+	PagePath = "/connect"
+	// LegacyPagePath is the page's Google-era address. A GET there redirects
+	// permanently to PagePath, so bookmarks and old links keep working.
+	LegacyPagePath = "/connect/google"
 	// StartPath and CallbackPath are the Google routes. They are the
 	// {provider}=google case of StartPathFor and CallbackPathFor, so the
 	// redirect URI already registered with Google is unchanged and needs no
@@ -180,7 +183,7 @@ type Deps struct {
 	HTTPClient *http.Client
 	Now        func() time.Time
 	Log        *slog.Logger
-	// Bundle is the built React workspace. With it, GET /connect/google serves
+	// Bundle is the built React workspace. With it, GET /connect serves
 	// the shell and the page is driven by the JSON API; without it (tests, dev)
 	// the server-rendered page answers.
 	Bundle *webui.Bundle
@@ -280,6 +283,8 @@ func New(d Deps) (*Server, error) {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+PagePath, s.page)
+	mux.HandleFunc("GET "+Prefix+"{$}", toPage)
+	mux.HandleFunc("GET "+LegacyPagePath, toPage)
 	mux.HandleFunc("POST "+SMTPIMAPPath, s.connectSMTPIMAP)
 	mux.HandleFunc("POST "+ProtonPath, s.connectProton)
 	mux.HandleFunc("POST "+Prefix+"{provider}/start", s.start)
@@ -295,6 +300,15 @@ func (s *Server) Handler() http.Handler {
 		mux.Handle(session.ServicePrefix, session.ServiceHandler(s.d.Guard.Revocations, s.d.ServiceSecret, s.d.Now, s.d.Log))
 	}
 	return secure(mux)
+}
+
+// toPage redirects permanently to PagePath, keeping the query (?connected=...).
+func toPage(w http.ResponseWriter, r *http.Request) {
+	to := PagePath
+	if r.URL.RawQuery != "" {
+		to += "?" + r.URL.RawQuery
+	}
+	http.Redirect(w, r, to, http.StatusMovedPermanently)
 }
 
 func secure(next http.Handler) http.Handler {

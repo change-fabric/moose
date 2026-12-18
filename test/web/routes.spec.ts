@@ -17,7 +17,7 @@ test("every old route still answers as it did", async ({ page, stack }) => {
   // Signed out.
   await get("/approve/queue", 401);
   await get("/approve/queue/history", 401);
-  await get("/connect/google", 303, { redirect: /\/connect\/login/ });
+  await get("/connect", 303, { redirect: /\/connect\/login/ });
   await get("/connect/login", 200);
   await get(`/approve/r/${pending}`, 200);
   await get("/approve/r/apr_does_not_exist", 404);
@@ -27,7 +27,7 @@ test("every old route still answers as it did", async ({ page, stack }) => {
   await stack.signIn();
   await get("/approve/queue", 200);
   await get("/approve/queue/history", 200);
-  await get("/connect/google", 200);
+  await get("/connect", 200);
   await get("/connect/api/accounts", 200);
   await get("/approve/queue/api/queue", 200);
   await get("/approve/queue/api/version", 200);

@@ -116,7 +116,7 @@ for (const [way, go] of Object.entries(WAYS_TO_APPROVALS)) {
   test(`Approvals reached by ${way} still refuses a form to a provider`, async ({ page, stack }) => {
     await stack.signIn();
     // An origin Accounts does allow, so a refusal here is Approvals' own.
-    const csp = (await page.request.get("/connect/google")).headers()["content-security-policy"] ?? "";
+    const csp = (await page.request.get("/connect")).headers()["content-security-policy"] ?? "";
     const provider = /form-action [^;]*?(https:\/\/[^\s;]+)/.exec(csp)?.[1] ?? "";
     expect(provider, csp).not.toBe("");
     await go(page);
@@ -128,7 +128,7 @@ test("a blocked move to the provider says so, and loading the page again recover
   await stack.signIn();
   await request.post("/__fixture/oauth/next?provider=google&address=hop@example.com");
   // Serve Accounts under the policy that blocks the hop.
-  await page.route("**/connect/google", async (route) => {
+  await page.route("**/connect", async (route) => {
     const response = await route.fetch();
     const headers = response.headers();
     headers["content-security-policy"] = (headers["content-security-policy"] ?? "").replace(/form-action [^;]*/, "form-action 'self'");
@@ -149,7 +149,7 @@ test("a blocked move to the provider says so, and loading the page again recover
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(again).toBeFocused();
 
-  await page.unroute("**/connect/google");
+  await page.unroute("**/connect");
   await again.click();
   await accountsShown(page);
   await pressContinue(page, /Google(?! calendar)/);

@@ -21,14 +21,14 @@ test("a deep link to History returns to History after sign-in", async ({ page })
 });
 
 test("the dashboard sign-in shows a QR code for the phone and one tap on this device continues to Accounts", async ({ page }) => {
-  await page.goto("/connect/google");
+  await page.goto("/connect");
   await expect(page).toHaveURL(/\/connect\/login/);
   await expect(page.getByRole("heading", { name: "Sign in to moose" })).toBeVisible();
   await page.getByRole("button", { name: "Show the code" }).click();
   await expect(page.getByRole("img", { name: "QR code that opens the approval page" })).toBeVisible();
   await page.getByRole("link", { name: "Sign in with passkey" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Accounts" })).toBeVisible({ timeout: 15_000 });
-  await expect(page).toHaveURL(/\/connect\/google/);
+  await expect(page).toHaveURL(/\/connect(\?|$)/);
 });
 
 test("a signed-out API call is refused and carries no data", async ({ page }) => {

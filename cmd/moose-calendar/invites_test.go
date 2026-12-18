@@ -27,7 +27,7 @@ func TestTheAccountsURLComesFromTheBaseURL(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer w.store.Close()
-	const want = "http://localhost:8080/connect/google"
+	const want = "http://localhost:8080/connect"
 	if got := toolDeps(w, cfg).AccountsURL; got != want {
 		t.Errorf("tools AccountsURL = %q, want %q", got, want)
 	}

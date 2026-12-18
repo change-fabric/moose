@@ -95,7 +95,7 @@ Drive-specific code lives under `internal/drive`; shared packages stay at the to
 | `internal/accounts/store` | Email store: accounts, OAuth state, approvals, send ledger, per-account contacts, audit. Business rules once on a small `Backend`; `dynamo` and `sqlite` backends, `storetest` conformance suites |
 | `internal/accounts/envelope` | KMS envelope sealing (encryption context `{owner, account_id}`) with a local dev-key mode |
 | `internal/accounts/oauthwire` | Reading the OAuth client credentials (Secrets Manager or dev config) that both MCP servers share |
-| `internal/accounts/connect` | The `/connect/google` page: OAuth web flow through a provider `Adapter` registry (Google, and Microsoft when enabled), account rows, send enable and disable, and the per-account Grant calendar incremental consent (bound to the account, provider and service; the returned identity must equal the account's) |
+| `internal/accounts/connect` | The `/connect` page: OAuth web flow through a provider `Adapter` registry (Google, and Microsoft when enabled), account rows, send enable and disable, and the per-account Grant calendar incremental consent (bound to the account, provider and service; the returned identity must equal the account's) |
 | `internal/accounts/scopes` | The permissions each service (mail, calendar) needs from each provider, and which of them an account holds |
 | `internal/accounts/accountprov` | Builds a provider client for a stored account: unseals the credential and refreshes tokens |
 | `internal/accounts/fanout` | Account reference resolver (`Resolve`) and the bounded multi-account fan-out with signed paging cursors |

@@ -105,7 +105,9 @@ func newAPIRig(t *testing.T, set string, bundle bool) *apiRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mux.Handle(connect.Prefix, r.guard.Middleware(srv.Handler()))
+	h := r.guard.Middleware(srv.Handler())
+	mux.Handle(connect.Prefix, h)
+	mux.Handle(connect.PagePath, h)
 	jar, _ := cookiejar.New(nil)
 	r.client = &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	r.login(owner)

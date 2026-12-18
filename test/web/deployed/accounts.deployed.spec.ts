@@ -6,7 +6,7 @@ import { enableSend, need } from "./lib";
 for (const who of ["ALICE", "BOB"] as const) {
   test(`@deployed ${who.toLowerCase()} connects through the Other mail form`, async ({ approvingPage: page, request }) => {
     const address = need(`MOOSE_E2E_${who}_ADDRESS`);
-    await page.goto("/connect/google");
+    await page.goto("/connect");
     await expect(page.getByRole("heading", { level: 1, name: "Accounts" })).toBeVisible();
     const list = page.getByRole("list", { name: "Connected accounts" });
     if (await list.locator("li", { hasText: address }).count()) {

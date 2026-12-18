@@ -20,7 +20,7 @@ describe("routeFor", () => {
     expect(routeFor("/approve/queue/")).toBe("approvals");
     expect(routeFor("/approve/queue/abc")).toBe("approvals");
     expect(routeFor("/approve/queue/history")).toBe("approvals");
-    expect(routeFor("/connect/google")).toBe("accounts");
+    expect(routeFor("/connect")).toBe("accounts");
     expect(routeFor("/anything")).toBe("accounts");
   });
 });
@@ -38,8 +38,8 @@ describe("Shell", () => {
   // Each tab is served under its own policy, so the browser must load the other
   // one. The listener stands in for that load and records who let it happen.
   it.each([
-    ["/connect/google", "Accounts", "Approvals", "/approve/queue"],
-    ["/approve/queue/history", "Approvals", "Accounts", "/connect/google"],
+    ["/connect", "Accounts", "Approvals", "/approve/queue"],
+    ["/approve/queue/history", "Approvals", "Accounts", "/connect"],
   ])("on %s leaves the other tab to the browser and stays put on its own", (path, own, other, href) => {
     window.history.replaceState(null, "", path);
     const left: string[] = [];

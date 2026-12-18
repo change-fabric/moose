@@ -49,7 +49,7 @@ let failed = 0;
 // color scheme and reaches the screen the way an owner does.
 const row = (page, text) => page.getByRole('list', { name: /Pending approvals|History/ }).getByRole('button', { name: text });
 const accountsOpen = async (page) => {
-  await page.goto(spa + '/connect/google');
+  await page.goto(spa + '/connect');
   await page.getByRole('list', { name: 'Connected accounts' }).waitFor();
 };
 const approvalsOpen = async (page, path = '/approve/queue') => {

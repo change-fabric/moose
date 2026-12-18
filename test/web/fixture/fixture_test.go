@@ -474,7 +474,7 @@ func TestProviderListenGivesEachProviderAnOriginOnlyAccountsAllows(t *testing.T)
 	t.Cleanup(func() { f.stack().Close() })
 	_, port, _ := strings.Cut(strings.TrimPrefix(srv.URL, "https://"), ":")
 	for _, tc := range []struct{ path, want string }{
-		{"/connect/google", "form-action 'self' https://localhost:" + port + " https://127.0.0.1:" + port},
+		{"/connect", "form-action 'self' https://localhost:" + port + " https://127.0.0.1:" + port},
 		{"/approve/queue", "form-action 'self'"},
 	} {
 		r := httptest.NewRequest(http.MethodGet, testOrigin+tc.path, nil)
@@ -491,7 +491,7 @@ func TestProviderListenGivesEachProviderAnOriginOnlyAccountsAllows(t *testing.T)
 			t.Errorf("%s: %q, want %q", tc.path, got, tc.want)
 		}
 	}
-	res, err := srv.Client().Get(srv.URL + "/connect/google")
+	res, err := srv.Client().Get(srv.URL + "/connect")
 	if err != nil {
 		t.Fatal(err)
 	}

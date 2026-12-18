@@ -3,7 +3,7 @@
 // Content-Security-Policies, and a document keeps the policy it was loaded with,
 // so moving between the tabs must be a page load and never history.pushState.
 export const ROUTES = {
-  accounts: "/connect/google",
+  accounts: "/connect",
   approvals: "/approve/queue",
 } as const;
 

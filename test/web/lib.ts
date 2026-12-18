@@ -134,7 +134,7 @@ export async function openApprovals(page: Page, path = "/approve/queue") {
 }
 
 export async function openAccounts(page: Page) {
-  await page.goto("/connect/google");
+  await page.goto("/connect");
   await expect(page.getByRole("heading", { level: 1, name: "Accounts" })).toBeVisible();
   await expect(page.getByRole("list", { name: "Connected accounts" })).toBeVisible();
 }
