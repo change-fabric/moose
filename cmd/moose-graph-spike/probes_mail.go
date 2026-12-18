@@ -93,6 +93,40 @@ func probeImmutableID(s *spike) (string, string) {
 		m.summary(), same, after.summary(), inTrash, gs(plain.JSON, "id") != id)
 }
 
+// probeSearchImmutableID compares the id of each $search hit, as returned and
+// after translateExchangeIds, with the id a $filter gives the same message.
+func probeSearchImmutableID(s *spike) (string, string) {
+	g := s.call("GET", q("/me/messages", "$search", `"moose"`, "$top", "5", "$select", "id,internetMessageId"), nil)
+	hits := arr(g.JSON, "value")
+	if !g.ok() || len(hits) == 0 {
+		return statusInfo, fmt.Sprintf("$search %s, %d hits; put a message with the word moose in the mailbox and rerun", g.summary(), len(hits))
+	}
+	ids := make([]string, len(hits))
+	for i, h := range hits {
+		ids[i] = gs(h, "id")
+	}
+	tr := s.call("POST", "/me/translateExchangeIds", map[string]any{"inputIds": ids, "sourceIdType": "restId", "targetIdType": "restImmutableEntryId"})
+	target := map[string]string{}
+	for _, v := range arr(tr.JSON, "value") {
+		target[gs(v, "sourceId")] = gs(v, "targetId")
+	}
+	same, translated := 0, 0
+	for i, h := range hits {
+		f := s.call("GET", q("/me/messages", "$filter", "internetMessageId eq '"+strings.ReplaceAll(gs(h, "internetMessageId"), "'", "''")+"'", "$select", "id"), nil)
+		for _, m := range arr(f.JSON, "value") {
+			if gs(m, "id") == ids[i] {
+				same++
+			}
+			if t := target[ids[i]]; t != "" && gs(m, "id") == t {
+				translated++
+			}
+		}
+	}
+	return verdict(tr.ok() && translated == len(hits)), fmt.Sprintf(
+		"%d $search hits; ids already immutable: %d; translate %s; translated ids equal to the $filter ids: %d",
+		len(hits), same, tr.summary(), translated)
+}
+
 func probeSearchFilter(s *spike) (string, string) {
 	both := s.call("GET", q("/me/messages", "$search", `"moose"`, "$filter", "isRead eq false", "$top", "5", "$select", "id"), nil)
 	searchOnly := s.call("GET", q("/me/messages", "$search", `"moose"`, "$top", "5", "$select", "id"), nil)

@@ -24,7 +24,9 @@ import (
 // attachments and $value for RunRead. It speaks Graph's JSON and error shapes
 // (the error bodies and the folder list are the synthetic fixtures), and it
 // enforces the request rules the client must follow: the ImmutableId Prefer
-// header, and Exchange's InefficientFilter restriction on $orderby.
+// header, and Exchange's InefficientFilter restriction on $orderby. Like the
+// live $search answer seen in issue #141, a $search page carries REST ids
+// despite the header, and POST translateExchangeIds maps them back.
 type stub struct {
 	mu   sync.Mutex
 	msgs []*stubMsg
@@ -33,6 +35,8 @@ type stub struct {
 	base string // server URL plus /v1.0, for nextLink
 	// requests records "METHOD path?query" for assertions.
 	requests []string
+	// prefers records the Prefer header of each request, in step with requests.
+	prefers []string
 	// delivered is what the recipient side holds for each accepted send.
 	delivered [][]byte
 	// sendAccepts counts POST .../send calls the stub accepted.
@@ -135,6 +139,7 @@ func (s *stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.requests = append(s.requests, r.Method+" "+r.URL.RequestURI())
+	s.prefers = append(s.prefers, r.Header.Get("Prefer"))
 	if !strings.Contains(r.Header.Get("Prefer"), `IdType="ImmutableId"`) {
 		http.Error(w, `{"error":{"code":"test","message":"missing Prefer IdType ImmutableId"}}`, http.StatusTeapot)
 		return
@@ -151,6 +156,10 @@ func (s *stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/v1.0/me/")
 	segs := strings.Split(path, "/")
 	if s.draftRoutes(w, r, path) {
+		return
+	}
+	if r.Method == http.MethodPost && path == "translateExchangeIds" {
+		s.translate(w, r)
 		return
 	}
 	switch {
@@ -187,6 +196,33 @@ func (s *stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		gerr(w, http.StatusNotFound, "error_item_not_found.json", nil)
 	}
+}
+
+// restPrefix marks the stub's REST (mutable) form of a message id.
+const restPrefix = "REST-"
+
+// translate answers POST /me/translateExchangeIds from restId to
+// restImmutableEntryId. An id it cannot translate gets errorDetails and no
+// targetId, as Graph's convertIdResult does.
+func (s *stub) translate(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		InputIDs     []string `json:"inputIds"`
+		SourceIDType string   `json:"sourceIdType"`
+		TargetIDType string   `json:"targetIdType"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.SourceIDType != "restId" || in.TargetIDType != "restImmutableEntryId" || len(in.InputIDs) > 1000 {
+		gerr(w, http.StatusBadRequest, "error_inefficient_filter.json", nil)
+		return
+	}
+	out := []map[string]any{}
+	for _, id := range in.InputIDs {
+		if m := s.find(strings.TrimPrefix(id, restPrefix)); m != nil && strings.HasPrefix(id, restPrefix) {
+			out = append(out, map[string]any{"sourceId": id, "targetId": m.id})
+			continue
+		}
+		out = append(out, map[string]any{"sourceId": id, "errorDetails": map[string]string{"code": "ErrorInvalidIdMalformed", "message": "Id is malformed."}})
+	}
+	writeJSON(w, map[string]any{"value": out})
 }
 
 func (s *stub) find(id string) *stubMsg {
@@ -311,7 +347,11 @@ func (s *stub) list(w http.ResponseWriter, r *http.Request, folder string) {
 	full := strings.Contains(q.Get("$select"), "body")
 	out := []map[string]any{}
 	for _, m := range hits[skip:end] {
-		out = append(out, s.render(m, full))
+		v := s.render(m, full)
+		if search != "" {
+			v["id"] = restPrefix + m.id
+		}
+		out = append(out, v)
 	}
 	resp["value"] = out
 	writeJSON(w, resp)
