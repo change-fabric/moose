@@ -101,7 +101,7 @@ func Evaluate(raw []byte, messageID string, sentAt time.Time) Outcome {
 		return out
 	}
 	date, err := msg.Header.Date()
-	if err != nil || date.Before(sentAt) {
+	if err != nil || date.Before(sentAt.Truncate(time.Second).Add(-SendSkew)) {
 		return out
 	}
 	daemon := IsDaemon(msg.Header.Get("From"))
@@ -120,6 +120,12 @@ func Evaluate(raw []byte, messageID string, sentAt time.Time) Outcome {
 }
 
 const maxRaw = 4 << 20
+
+// SendSkew is how far before the recorded send time a notice's Date may fall
+// and still count. Date headers have whole-second precision and the ledger
+// records the send time after the provider call returns, so an immediate
+// bounce can be dated slightly before it.
+const SendSkew = 2 * time.Minute
 
 type recipient struct{ final, action, status, diag string }
 

@@ -511,3 +511,35 @@ func TestFindBouncesEdges(t *testing.T) {
 		t.Error("a failed read must be an error")
 	}
 }
+
+// A delay notice for an id must not hide a permanent failure for the same id.
+func TestFindBouncesBouncedSupersedesDelayed(t *testing.T) {
+	delayed, err := os.ReadFile("../bounce/testdata/delayed_4xx.eml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed, err := os.ReadFile("../bounce/testdata/gmail_dsn.eml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/gmail/v1/users/me/messages":
+			writeJSON(w, map[string]any{"messages": []map[string]string{{"id": "n1"}, {"id": "n2"}}})
+		case "/gmail/v1/users/me/messages/n1":
+			writeJSON(w, map[string]any{"id": "n1", "raw": b64(string(delayed))})
+		case "/gmail/v1/users/me/messages/n2":
+			writeJSON(w, map[string]any{"id": "n2", "raw": b64(string(failed))})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	got, err := c.FindBounces(context.Background(), time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC),
+		[]string{"<7f3a9c21d04e4b58a1c2@example.com>"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].State != bounce.StateBounced {
+		t.Fatalf("got %+v", got)
+	}
+}
