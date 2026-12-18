@@ -233,3 +233,27 @@ func seedClear(t *testing.T, f *fixture, box, subject string, at time.Time, _ ..
 		"\r\nMessage-ID: <" + strings.ReplaceAll(subject, " ", "-") + "@qa.test>\r\n\r\nbody of " + subject + "\r\n"
 	appendPlainIn(t, f, box, []byte(raw))
 }
+
+// TestMergedSearchIsDateOrderedAcrossUIDOrder: a mailbox is read newest UID
+// first, which need not be newest Date first (a message filed late keeps an
+// old Date). The merged page is ordered by Date, not by each mailbox's UID
+// order.
+func TestMergedSearchIsDateOrderedAcrossUIDOrder(t *testing.T) {
+	f := newFixture(t, func(o *fixtureOpts) { o.imapPlain = true })
+	at := time.Date(2026, 3, 2, 12, 0, 0, 0, time.UTC)
+	seedClear(t, f, "INBOX", "kiwi newer date lower uid", at.Add(time.Hour))
+	seedClear(t, f, "INBOX", "kiwi older date higher uid", at)
+	seedClear(t, f, "Sent", "kiwi sent", at.Add(30*time.Minute))
+	res, err := f.slowProvider(t, newSlowSearchProxy(t, f, 0, 10)).Search(ctx, provider.Query{Text: "kiwi"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, m := range res.Messages {
+		got = append(got, m.Subject)
+	}
+	want := "kiwi newer date lower uid|kiwi sent|kiwi older date higher uid"
+	if strings.Join(got, "|") != want {
+		t.Fatalf("got %v; want %s", got, want)
+	}
+}

@@ -430,6 +430,9 @@ func (p *Provider) Search(ctx context.Context, q provider.Query) (provider.Searc
 		res.Messages = append(res.Messages, runs[best].msgs[taken[best]])
 		taken[best]++
 	}
+	// Each mailbox is newest first by UID, which need not be by Date, so
+	// order the merged page by Date explicitly.
+	sort.SliceStable(res.Messages, func(i, j int) bool { return res.Messages[i].Date.After(res.Messages[j].Date) })
 	next := make([]boxPos, len(runs))
 	more := false
 	for i, r := range runs {
@@ -626,11 +629,17 @@ type stagedSearch struct {
 // work. top 0 searches all at once. A zero until means no time limit.
 func (s *session) searchNewest(name string, crit imap.SearchCriteria, top imap.UID, limit int, window imap.UID, until time.Time) (sr stagedSearch, err error) {
 	if top == 0 {
-		data, err := s.c.UIDSearch(&crit, nil).Wait()
-		if err != nil {
-			return sr, s.err(err)
+		d, timedOut, err := s.waitSearch(&crit, until)
+		switch {
+		case err != nil:
+			return sr, err
+		case timedOut:
+			// No UIDs to resume from: report the cut and keep nothing.
+			sr.lost = s.reconnect(name) != nil
+			sr.partial = true
+		default:
+			sr.uids = d.AllUIDs()
 		}
-		sr.uids = data.AllUIDs()
 		return sr, nil
 	}
 	if window == 0 {
@@ -645,34 +654,18 @@ func (s *session) searchNewest(name string, crit imap.SearchCriteria, top imap.U
 		step := crit
 		step.UID = []imap.UIDSet{{imap.UIDRange{Start: lo, Stop: hi}}}
 		start := time.Now()
-		cmd := s.c.UIDSearch(&step, nil)
-		type waited struct {
-			d   *imap.SearchData
-			err error
+		d, timedOut, err := s.waitSearch(&step, until)
+		if err != nil {
+			return stagedSearch{}, err
 		}
-		ch := make(chan waited, 1)
-		go func() { d, e := cmd.Wait(); ch <- waited{d, e} }()
-		var timeout <-chan time.Time
-		if !until.IsZero() {
-			t := time.NewTimer(time.Until(until))
-			defer t.Stop()
-			timeout = t.C
-		}
-		select {
-		case r := <-ch:
-			if r.err != nil {
-				return stagedSearch{}, s.err(r.err)
-			}
-			sr.uids = append(sr.uids, r.d.AllUIDs()...)
-		case <-timeout:
-			_ = s.c.Close()
-			<-ch
+		if timedOut {
 			// A failed reconnect keeps the hits found; later mailboxes are skipped.
 			sr.lost = s.reconnect(name) != nil
 			sr.partial, sr.below = true, hi+1
 			sr.window = max(w/4, minSearchWindow)
 			return sr, nil
 		}
+		sr.uids = append(sr.uids, d.AllUIDs()...)
 		if lo == 1 {
 			return sr, nil
 		}
@@ -685,6 +678,36 @@ func (s *session) searchNewest(name string, crit imap.SearchCriteria, top imap.U
 			return sr, nil
 		}
 		hi = lo - 1
+	}
+}
+
+// waitSearch runs one UID SEARCH and waits for it until until (no limit when
+// zero). A search still running then is abandoned: the connection is closed,
+// timedOut is set, and the caller reopens it.
+func (s *session) waitSearch(crit *imap.SearchCriteria, until time.Time) (d *imap.SearchData, timedOut bool, err error) {
+	cmd := s.c.UIDSearch(crit, nil)
+	type waited struct {
+		d   *imap.SearchData
+		err error
+	}
+	ch := make(chan waited, 1)
+	go func() { d, e := cmd.Wait(); ch <- waited{d, e} }()
+	var timeout <-chan time.Time
+	if !until.IsZero() {
+		t := time.NewTimer(time.Until(until))
+		defer t.Stop()
+		timeout = t.C
+	}
+	select {
+	case r := <-ch:
+		if r.err != nil {
+			return nil, false, s.err(r.err)
+		}
+		return r.d, false, nil
+	case <-timeout:
+		_ = s.c.Close()
+		<-ch
+		return nil, true, nil
 	}
 }
 
