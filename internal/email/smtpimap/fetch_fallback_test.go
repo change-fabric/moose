@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -25,6 +26,52 @@ import (
 )
 
 // ---- HTML-only bodies ----
+
+// A search hit carries a snippet, from the text part or, for an HTML-only
+// message, from the HTML, but no body.
+func TestSearchHitsHaveSnippets(t *testing.T) {
+	f := newFixture(t)
+	p := f.provider()
+	seedPlain(f, "INBOX", "plain hit", time.Now().Add(-time.Hour))
+	html := "From: a@qa.test\r\nTo: " + testUser + "\r\nSubject: html hit\r\nMessage-ID: <hit@qa.test>\r\nMIME-Version: 1.0\r\n" +
+		"Content-Type: text/html; charset=utf-8\r\n\r\n<html><body><p>Hello from <b>html</b></p></body></html>\r\n"
+	f.appendRaw("INBOX", []byte(html), nil, time.Now())
+	res, err := p.Search(ctx, provider.Query{Subject: "hit"})
+	if err != nil || len(res.Messages) != 2 {
+		t.Fatalf("search = %+v, %v", res, err)
+	}
+	want := map[string]string{"html hit": "Hello from html", "plain hit": "body of plain hit"}
+	for _, m := range res.Messages {
+		if m.Snippet != want[m.Subject] {
+			t.Errorf("%s snippet = %q, want %q", m.Subject, m.Snippet, want[m.Subject])
+		}
+		if m.BodyText != "" || m.BodyHTML != "" {
+			t.Errorf("%s: a search hit carries a body", m.Subject)
+		}
+	}
+}
+
+// A search reads the whole header apart from the text prefix, so a hit whose
+// headers run past the snippet read still has its sender, subject and snippet.
+func TestSearchHitWithHeadersLongerThanTheSnippetRead(t *testing.T) {
+	f := newFixture(t)
+	p := f.provider()
+	var pad strings.Builder
+	for i := 0; pad.Len() < 2*snippetFetchCap; i++ {
+		fmt.Fprintf(&pad, "Received: from relay%d.qa.test by mx.qa.test; Fri, 18 Dec 2026 10:00:00 +0000\r\n", i)
+	}
+	raw := pad.String() + "From: big@qa.test\r\nTo: " + testUser + "\r\nSubject: long headers\r\nMessage-ID: <big@qa.test>\r\n" +
+		"MIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nbody after long headers\r\n"
+	f.appendRaw("INBOX", []byte(raw), nil, time.Now())
+	res, err := p.Search(ctx, provider.Query{Subject: "long headers"})
+	if err != nil || len(res.Messages) != 1 {
+		t.Fatalf("search = %+v, %v", res, err)
+	}
+	m := res.Messages[0]
+	if m.Subject != "long headers" || m.From.Email != "big@qa.test" || m.Snippet != "body after long headers" {
+		t.Errorf("hit = subject %q from %q snippet %q, want the headers and body past %d bytes", m.Subject, m.From.Email, m.Snippet, snippetFetchCap)
+	}
+}
 
 func TestHTMLOnlyMessageHasTextBody(t *testing.T) {
 	f := newFixture(t)
@@ -501,7 +548,9 @@ func TestSearchFallsBackOnlyForTheBrokenMessage(t *testing.T) {
 	if err != nil || len(res.Messages) != 2 || res.Messages[0].ID != clean || res.Messages[1].ID != broken || !res.Messages[1].HasAttachments {
 		t.Fatalf("search = %+v, %v", res, err)
 	}
-	if n := strings.Count(bp.commands(), "BODY.PEEK[]<0."); n != 1 {
+	// A whole-message read asks for the body alone; a search's snippet read
+	// asks for flags and structure with it.
+	if n := strings.Count(bp.commands(), "(UID BODY.PEEK[]<0."); n != 1 {
 		t.Errorf("whole-message reads = %d, want 1 (the broken message only):\n%s", n, bp.commands())
 	}
 }
