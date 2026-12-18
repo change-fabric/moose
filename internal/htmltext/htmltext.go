@@ -58,6 +58,9 @@ type writer struct {
 func (w *writer) String() string { return strings.TrimSpace(w.b.String()) }
 
 func (w *writer) text(s string) {
+	if w.zeroFont && !w.showHidden {
+		return // zero-size text, link targets and alt text alike
+	}
 	if w.depthPre > 0 {
 		w.b.WriteString(s)
 		w.breaks = 0
@@ -106,9 +109,7 @@ var blocks = map[atom.Atom]bool{
 func (w *writer) walk(n *html.Node) {
 	switch n.Type {
 	case html.TextNode:
-		if !w.zeroFont || w.showHidden {
-			w.text(n.Data)
-		}
+		w.text(n.Data)
 		return
 	case html.ElementNode:
 		if skipped[n.DataAtom] || (!w.showHidden && hidden(n)) {
@@ -188,16 +189,25 @@ var hiddenStyle = regexp.MustCompile(`(^|;)(display:none|visibility:hidden|opaci
 // fontSizeStyle finds the last font-size in a style attribute.
 var fontSizeStyle = regexp.MustCompile(`(?:^|;)font-size:([^;!]*)`)
 
-// fontSize reports whether n's style sets a font size, and whether that size
-// is zero.
+// fontSize reports whether n's style sets an absolute font size, and
+// whether that size is zero. A relative size (em, %, inherit and the like)
+// scales the parent's, so it is not a size of its own: zero stays zero.
 func fontSize(n *html.Node) (zero, set bool) {
 	style := strings.ToLower(strings.Join(strings.Fields(attr(n, "style")), ""))
 	m := fontSizeStyle.FindAllStringSubmatch(style, -1)
 	if len(m) == 0 {
 		return false, false
 	}
-	v := strings.TrimLeft(m[len(m)-1][1], "0.")
-	return v == "" || v == "px" || v == "pt" || v == "em" || v == "rem" || v == "%", true
+	v := m[len(m)-1][1]
+	num := strings.TrimLeft(v, "0123456789.+-")
+	if strings.Trim(v[:len(v)-len(num)], "0.+-") == "" && num != v {
+		return true, true // 0, 0px, 0.0em, 0%
+	}
+	switch num {
+	case "em", "%", "ex", "ch", "inherit", "unset", "revert", "revert-layer", "smaller", "larger", "":
+		return false, false
+	}
+	return false, true
 }
 
 // invisible reports zero-width and byte-order characters: they carry no
