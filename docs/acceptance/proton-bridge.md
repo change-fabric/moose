@@ -88,4 +88,4 @@ First run against prod: claude.ai, the moose-email MCP, the Lambda, the tailnet,
 3. A text/html-only message reads as `(no text body)`: the HTML-to-text fallback does not reach the Proton read path.
 4. Search finds no copy of a message the account itself sent: Sent seems not to be searched.
 5. The first search, about 10 minutes after Bridge restarted, timed out (`reason: deadline`); the next one an hour later returned in time.
-6. `email_request_send` with `message` is plain text only, so an HTML send from Proton is not possible yet.
+6. `email_request_send` with `message` was plain text only, so an HTML send from Proton was not possible. Fixed: `message` takes an optional `html`, held to the same allow-list as `email_create_draft` and needing `body` as its text alternative; moose builds multipart/alternative bytes once and the owner approves exactly those, with the text-and-HTML check on the approval page. Not yet run against Bridge.

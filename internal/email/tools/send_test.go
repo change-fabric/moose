@@ -3,6 +3,7 @@ package tools_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -732,6 +733,41 @@ func TestRequestSendMessageInput(t *testing.T) {
 	}
 	if e.ap.Creates != 0 {
 		t.Fatal("a refusal created an approval request")
+	}
+}
+
+// The message input takes html, described with the draft allow-list and the
+// required text alternative.
+func TestRequestSendMessageSchemaTakesHTML(t *testing.T) {
+	e := newSendEnv(t, true)
+	tl := e.listTools()[tools.ToolRequestSend]
+	if tl == nil {
+		t.Fatal("email_request_send not listed")
+	}
+	b, err := json.Marshal(tl.InputSchema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s struct {
+		Properties map[string]struct {
+			Properties map[string]struct {
+				Type        string `json:"type"`
+				Description string `json:"description"`
+			} `json:"properties"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(b, &s); err != nil {
+		t.Fatal(err)
+	}
+	msg := s.Properties["message"].Properties
+	if h := msg["html"]; h.Type != "string" || !strings.Contains(h.Description, "allow-list") {
+		t.Errorf("message.html = %+v", h)
+	}
+	if !strings.Contains(msg["body"].Description, "text alternative") {
+		t.Errorf("message.body = %+v", msg["body"])
+	}
+	if d := tl.Description; !strings.Contains(d, "body, html}") {
+		t.Errorf("description does not offer html on message: %s", d)
 	}
 }
 
