@@ -269,7 +269,7 @@ func (s *Service) settle(ctx context.Context, ap store.Approval, a store.Account
 	o := s.fromRow(ap, a, next)
 	if !s.discardDraft(ctx, p, ap) {
 		o.SourceDraftRetained, o.SourceDraftID = true, ap.DraftID
-		o.Note = "The message was sent and the sent copy matches the approval. The source draft was kept because it changed after approval or could not be deleted; discard it if you do not need it."
+		o.Note = sentNote + " The sent copy matches the approval. The source draft was kept because it changed after approval or could not be deleted; discard it if you do not need it."
 	}
 	return o, nil
 }
