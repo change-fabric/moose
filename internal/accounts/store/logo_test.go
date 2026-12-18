@@ -2,6 +2,8 @@ package store_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -91,5 +93,49 @@ func TestDisconnectLeavesNoLogoBehind(t *testing.T) {
 				t.Errorf("%d logo rows left behind", n)
 			}
 		})
+	}
+}
+
+// Each upload gets a new random id, so two accounts wearing one picture are
+// told apart from two wearing different pictures only by the picture's digest.
+// A logo that cannot be read has no digest, and no logo has none.
+func TestLogoSHA256NamesThePictureNotTheUpload(t *testing.T) {
+	ctx := context.Background()
+	st, err := sqlite.OpenStore(ctx, filepath.Join(t.TempDir(), "e.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	pics := map[string][]byte{"acc_one": []byte("pic"), "acc_two": []byte("pic"), "acc_three": []byte("other pic"), "acc_none": nil}
+	for id, png := range pics {
+		if err := st.CreateAccount(ctx, store.Account{Owner: "pat", ID: id, Address: id + "@x.example", Nickname: id}); err != nil {
+			t.Fatal(err)
+		}
+		if png != nil {
+			if err := st.SetAccountLogo(ctx, "pat", id, png); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	digest := func(id string) string {
+		a, err := st.GetAccount(ctx, "pat", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return store.LogoSHA256(ctx, st, a)
+	}
+	sum := sha256.Sum256([]byte("pic"))
+	if one, two := digest("acc_one"), digest("acc_two"); one != hex.EncodeToString(sum[:]) || two != one {
+		t.Errorf("one picture on two accounts: %q and %q, want both %x", one, two, sum)
+	}
+	if three := digest("acc_three"); three == "" || three == digest("acc_one") {
+		t.Errorf("another picture: %q", three)
+	}
+	if none := digest("acc_none"); none != "" {
+		t.Errorf("no logo: %q", none)
+	}
+	gone := store.Account{Owner: "pat", ID: "acc_one", LogoID: "replaced"}
+	if d := store.LogoSHA256(ctx, st, gone); d != "" {
+		t.Errorf("a logo id that names no stored picture: %q", d)
 	}
 }

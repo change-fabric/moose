@@ -1141,3 +1141,47 @@ func TestApprovedHTMLSendSubmitsTheApprovedBytes(t *testing.T) {
 		t.Fatal("the submitted bytes are not the approved HTML message")
 	}
 }
+
+// The send preview names each account's picture by its digest, so the
+// approver can tell an account that only shares the display name and wears
+// another picture from one wearing the same picture.
+func TestSendPreviewComparesLogosByPicture(t *testing.T) {
+	r := newRig(t, true)
+	setLogo := func(id, png string) {
+		if err := r.st.SetAccountLogo(ctx, "pat", id, []byte(png)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setLogo(r.acct.ID, "pic")
+	for id, png := range map[string]string{"acc_same": "pic", "acc_other": "other pic", "acc_none": ""} {
+		r.addAccount(id, id+"@elsewhere.example")
+		if png != "" {
+			setLogo(id, png)
+		}
+	}
+	a, err := r.st.GetAccount(ctx, "pat", r.acct.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.acct = a
+	pv := r.ap.Preview(r.request(r.draft("bob@elsewhere.example", "Hi", "Body")).RequestID)
+	pic, other := sha256.Sum256([]byte("pic")), sha256.Sum256([]byte("other pic"))
+	if pv.Logo != a.LogoID || pv.LogoSHA256 != hex.EncodeToString(pic[:]) {
+		t.Errorf("preview logo %q digest %q, want %q and the picture's digest", pv.Logo, pv.LogoSHA256, a.LogoID)
+	}
+	want := map[string]api.Sibling{
+		"acc_same":  {HasLogo: true, LogoSHA256: hex.EncodeToString(pic[:])},
+		"acc_other": {HasLogo: true, LogoSHA256: hex.EncodeToString(other[:])},
+		"acc_none":  {},
+	}
+	for _, s := range pv.Siblings {
+		w, ok := want[s.AccountID]
+		if !ok || s.HasLogo != w.HasLogo || s.LogoSHA256 != w.LogoSHA256 {
+			t.Errorf("sibling %s: has logo %v digest %q, want %v %q", s.AccountID, s.HasLogo, s.LogoSHA256, w.HasLogo, w.LogoSHA256)
+		}
+		delete(want, s.AccountID)
+	}
+	if len(want) != 0 {
+		t.Errorf("siblings missing: %v", want)
+	}
+}

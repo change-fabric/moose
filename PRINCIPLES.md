@@ -9,8 +9,11 @@ or a named test or path is gone.
 
 Sending mail, enabling send on an account, trusting contacts and changing
 events with attendees each need the owner's passkey approval. A send sends
-only the message stored at approval time.
+only the message stored at approval time. An account's logo never stands
+beside an address that looks like another account's, nor beside an account
+that shares its display name and wears the same picture.
 
+Enforcer: internal/approver/view/view_test.go TestViewNamesTheLogoUnlessItCouldVouchForALookAlike
 Enforcer: internal/email/sendflow/sendflow_test.go TestSendsExactlyTheApprovedSnapshotNotTheEditedDraft
 Enforcer: internal/email/sendflow/sendflow_test.go TestSendRefusedWhileSendEnabledIsFalse
 Enforcer: internal/email/sendflow/execute_test.go TestTwoWorkersRaceExactlyOneSends
@@ -66,7 +69,7 @@ a 128 pixel PNG (at most about 50 KB, nothing of the original file), in a row
 of its own in the email table until it is replaced, removed or the account is
 disconnected. That table has point-in-time recovery, so a deleted logo stays
 restorable from its backups for up to 35 days. An approval's sealed preview
-holds only the logo's random id. The picture is served without a sign-in to
+holds only the logo's random id and the SHA-256 of each account's picture. The picture is served without a sign-in to
 whoever has that id, because an approval link opens without one; a new upload
 gets a new id and a removed logo's id stops working.
 
