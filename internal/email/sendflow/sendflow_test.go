@@ -517,6 +517,21 @@ func TestAStoredPayloadThatWasEditedIsNotTrusted(t *testing.T) {
 
 // ---- idempotency, replay, concurrency ----
 
+// A sent row says the provider accepted the message, never that it was
+// delivered: a bounce can arrive after the send (#138).
+func TestSentNoteDoesNotClaimDelivery(t *testing.T) {
+	r := newRig(t, true)
+	id := r.approved(r.draft("a@example.com", "s", "b"))
+	for _, out := range []sendflow.StatusOut{r.status(id), r.status(id)} {
+		if out.Status != store.SendSent || out.State != store.SendSent {
+			t.Fatalf("status %+v", out)
+		}
+		if !strings.Contains(out.Note, "provider accepted") || !strings.Contains(out.Note, "not confirmed") || strings.Contains(out.Note, "was sent") {
+			t.Errorf("note = %q", out.Note)
+		}
+	}
+}
+
 func TestReplayDoesNotResend(t *testing.T) {
 	r := newRig(t, true)
 	id := r.approved(r.draft("a@example.com", "s", "b"))
