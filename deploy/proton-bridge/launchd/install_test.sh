@@ -30,6 +30,14 @@ cp "$plist" "$tmp/first"
 MOOSE_BRIDGE_LABEL=org.example.bridge bash "$here/install.sh" >/dev/null
 cmp -s "$plist" "$tmp/first" || fail "not idempotent"
 
+# A binary path with XML-special characters still renders a valid plist.
+MOOSE_BRIDGE_BIN='/Volumes/Tools & Apps <x>/bridge' MOOSE_BRIDGE_LABEL=org.example.amp bash "$here/install.sh" >/dev/null
+amp="$tmp/org.example.amp.plist"
+grep -q '/Volumes/Tools &amp; Apps &lt;x&gt;/bridge' "$amp" || fail "binary path not XML-escaped"
+if command -v plutil >/dev/null 2>&1; then
+  plutil -lint "$amp" >/dev/null || fail "plutil lint on escaped path"
+fi
+
 # Warns on Bridge's own autostart plist.
 touch "$tmp/Proton Mail Bridge.plist"
 warn="$(MOOSE_BRIDGE_LABEL=org.example.bridge bash "$here/install.sh" 2>&1 >/dev/null)"
