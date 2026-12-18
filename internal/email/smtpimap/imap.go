@@ -29,6 +29,9 @@ const (
 	messageFetchCap = 4 << 20
 	// threadFetchCap is the same bound for each message of a thread.
 	threadFetchCap = 256 << 10
+	// snippetFetchCap is how much of each message a search reads for its
+	// snippet.
+	snippetFetchCap = 16 << 10
 )
 
 // rawFallbackCap bounds the whole-message read (BODY.PEEK[]) used when the
@@ -394,7 +397,7 @@ func (p *Provider) Search(ctx context.Context, q provider.Query) (provider.Searc
 		uids = uids[:limit]
 		res.NextCursor = encodeCursor(sd.UIDValidity, uids[len(uids)-1])
 	}
-	msgs, err := s.fetchMessages(name, sd.UIDValidity, uids, 0, false)
+	msgs, err := s.fetchMessages(name, sd.UIDValidity, uids, snippetFetchCap, false, false)
 	if err != nil {
 		return provider.SearchResult{}, err
 	}
@@ -407,9 +410,9 @@ func (p *Provider) Search(ctx context.Context, q provider.Query) (provider.Searc
 	return res, nil
 }
 
-// fetchMessages reads uids from the selected mailbox. bodyCap 0 reads headers
-// only (a search result); otherwise it reads up to bodyCap bytes of each
-// message and fills the body and attachment list. The result is newest first
+// fetchMessages reads uids from the selected mailbox, up to bodyCap bytes of
+// each message, and fills the snippet. full also fills the body and the
+// attachment list; a search reads a short prefix for the snippet only. The result is newest first
 // in the order of uids.
 //
 // It asks for the basic BODY structure, not BODYSTRUCTURE: Proton Bridge
@@ -420,20 +423,26 @@ func (p *Provider) Search(ctx context.Context, q provider.Query) (provider.Searc
 // with BODY.PEEK[] (see fetchRawMessage). strict is for a single-message read:
 // a message too large to read whole fails it with ErrTooLarge. Otherwise
 // (search, thread) such a message is skipped and counted in the log.
-func (s *session) fetchMessages(name string, validity uint32, uids []imap.UID, bodyCap uint32, strict bool) ([]provider.Message, error) {
+func (s *session) fetchMessages(name string, validity uint32, uids []imap.UID, bodyCap uint32, full, strict bool) ([]provider.Message, error) {
 	if len(uids) == 0 {
 		return nil, nil
 	}
 	var set imap.UIDSet
 	set.AddNum(uids...)
-	section := &imap.FetchItemBodySection{Specifier: imap.PartSpecifierHeader, Peek: true}
-	if bodyCap > 0 {
-		section = &imap.FetchItemBodySection{Peek: true, Partial: &imap.SectionPartial{Offset: 0, Size: int64(bodyCap)}}
+	sections := []*imap.FetchItemBodySection{{Peek: true, Partial: &imap.SectionPartial{Offset: 0, Size: int64(bodyCap)}}}
+	if !full {
+		// A search reads the whole header and a prefix of the text, so a
+		// message with headers longer than bodyCap still has its From,
+		// Subject and Date.
+		sections = []*imap.FetchItemBodySection{
+			{Specifier: imap.PartSpecifierHeader, Peek: true},
+			{Specifier: imap.PartSpecifierText, Peek: true, Partial: &imap.SectionPartial{Offset: 0, Size: int64(bodyCap)}},
+		}
 	}
 	bufs, err := s.c.Fetch(set, &imap.FetchOptions{
 		UID: true, Flags: true, InternalDate: true,
 		BodyStructure: &imap.FetchItemBodyStructure{Extended: false},
-		BodySection:   []*imap.FetchItemBodySection{section},
+		BodySection:   sections,
 	}).Collect()
 	if isStructureErr(err) {
 		if err := s.reconnect(name); err != nil {
@@ -447,9 +456,9 @@ func (s *session) fetchMessages(name string, validity uint32, uids []imap.UID, b
 			var got []provider.Message
 			var err error
 			if len(uids) == 1 {
-				got, err = s.fetchRawMessage(name, validity, u, bodyCap > 0)
+				got, err = s.fetchRawMessage(name, validity, u, full)
 			} else {
-				got, err = s.fetchMessages(name, validity, []imap.UID{u}, bodyCap, true)
+				got, err = s.fetchMessages(name, validity, []imap.UID{u}, bodyCap, full, true)
 			}
 			if errors.Is(err, provider.ErrTooLarge) && !strict {
 				skipped++
@@ -478,22 +487,38 @@ func (s *session) fetchMessages(name string, validity uint32, uids []imap.UID, b
 		if b == nil || len(b.BodySection) == 0 {
 			continue
 		}
-		raw := b.BodySection[0].Bytes
+		raw := joinSections(b.BodySection)
 		parts := structureParts(b.BodyStructure)
-		if bodyCap > 0 {
-			fromRaw, _ := rawParts(raw) // a truncated read still names its early parts
-			parts = withHeaders(parts, fromRaw)
-		}
+		fromRaw, _ := rawParts(raw) // a truncated read still names its early parts
+		parts = withHeaders(parts, fromRaw)
 		if parts, err = s.fillHeaders(b.UID, b.BodyStructure, parts); err != nil {
 			return nil, err
 		}
-		m, err := s.buildMessage(name, validity, fetched{uid: b.UID, flags: b.Flags, date: b.InternalDate, raw: raw}, parts, bodyCap > 0)
+		m, err := s.buildMessage(name, validity, fetched{uid: b.UID, flags: b.Flags, date: b.InternalDate, raw: raw}, parts, full)
 		if err != nil {
 			continue // an unparseable message is skipped, not fatal
 		}
 		out = append(out, m)
 	}
 	return out, nil
+}
+
+// joinSections rebuilds a message prefix from the sections of one FETCH: the
+// whole message, or HEADER followed by a prefix of TEXT.
+func joinSections(secs []imapclient.FetchBodySectionBuffer) []byte {
+	if len(secs) == 1 {
+		return secs[0].Bytes
+	}
+	var hdr, text []byte
+	for _, sec := range secs {
+		switch sec.Section.Specifier {
+		case imap.PartSpecifierHeader:
+			hdr = sec.Bytes
+		case imap.PartSpecifierText:
+			text = sec.Bytes
+		}
+	}
+	return append(append([]byte{}, hdr...), text...)
 }
 
 // fillHeaders reads, with BODY.PEEK[<part>.MIME], the headers of the parts of
@@ -682,9 +707,10 @@ func (s *session) buildMessage(name string, validity uint32, f fetched, parts []
 		Unread:         !hasFlag(f.flags, imap.FlagSeen),
 		HasAttachments: len(atts) > 0,
 	}
+	text, html := bodies(f.raw)
+	m.Snippet = snippet(text)
 	if full {
-		m.BodyText, m.BodyHTML = bodies(f.raw)
-		m.Snippet = snippet(m.BodyText)
+		m.BodyText, m.BodyHTML = text, html
 		m.Attachments = atts
 	}
 	return m, nil
@@ -711,7 +737,7 @@ func (p *Provider) GetMessage(ctx context.Context, id string) (provider.Message,
 	if sd.UIDValidity != validity {
 		return provider.Message{}, fmt.Errorf("%w: message %s (the mailbox was renumbered)", provider.ErrNotFound, id)
 	}
-	msgs, err := s.fetchMessages(name, validity, []imap.UID{uid}, messageFetchCap, true)
+	msgs, err := s.fetchMessages(name, validity, []imap.UID{uid}, messageFetchCap, true, true)
 	if err != nil {
 		return provider.Message{}, err
 	}
@@ -761,7 +787,7 @@ func (p *Provider) GetThread(ctx context.Context, id string) (provider.Thread, e
 		if room := maxThread - len(msgs); len(uids) > room {
 			uids = uids[:room]
 		}
-		got, err := s.fetchMessages(name, sd.UIDValidity, uids, threadFetchCap, false)
+		got, err := s.fetchMessages(name, sd.UIDValidity, uids, threadFetchCap, true, false)
 		if err != nil {
 			return provider.Thread{}, err
 		}

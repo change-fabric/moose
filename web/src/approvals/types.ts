@@ -29,7 +29,8 @@ export interface From {
   color_name: string;
   pattern: string;
   // The id of the account's logo. The server leaves it out beside a look-alike
-  // warning, where only the address may speak for the account.
+  // address, where only the address may speak for the account, and beside an
+  // account that shares the display name and wears the same stored picture.
   logo?: string;
   tokens: Tokens;
   show_nick: boolean;

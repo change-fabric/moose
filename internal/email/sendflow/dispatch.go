@@ -111,13 +111,17 @@ func (s *Service) account(ctx context.Context, ap store.Approval) (store.Account
 	return a, nil
 }
 
+// sentNote is the note for the sent state. The provider accepting a message
+// is all moose can see at send time; a bounce can still arrive later (#138).
+const sentNote = "The provider accepted the message. Delivery is not confirmed: a bounce can still arrive later."
+
 // fromRow renders a ledger row.
 func (s *Service) fromRow(ap store.Approval, a store.Account, row store.SendRow) StatusOut {
 	o := StatusOut{ItemStatus: ItemStatus{RequestID: ap.ID, Status: row.State, State: row.State, AccountID: ap.AccountID, FromAddress: a.Address,
 		ProviderMessageID: row.ProviderMessageID, SentID: row.SentID, ReconcileAttempts: row.ReconcileAttempts}}
 	switch row.State {
 	case store.SendSent:
-		o.Note = "The message was sent."
+		o.Note = sentNote
 	case store.SendWouldSend:
 		o.DryRun = true
 		o.Note = "Approved and ready, but live sending is switched off (email.send.live is false), so nothing was sent."
@@ -429,7 +433,7 @@ func (s *Service) afterClaim(ctx context.Context, ap store.Approval, a store.Acc
 	o := s.fromRow(ap, a, next)
 	if !s.discardDraft(ctx, p, ap) {
 		o.SourceDraftRetained, o.SourceDraftID = true, ap.DraftID
-		o.Note = "The message was sent. The source draft was kept because it changed after approval or could not be deleted; discard it if you do not need it."
+		o.Note = sentNote + " The source draft was kept because it changed after approval or could not be deleted; discard it if you do not need it."
 	}
 	return o, nil
 }

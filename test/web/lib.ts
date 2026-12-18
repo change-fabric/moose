@@ -34,6 +34,8 @@ export interface Stack {
   decide(id: string, action: "approve" | "deny"): Promise<void>;
   outcome(id: string, state: string, o?: { seq?: number; trust?: Record<string, string> }): Promise<void>;
   request(key: string, subject: string, account?: string, to?: string[]): Promise<string>;
+  // A batch from dana, one message per subject: its id and its messages' ids.
+  batch(key: string, subjects: string[]): Promise<{ id: string; items: string[] }>;
   id(name: string): string;
 }
 
@@ -109,6 +111,9 @@ export const test = base.extend<{ providers: string; stub: boolean; stack: Stack
       async request(key, subject, account = "dana", to) {
         const r = (await (await post(request, "/__fixture/request", { key, subject, account, to, body: `Body of ${subject}.` })).json()) as { request_id: string };
         return r.request_id;
+      },
+      async batch(key, subjects) {
+        return (await (await post(request, "/__fixture/batch", { key, subjects })).json()) as { id: string; items: string[] };
       },
       id(name) {
         const v = info.pending[name];

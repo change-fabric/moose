@@ -21,6 +21,7 @@
 //	webauthn                             answer WebAuthn options with the passkey
 //	advance?seconds=N                    move the stack's clock forward
 //	request                              create a pending request now; "to" lists recipients, each a trust change
+//	batch                                draft one message per subject (JSON key, subjects) from dana and request them as one batch
 //	decide?id=&action=                   decide a request out of band
 //	outcome?id=&state=&seq=&trust=       report a ledger outcome; trust is addr:result pairs, comma separated
 //	oauth/next?provider=&address=&deny=  who the fake provider signs in as next, or that it declines
@@ -166,6 +167,30 @@ func (f *Server) Handler() http.Handler {
 		s.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(res)
+	})
+	mux.HandleFunc("POST /__fixture/batch", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Key      string
+			Subjects []string
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&in); err != nil || in.Key == "" || len(in.Subjects) == 0 {
+			http.Error(w, "key and subjects", http.StatusBadRequest)
+			return
+		}
+		b, items, err := f.stack().createBatch(dana, in.Key, in.Subjects)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		out := struct {
+			ID    string   `json:"id"`
+			Items []string `json:"items"`
+		}{ID: b.RequestID}
+		for _, it := range items {
+			out.Items = append(out.Items, it.RequestID)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(out)
 	})
 	mux.HandleFunc("POST /__fixture/decide", func(w http.ResponseWriter, r *http.Request) {
 		s := f.stack()

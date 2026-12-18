@@ -3,7 +3,10 @@ package inviteflow_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -20,6 +23,7 @@ import (
 	"github.com/change-fabric/moose/internal/calendar/inviteflow"
 	"github.com/change-fabric/moose/internal/calendar/provider"
 	"github.com/change-fabric/moose/internal/email/outbox"
+	mail "github.com/change-fabric/moose/internal/email/provider"
 	"github.com/change-fabric/moose/internal/email/sendflow/flowtest"
 )
 
@@ -82,7 +86,7 @@ func (p *faulty) after(op string) error {
 	defer p.mu.Unlock()
 	if p.lostAfter[op] > 0 {
 		p.lostAfter[op]--
-		return errors.New("connection reset by peer")
+		return errServer
 	}
 	return nil
 }
@@ -94,6 +98,9 @@ func (p *faulty) count(op string) int {
 }
 
 var errReset = errors.New("connection reset by peer")
+
+// errServer is a 5xx answer: the write may have been applied.
+var errServer = fmt.Errorf("%w: HTTP 502", mail.ErrUnavailable)
 
 func (p *faulty) CreateEvent(c context.Context, cal string, in provider.EventInput, o provider.CreateOptions) (provider.Event, error) {
 	if p.begin("create") {
@@ -1243,4 +1250,33 @@ type pushFunc func(id string, in api.OutcomeBody) error
 
 func (f pushFunc) PushOutcome(_ context.Context, id string, in api.OutcomeBody) (api.OutcomeResponse, error) {
 	return api.OutcomeResponse{}, f(id, in)
+}
+
+// The invite preview names each account's picture by its digest, as the send
+// preview does, so a logo is compared by picture and not by upload.
+func TestInvitePreviewComparesLogosByPicture(t *testing.T) {
+	r := newRig(t, true)
+	must(t, r.st.CreateAccount(ctx, store.Account{Owner: "pat", ID: "acc_same", Provider: store.ProviderMicrosoft, ProviderUID: "u2", Address: "me@contoso.example",
+		Nickname: "Contoso", Status: store.StatusOK, Created: r.clk.Now(), Updated: r.clk.Now()}))
+	must(t, r.st.CreateAccount(ctx, store.Account{Owner: "pat", ID: "acc_none", Provider: store.ProviderGoogle, ProviderUID: "u3", Address: "me@fabrikam.example",
+		Nickname: "Fabrikam", Status: store.StatusOK, Created: r.clk.Now(), Updated: r.clk.Now()}))
+	must(t, r.st.SetAccountLogo(ctx, "pat", r.acct.ID, []byte("pic")))
+	must(t, r.st.SetAccountLogo(ctx, "pat", "acc_same", []byte("pic")))
+	a, err := r.st.GetAccount(ctx, "pat", r.acct.ID)
+	must(t, err)
+	r.acct = a
+	pv := r.ap.Preview(r.create("Kickoff", "bob@other.example").RequestID)
+	pic := sha256.Sum256([]byte("pic"))
+	if pv.Logo != a.LogoID || pv.LogoSHA256 != hex.EncodeToString(pic[:]) {
+		t.Errorf("preview logo %q digest %q, want %q and the picture's digest", pv.Logo, pv.LogoSHA256, a.LogoID)
+	}
+	for _, s := range pv.Siblings {
+		same := s.AccountID == "acc_same"
+		if s.HasLogo != same || (s.LogoSHA256 == pv.LogoSHA256) != same {
+			t.Errorf("sibling %s: has logo %v digest %q", s.AccountID, s.HasLogo, s.LogoSHA256)
+		}
+	}
+	if len(pv.Siblings) != 2 {
+		t.Errorf("siblings = %+v", pv.Siblings)
+	}
 }

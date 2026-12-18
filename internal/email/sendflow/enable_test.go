@@ -1,6 +1,8 @@
 package sendflow_test
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"strings"
 	"testing"
 	"time"
@@ -261,6 +263,9 @@ func TestEnableRequestCarriesTheBannerFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.addAccount("acc_two", "me@examp1e.com") // a look-alike address
+	if err := r.st.SetAccountLogo(ctx, a.Owner, "acc_two", []byte("png")); err != nil {
+		t.Fatal(err)
+	}
 	res, err := r.svc.RequestEnable(ctx, r.account(), a.Address)
 	if err != nil {
 		t.Fatal(err)
@@ -275,7 +280,11 @@ func TestEnableRequestCarriesTheBannerFields(t *testing.T) {
 	if pv.Logo == "" || pv.Logo != r.account().LogoID {
 		t.Fatalf("enable preview logo %q, want the account's %q", pv.Logo, r.account().LogoID)
 	}
-	if len(pv.Siblings) != 1 || pv.Siblings[0].Address != "me@examp1e.com" {
+	pic := sha256.Sum256([]byte("png"))
+	if pv.LogoSHA256 != hex.EncodeToString(pic[:]) {
+		t.Fatalf("enable preview logo digest %q, want the picture's", pv.LogoSHA256)
+	}
+	if len(pv.Siblings) != 1 || pv.Siblings[0].Address != "me@examp1e.com" || !pv.Siblings[0].HasLogo || pv.Siblings[0].LogoSHA256 != pv.LogoSHA256 {
 		t.Fatalf("siblings = %+v", pv.Siblings)
 	}
 }

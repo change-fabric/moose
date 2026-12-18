@@ -78,7 +78,7 @@ func sendEnablePreview(ctx context.Context, st store.Store, a store.Account) map
 	}
 	pv := map[string]string{
 		"action": "Enable sending", "nickname": nick, "from_address": a.Address, "account_id": a.ID,
-		"display_name": a.DisplayName, "color_index": strconv.Itoa(a.ColorIndex), "color": a.Color, "pattern": a.Pattern, "logo": a.LogoID, "account_status": a.Status,
+		"display_name": a.DisplayName, "color_index": strconv.Itoa(a.ColorIndex), "color": a.Color, "pattern": a.Pattern, "logo": a.LogoID, "logo_sha256": store.LogoSHA256(ctx, st, a), "account_status": a.Status,
 		"provider": a.Provider, "services": strings.Join(a.ServiceNames(), ","),
 	}
 	type sibling struct {
@@ -88,6 +88,8 @@ func sendEnablePreview(ctx context.Context, st store.Store, a store.Account) map
 		DisplayName string   `json:"display_name,omitempty"`
 		Provider    string   `json:"provider,omitempty"`
 		Services    []string `json:"services,omitempty"`
+		HasLogo     bool     `json:"has_logo,omitempty"`
+		LogoSHA256  string   `json:"logo_sha256,omitempty"`
 	}
 	var sibs []sibling
 	if accts, err := st.ListAccounts(ctx, a.Owner); err == nil {
@@ -99,7 +101,7 @@ func sendEnablePreview(ctx context.Context, st store.Store, a store.Account) map
 			if n == "" {
 				n = o.Address
 			}
-			sibs = append(sibs, sibling{o.ID, n, o.Address, o.DisplayName, o.Provider, o.ServiceNames()})
+			sibs = append(sibs, sibling{o.ID, n, o.Address, o.DisplayName, o.Provider, o.ServiceNames(), o.LogoID != "", store.SiblingLogoSHA256(ctx, st, a, o)})
 		}
 	}
 	if len(sibs) > 0 {

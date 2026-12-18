@@ -1,6 +1,7 @@
 package view
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -39,58 +40,113 @@ type Account struct {
 	ID, Nickname, Address, DisplayName string
 }
 
+const (
+	reasonSameAddress = "same address, different account"
+	// reasonSameName is the one reason that says nothing about the address:
+	// the owner's own accounts all carry the owner's name.
+	reasonSameName = "same display name"
+)
+
 // LookAlikes returns a warning for every other account that is within
 // Levenshtein distance 2 of the address, shares its confusable skeleton
 // (a curated subset of Unicode TR39: Cyrillic and Greek letters that read as
 // Latin, plus rn/m, vv/w and cl/d), or has the same display name. Warnings are
 // ordered nearest first.
 func LookAlikes(self Account, others []api.Sibling) []Warning {
-	selfAddr := strings.ToLower(strings.TrimSpace(self.Address))
+	ws, _ := lookAlikes(self, others)
+	return ws
+}
+
+// match is a sibling that could be mistaken for the account, and why.
+type match struct {
+	sibling api.Sibling
+	reasons []string
+}
+
+// lookAlikes is LookAlikes, also returning the matches the warnings came from,
+// so the logo is decided from the same comparison the owner is shown.
+func lookAlikes(self Account, others []api.Sibling) ([]Warning, []match) {
 	type scored struct {
 		w    Warning
 		dist int
 	}
 	var found []scored
+	var matches []match
 	for _, o := range others {
-		oAddr := strings.ToLower(strings.TrimSpace(o.Address))
-		var reasons []string
-		sameAddr := oAddr == selfAddr
-		if sameAddr {
-			// The account itself is skipped. Another account with the same
-			// address (a Proton mailbox and a Google calendar) is not.
-			if self.ID == "" || o.AccountID == "" || o.AccountID == self.ID {
-				continue
-			}
-			reasons = append(reasons, "same address, different account")
-		}
-		shared := ""
-		d := levenshtein([]rune(selfAddr), []rune(oAddr))
-		if !sameAddr && d <= 2 {
-			reasons = append(reasons, "similar email address")
-		}
-		if !sameAddr && Skeleton(selfAddr) == Skeleton(oAddr) {
-			reasons = append(reasons, "look-alike characters")
-		}
-		if dn := normName(self.DisplayName); dn != "" && dn == normName(o.DisplayName) {
-			reasons = append(reasons, "same display name")
-			shared = strings.TrimSpace(o.DisplayName)
-		}
+		reasons, dist := compare(self, o)
 		if len(reasons) == 0 {
 			continue
 		}
+		matches = append(matches, match{o, reasons})
+		shared := ""
+		if slices.Contains(reasons, reasonSameName) {
+			shared = strings.TrimSpace(o.DisplayName)
+		}
 		ours, theirs := diffSegments(strings.TrimSpace(self.Address), strings.TrimSpace(o.Address))
-		if sameAddr || len(reasons) == 1 && reasons[0] == "same display name" {
+		if nameOnly(reasons) || reasons[0] == reasonSameAddress {
 			// Unrelated addresses: marking their differences is noise.
 			ours, theirs = []Segment{{Text: strings.TrimSpace(self.Address)}}, []Segment{{Text: strings.TrimSpace(o.Address)}}
 		}
-		found = append(found, scored{Warning{Nickname: o.Nickname, Address: o.Address, Provider: o.Provider, Services: o.Services, Reasons: reasons, SharedName: shared, Ours: ours, Theirs: theirs}, d})
+		found = append(found, scored{Warning{Nickname: o.Nickname, Address: o.Address, Provider: o.Provider, Services: o.Services, Reasons: reasons, SharedName: shared, Ours: ours, Theirs: theirs}, dist})
 	}
 	sort.SliceStable(found, func(i, j int) bool { return found[i].dist < found[j].dist })
 	out := make([]Warning, len(found))
 	for i, f := range found {
 		out[i] = f.w
 	}
-	return out
+	return out, matches
+}
+
+// compare returns why o could be mistaken for self, empty when it could not,
+// and the edit distance between their addresses.
+func compare(self Account, o api.Sibling) (reasons []string, dist int) {
+	selfAddr := strings.ToLower(strings.TrimSpace(self.Address))
+	oAddr := strings.ToLower(strings.TrimSpace(o.Address))
+	sameAddr := oAddr == selfAddr
+	if sameAddr {
+		// The account itself is skipped. Another account with the same
+		// address (a Proton mailbox and a Google calendar) is not.
+		if self.ID == "" || o.AccountID == "" || o.AccountID == self.ID {
+			return nil, 0
+		}
+		reasons = append(reasons, reasonSameAddress)
+	}
+	dist = levenshtein([]rune(selfAddr), []rune(oAddr))
+	if !sameAddr && dist <= 2 {
+		reasons = append(reasons, "similar email address")
+	}
+	if !sameAddr && Skeleton(selfAddr) == Skeleton(oAddr) {
+		reasons = append(reasons, "look-alike characters")
+	}
+	if dn := normName(self.DisplayName); dn != "" && dn == normName(o.DisplayName) {
+		reasons = append(reasons, reasonSameName)
+	}
+	return reasons, dist
+}
+
+func nameOnly(reasons []string) bool {
+	return len(reasons) == 1 && reasons[0] == reasonSameName
+}
+
+// logoBeside returns logo when it may stand beside the account's address,
+// empty when it could vouch for the wrong account. Beside an address that looks
+// like this one, or the same address on another account, the address has to
+// speak for itself. Beside an account that only shares the display name the
+// logo tells the two apart, unless that account wears the same stored picture
+// (digest is its SHA-256, so a re-encoded or resized copy is not caught) or one
+// that could not be compared. Without a digest the logo is left out beside any
+// look-alike. The siblings are as they stood when the request was made.
+func logoBeside(logo, digest string, matches []match) string {
+	for _, m := range matches {
+		o := m.sibling
+		switch {
+		case !nameOnly(m.reasons), digest == "":
+			return ""
+		case o.HasLogo && (o.LogoSHA256 == "" || o.LogoSHA256 == digest):
+			return ""
+		}
+	}
+	return logo
 }
 
 func normName(s string) string {

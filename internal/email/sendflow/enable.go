@@ -26,7 +26,7 @@ func (c ConnectApprover) CreateRequest(ctx context.Context, r connect.ApprovalRe
 		FromAddress: r.Preview["from_address"], DisplayName: r.Preview["display_name"], AccountStatus: r.Preview["account_status"],
 	}
 	pv.ColorIndex, _ = strconv.Atoi(r.Preview["color_index"])
-	pv.Color, pv.Pattern, pv.Logo = r.Preview["color"], r.Preview["pattern"], r.Preview["logo"]
+	pv.Color, pv.Pattern, pv.Logo, pv.LogoSHA256 = r.Preview["color"], r.Preview["pattern"], r.Preview["logo"], r.Preview["logo_sha256"]
 	pv.Provider = r.Preview["provider"]
 	if s := r.Preview["services"]; s != "" {
 		pv.Services = strings.Split(s, ",")

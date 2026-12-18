@@ -36,6 +36,7 @@ import (
 	"fmt"
 	"github.com/change-fabric/moose/internal/accounts/accountspage"
 	"log/slog"
+	"net"
 	"net/mail"
 	"sort"
 	"strings"
@@ -663,6 +664,9 @@ func (s *Service) policy(ctx context.Context, a store.Account, p provider.Provid
 			continue
 		}
 		trust, err := s.trustOf(ctx, a, p, addr, &lookups)
+		if errors.Is(err, errSentLookup) {
+			return nil, nil, errf(CodeProvider, "could not check whether %s has written to %s before; try again", a.Address, addr)
+		}
 		if err != nil {
 			return nil, nil, errf(CodeInternal, "could not read the contact list")
 		}
@@ -701,9 +705,18 @@ func domainOf(addr string) string {
 	return ""
 }
 
+// errSentLookup marks a transient Sent search failure in trustOf.
+var errSentLookup = errors.New("sent lookup failed")
+
 // trustOf is the recipient's trust in this account (contacts are per account).
 // An address with no contact row is known when the account has written to it
 // before (one Sent search, at most maxSenderLookups per request), else new.
+// A transient search failure (see transient) is an error wrapping
+// errSentLookup, so the request is refused for a retry rather than calling an
+// address the account may know new. Any other failure counts as new, because
+// some never clear by retrying, such as a mailbox with no Sent folder yet: the
+// recipient is flagged and the human approver decides. So does a search that gave up
+// among look-alikes (no messages, but a NextCursor).
 func (s *Service) trustOf(ctx context.Context, a store.Account, p provider.Provider, addr string, lookups *int) (string, error) {
 	c, err := s.Store.GetContact(ctx, a.ID, addr)
 	if err == nil {
@@ -714,12 +727,23 @@ func (s *Service) trustOf(ctx context.Context, a store.Account, p provider.Provi
 	}
 	if p != nil && *lookups < maxSenderLookups {
 		*lookups++
-		res, err := p.Search(ctx, provider.Query{To: addr, Mailbox: provider.MailboxSent, Limit: 1})
+		res, err := p.Search(ctx, provider.Query{To: addr, ToExact: true, Mailbox: provider.MailboxSent, Limit: 1})
+		if err != nil && transient(err) {
+			return "", fmt.Errorf("%w: %w", errSentLookup, err)
+		}
 		if err == nil && len(res.Messages) > 0 {
 			return store.TrustKnown, nil
 		}
 	}
 	return store.TrustNew, nil
+}
+
+// transient reports whether a provider error may clear on a retry: a rate
+// limit, a server error, a deadline or a network timeout.
+func transient(err error) bool {
+	var ne net.Error
+	return errors.Is(err, provider.ErrRateLimited) || errors.Is(err, provider.ErrUnavailable) ||
+		errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout())
 }
 
 // preview builds the approver preview. Every message field is parsed from the
@@ -753,7 +777,7 @@ func (s *Service) accountPreview(ctx context.Context, a store.Account, action st
 	enabled := a.SendEnabled
 	pv := api.Preview{
 		Action: action, AccountID: a.ID, Nickname: nick, FromAddress: a.Address, DisplayName: a.DisplayName, Provider: a.Provider, Services: a.ServiceNames(),
-		ColorIndex: a.ColorIndex, Color: a.Color, Pattern: a.Pattern, Logo: a.LogoID, AccountStatus: a.Status, SendEnabled: &enabled,
+		ColorIndex: a.ColorIndex, Color: a.Color, Pattern: a.Pattern, Logo: a.LogoID, LogoSHA256: store.LogoSHA256(ctx, s.Store, a), AccountStatus: a.Status, SendEnabled: &enabled,
 	}
 	accts, err := s.Store.ListAccounts(ctx, a.Owner)
 	if err != nil {
@@ -767,7 +791,8 @@ func (s *Service) accountPreview(ctx context.Context, a store.Account, action st
 		if strings.TrimSpace(on) == "" {
 			on = o.Address
 		}
-		pv.Siblings = append(pv.Siblings, api.Sibling{AccountID: o.ID, Nickname: on, Address: o.Address, DisplayName: o.DisplayName, Provider: o.Provider, Services: o.ServiceNames()})
+		pv.Siblings = append(pv.Siblings, api.Sibling{AccountID: o.ID, Nickname: on, Address: o.Address, DisplayName: o.DisplayName, Provider: o.Provider, Services: o.ServiceNames(),
+			HasLogo: o.LogoID != "", LogoSHA256: store.SiblingLogoSHA256(ctx, s.Store, a, o)})
 	}
 	if n, err := s.Store.HourlyCount(ctx, a.ID, s.now()); err == nil {
 		pv.HourlyCap, pv.SentThisHour = a.HourlyCap, n

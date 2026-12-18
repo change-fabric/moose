@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -307,6 +308,87 @@ func TestABlockedRecipientRefusesTheRequest(t *testing.T) {
 	}
 }
 
+// searchFails is a provider whose Sent lookup fails with err while every
+// other call works.
+type searchFails struct {
+	*fake.Provider
+	err error
+}
+
+func (p searchFails) Search(context.Context, provider.Query) (provider.SearchResult, error) {
+	return provider.SearchResult{}, p.err
+}
+
+// A transient Sent lookup failure must neither claim new_recipient (the
+// account may have written to the address before) nor let the address pass as
+// known: the request is refused for a retry and no approval exists (issue #137).
+func TestATransientSentLookupFailureRefusesTheRequest(t *testing.T) {
+	for name, lookupErr := range map[string]error{
+		"rate limited": &provider.RateLimitError{RetryAfter: time.Second},
+		"server error": fmt.Errorf("%w: graph 502", provider.ErrUnavailable),
+		"deadline":     fmt.Errorf("search: %w", context.DeadlineExceeded),
+		"net timeout":  &net.OpError{Op: "read", Err: timeoutErr{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t, true)
+			r.svc.Providers.(providers)[r.acct.ID] = searchFails{r.prov, lookupErr}
+			_, err := r.svc.RequestSend(ctx, sendflow.RequestIn{Account: r.acct, FromAddress: r.acct.Address, DraftIDs: []string{r.draft("old@example.com", "s", "b")}})
+			if e := r.refusal(err); e.Code != sendflow.CodeProvider || !strings.Contains(e.Msg, "try again") {
+				t.Fatalf("err = %v, want %s asking for a retry", e, sendflow.CodeProvider)
+			}
+			if r.ap.Creates != 0 {
+				t.Error("a transient lookup failure must be refused before any approval exists")
+			}
+			if _, err := r.st.GetContact(ctx, r.acct.ID, "old@example.com"); !errors.Is(err, store.ErrNotFound) {
+				t.Errorf("a failed lookup must record nothing: %v", err)
+			}
+		})
+	}
+}
+
+type timeoutErr struct{}
+
+func (timeoutErr) Error() string   { return "i/o timeout" }
+func (timeoutErr) Timeout() bool   { return true }
+func (timeoutErr) Temporary() bool { return true }
+
+// Mail sent to a look-alike address must not hide that a recipient is new.
+func TestALookAlikeInSentDoesNotMakeARecipientKnown(t *testing.T) {
+	r := newRig(t, true)
+	r.prov.AddMessage(provider.Message{ID: "s1", From: provider.Address{Email: r.acct.Address}, To: []provider.Address{{Email: "jimbob@example.com"}},
+		Date: time.Now().Add(-time.Hour), Mailboxes: []string{provider.MailboxSent}})
+	it := r.request(r.draft("bob@example.com", "s", "b"))
+	for _, f := range it.SoftFlags {
+		if f.Flag == "new_recipient" && f.Address == "bob@example.com" {
+			return
+		}
+	}
+	t.Errorf("soft flags = %v, want new_recipient for bob@example.com", it.SoftFlags)
+}
+
+// A lookup error that will not clear by retrying, such as an IMAP server with
+// no Sent folder before the first send, must not block the send forever: the
+// recipient is treated as new and the human approver decides.
+func TestAPermanentSentLookupFailureFlagsTheRecipientAsNew(t *testing.T) {
+	for name, lookupErr := range map[string]error{
+		"no sent mailbox": fmt.Errorf("%w: no SENT mailbox on this server", provider.ErrNotFound),
+		"invalid query":   fmt.Errorf("%w: lookup refused", provider.ErrInvalidQuery),
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t, true)
+			r.svc.Providers.(providers)[r.acct.ID] = searchFails{r.prov, lookupErr}
+			it := r.request(r.draft("old@example.com", "s", "b"))
+			flagged := false
+			for _, f := range it.SoftFlags {
+				flagged = flagged || (f.Flag == "new_recipient" && f.Address == "old@example.com")
+			}
+			if !flagged || r.ap.Creates != 1 {
+				t.Fatalf("soft flags = %v, approvals = %d; want new_recipient and one approval", it.SoftFlags, r.ap.Creates)
+			}
+		})
+	}
+}
+
 // ---- normalization and size ----
 
 func TestNormalizationRejectsMultipartHTMLAndAttachmentDrafts(t *testing.T) {
@@ -516,6 +598,21 @@ func TestAStoredPayloadThatWasEditedIsNotTrusted(t *testing.T) {
 }
 
 // ---- idempotency, replay, concurrency ----
+
+// A sent row says the provider accepted the message, never that it was
+// delivered: a bounce can arrive after the send (#138).
+func TestSentNoteDoesNotClaimDelivery(t *testing.T) {
+	r := newRig(t, true)
+	id := r.approved(r.draft("a@example.com", "s", "b"))
+	for _, out := range []sendflow.StatusOut{r.status(id), r.status(id)} {
+		if out.Status != store.SendSent || out.State != store.SendSent {
+			t.Fatalf("status %+v", out)
+		}
+		if !strings.Contains(out.Note, "provider accepted") || !strings.Contains(out.Note, "not confirmed") || strings.Contains(out.Note, "was sent") {
+			t.Errorf("note = %q", out.Note)
+		}
+	}
+}
 
 func TestReplayDoesNotResend(t *testing.T) {
 	r := newRig(t, true)
@@ -1139,5 +1236,49 @@ func TestApprovedHTMLSendSubmitsTheApprovedBytes(t *testing.T) {
 	}
 	if sent := r.prov.SentMessages(); len(sent) != 1 || !bytes.Equal(sent[0].Raw, raw) {
 		t.Fatal("the submitted bytes are not the approved HTML message")
+	}
+}
+
+// The send preview names each account's picture by its digest, so the
+// approver can tell an account that only shares the display name and wears
+// another picture from one wearing the same picture.
+func TestSendPreviewComparesLogosByPicture(t *testing.T) {
+	r := newRig(t, true)
+	setLogo := func(id, png string) {
+		if err := r.st.SetAccountLogo(ctx, "pat", id, []byte(png)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setLogo(r.acct.ID, "pic")
+	for id, png := range map[string]string{"acc_same": "pic", "acc_other": "other pic", "acc_none": ""} {
+		r.addAccount(id, id+"@elsewhere.example")
+		if png != "" {
+			setLogo(id, png)
+		}
+	}
+	a, err := r.st.GetAccount(ctx, "pat", r.acct.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.acct = a
+	pv := r.ap.Preview(r.request(r.draft("bob@elsewhere.example", "Hi", "Body")).RequestID)
+	pic, other := sha256.Sum256([]byte("pic")), sha256.Sum256([]byte("other pic"))
+	if pv.Logo != a.LogoID || pv.LogoSHA256 != hex.EncodeToString(pic[:]) {
+		t.Errorf("preview logo %q digest %q, want %q and the picture's digest", pv.Logo, pv.LogoSHA256, a.LogoID)
+	}
+	want := map[string]api.Sibling{
+		"acc_same":  {HasLogo: true, LogoSHA256: hex.EncodeToString(pic[:])},
+		"acc_other": {HasLogo: true, LogoSHA256: hex.EncodeToString(other[:])},
+		"acc_none":  {},
+	}
+	for _, s := range pv.Siblings {
+		w, ok := want[s.AccountID]
+		if !ok || s.HasLogo != w.HasLogo || s.LogoSHA256 != w.LogoSHA256 {
+			t.Errorf("sibling %s: has logo %v digest %q, want %v %q", s.AccountID, s.HasLogo, s.LogoSHA256, w.HasLogo, w.LogoSHA256)
+		}
+		delete(want, s.AccountID)
+	}
+	if len(want) != 0 {
+		t.Errorf("siblings missing: %v", want)
 	}
 }

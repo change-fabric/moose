@@ -18,7 +18,8 @@ describe("bulk selection", () => {
   it("is optional: a normal click opens the detail and selects nothing", async () => {
     wide(true);
     await renderApprovals(makeServer(queue()));
-    expect(screen.queryByRole("checkbox")).toBeNull();
+    // The open batch has its own Include boxes; the list has none.
+    expect(within(screen.getByRole("list", { name: "Pending approvals" })).queryByRole("checkbox")).toBeNull();
     fireEvent.click(within(row("apr_single")).getByRole("button"));
     expect(screen.queryByText(/selected$/)).toBeNull();
   });

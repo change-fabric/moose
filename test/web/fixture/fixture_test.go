@@ -225,6 +225,26 @@ func TestControlRoutesDecideAdvanceAndReportOutcomes(t *testing.T) {
 	}
 }
 
+func TestBatchRouteRequestsOneBatchOfFreshMessages(t *testing.T) {
+	f := newServer(t, Options{Providers: "google", Corpus: "small", Enrolled: true})
+	c := signedIn(t, f)
+	r := call(t, f, http.MethodPost, "/__fixture/batch", map[string]any{"key": "b", "subjects": []string{"One", "Two"}})
+	var out struct {
+		ID    string   `json:"id"`
+		Items []string `json:"items"`
+	}
+	if r.Code != http.StatusOK || json.Unmarshal([]byte(r.Body), &out) != nil || out.ID == "" || len(out.Items) != 2 {
+		t.Fatalf("batch = %d %s", r.Code, r.Body)
+	}
+	q := call(t, f, http.MethodGet, "/approve/queue/api/queue", nil, c)
+	if !strings.Contains(q.Body, `"kind":"email-send-batch"`) || strings.Count(q.Body, `"batch_child_of":"`+out.ID+`"`) != 2 {
+		t.Fatalf("the queue does not hold the batch and its two messages: %.400s", q.Body)
+	}
+	if r := call(t, f, http.MethodPost, "/__fixture/batch", map[string]any{"key": "b"}); r.Code != http.StatusBadRequest {
+		t.Fatalf("a batch without subjects = %d, want 400", r.Code)
+	}
+}
+
 func TestLargeCorpusHolds600DecidedRequestsSpreadOverTime(t *testing.T) {
 	if testing.Short() {
 		t.Skip("seeds 600 passkey ceremonies")

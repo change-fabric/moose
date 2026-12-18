@@ -327,6 +327,11 @@ type Preview struct {
 	// the picture: the pages ask moose-email for it, and get nothing once that
 	// logo was replaced or removed.
 	Logo string `json:"logo,omitempty"`
+	// LogoSHA256 is the digest of that logo's picture. Each upload gets a new
+	// id, so only the digest shows that another account wears the same stored
+	// picture (byte for byte; a re-encoded copy has another digest).
+	// A preview without it never shows the logo beside a look-alike warning.
+	LogoSHA256 string `json:"logo_sha256,omitempty"`
 	// AccountStatus and SendEnabled are moose-email's view when it created
 	// the request; a send request for an account that is not ok and enabled
 	// is refused (R11). Dispatch rechecks them again.
@@ -362,6 +367,10 @@ type Sibling struct {
 	// calendar), so two accounts at one address can be told apart.
 	Provider string   `json:"provider,omitempty"`
 	Services []string `json:"services,omitempty"`
+	// HasLogo says the sibling wears a logo, and LogoSHA256 is its picture's
+	// digest, empty when it could not be read.
+	HasLogo    bool   `json:"has_logo,omitempty"`
+	LogoSHA256 string `json:"logo_sha256,omitempty"`
 }
 
 // LastSent is metadata about the account's most recent send.

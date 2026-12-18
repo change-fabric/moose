@@ -72,6 +72,8 @@ type mailOpts struct {
 	Semantic      bool
 	Flags         []api.SoftFlag
 	Trust         []api.TrustChange
+	// LogoSHA256 goes with Logo: the view compares pictures by digest, not by id.
+	Logo, LogoSHA256 string
 }
 
 func (f *fake) add(id, kind string, a acct, payload any, pv api.Preview, status string) store.Request {
@@ -118,7 +120,7 @@ func (f *fake) mail(id string, a acct, o mailOpts) store.Request {
 		Owner: "pat", AccountID: a.ID, FromAddress: a.Addr, DraftID: o.Draft, RFC822SHA256: sum(o.Draft + o.Body),
 		Recipients: all, SoftFlags: o.Flags, TrustChanges: o.Trust,
 	}, api.Preview{
-		Siblings: o.Siblings, LastSent: o.Last, SemanticMatch: o.Semantic,
+		Siblings: o.Siblings, LastSent: o.Last, SemanticMatch: o.Semantic, Logo: o.Logo, LogoSHA256: o.LogoSHA256,
 		Message: &api.Message{From: a.Addr, To: o.To, Cc: o.Cc, Bcc: o.Bcc, Subject: o.Subject, Body: o.Body},
 	}, store.StatusPending)
 }
@@ -171,10 +173,18 @@ func cases() []goldenCase {
 			a.Color, a.Pattern = "#0A0A0A", "stripes"
 			return f.mail("apr_black", a, mailOpts{})
 		}},
+		// The account has a logo, but beside a look-alike address it is left out.
 		{"lookalike-ack", func(f *fake) store.Request {
-			return f.mail("apr_lookalike", work, mailOpts{Siblings: []api.Sibling{
+			return f.mail("apr_lookalike", work, mailOpts{Logo: "logo1", LogoSHA256: sum("pic"), Siblings: []api.Sibling{
 				{AccountID: "s1", Nickname: "Typo", Address: "alice@exarnple.com", DisplayName: "Other"},
 				{AccountID: "s2", Nickname: "Namesake", Address: "totally.different@elsewhere.example", DisplayName: "Alice Doe"},
+			}})
+		}},
+		// Another of the owner's accounts shares only the display name and wears
+		// another picture: the warning stays and so does the logo.
+		{"namesake-logo", func(f *fake) store.Request {
+			return f.mail("apr_namesake", work, mailOpts{Logo: "logo1", LogoSHA256: sum("pic"), Siblings: []api.Sibling{
+				{AccountID: "s2", Nickname: "Namesake", Address: "totally.different@elsewhere.example", DisplayName: "Alice Doe", HasLogo: true, LogoSHA256: sum("other pic")},
 			}})
 		}},
 		{"calendar-invite", func(f *fake) store.Request {
@@ -335,7 +345,7 @@ func TestViewSignalsAndVerbs(t *testing.T) {
 	}
 	for _, c := range cases() {
 		v := build(t, c)
-		if want := c.name == "lookalike-ack"; v.RequiresAck != want || (len(v.Warnings) > 0) != want {
+		if want := c.name == "lookalike-ack" || c.name == "namesake-logo"; v.RequiresAck != want || (len(v.Warnings) > 0) != want {
 			t.Errorf("%s: requires_ack = %v with %d warnings", c.name, v.RequiresAck, len(v.Warnings))
 		}
 		if want, ok := verbs[c.name]; ok && v.Verb != want {
@@ -344,16 +354,41 @@ func TestViewSignalsAndVerbs(t *testing.T) {
 	}
 }
 
-// The banner names the account's logo, except next to a look-alike warning: two
-// accounts can wear one logo, so there the address has to speak for itself.
-func TestViewNamesTheLogoUnlessTheAccountHasALookAlike(t *testing.T) {
+// The banner names the account's logo unless it could vouch for the wrong
+// account. Beside an address that looks like this one, or the same address on
+// another account, the address has to speak for itself. Beside an account that
+// only shares the display name (the owner's own accounts, in the owner's name)
+// the logo tells the two apart, unless that account wears the same picture or
+// one moose could not compare. The warning stays either way.
+func TestViewNamesTheLogoUnlessItCouldVouchForALookAlike(t *testing.T) {
+	const pic, otherPic = "sha-ours", "sha-theirs"
+	sameName := func(s api.Sibling) api.Sibling {
+		s.AccountID, s.Nickname, s.Address, s.DisplayName = "acc_ms2", "Contoso 2", "alice@fabrikam.example", "Alice Doe"
+		return s
+	}
 	for name, c := range map[string]struct {
 		siblings []api.Sibling
+		digest   string
 		want     string
+		warned   bool
 	}{
-		"alone":             {nil, "logo1"},
-		"unlike sibling":    {[]api.Sibling{{AccountID: "acc_ms", Nickname: "Shop", Address: "orders@shop.example"}}, "logo1"},
-		"look-alike beside": {[]api.Sibling{{AccountID: "acc_two", Nickname: "Other", Address: "a1ice@example.com"}}, ""},
+		"alone":          {nil, pic, "logo1", false},
+		"unlike sibling": {[]api.Sibling{{AccountID: "acc_ms", Nickname: "Shop", Address: "orders@shop.example"}}, pic, "logo1", false},
+
+		"similar address":   {[]api.Sibling{{AccountID: "acc_two", Nickname: "Other", Address: "alice@exampel.com"}}, pic, "", true},
+		"look-alike glyphs": {[]api.Sibling{{AccountID: "acc_two", Nickname: "Other", Address: "a1ice@example.com"}}, pic, "", true},
+		"same address":      {[]api.Sibling{{AccountID: "acc_cal", Nickname: "Calendar", Address: "alice@example.com", Provider: "google"}}, pic, "", true},
+		"similar address and same name, another picture": {[]api.Sibling{{AccountID: "acc_two", Nickname: "Other", Address: "a1ice@example.com", DisplayName: "Alice Doe", HasLogo: true, LogoSHA256: otherPic}}, pic, "", true},
+
+		"same name, no logo there":          {[]api.Sibling{sameName(api.Sibling{})}, pic, "logo1", true},
+		"same name, another picture":        {[]api.Sibling{sameName(api.Sibling{HasLogo: true, LogoSHA256: otherPic})}, pic, "logo1", true},
+		"same name, the same picture":       {[]api.Sibling{sameName(api.Sibling{HasLogo: true, LogoSHA256: pic})}, pic, "", true},
+		"same name, a picture not compared": {[]api.Sibling{sameName(api.Sibling{HasLogo: true})}, pic, "", true},
+		"same name, ours not compared":      {[]api.Sibling{sameName(api.Sibling{})}, "", "", true},
+		"same name twice, one with the same picture": {[]api.Sibling{
+			sameName(api.Sibling{HasLogo: true, LogoSHA256: otherPic}),
+			{AccountID: "acc_ms3", Nickname: "Contoso 3", Address: "alice@northwind.example", DisplayName: "alice  DOE", HasLogo: true, LogoSHA256: pic},
+		}, pic, "", true},
 	} {
 		f := newFake()
 		r := f.mail("apr_logo", work, mailOpts{Siblings: c.siblings})
@@ -361,14 +396,14 @@ func TestViewNamesTheLogoUnlessTheAccountHasALookAlike(t *testing.T) {
 		if err := json.Unmarshal(f.previews[r.ID], &pv); err != nil {
 			t.Fatal(err)
 		}
-		pv.Logo = "logo1"
+		pv.Logo, pv.LogoSHA256 = "logo1", c.digest
 		f.previews[r.ID], _ = json.Marshal(pv)
 		v, err := view.Build(context.Background(), f, r, now)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if v.From.Logo != c.want || (len(v.Warnings) > 0) != (c.want == "") {
-			t.Errorf("%s: logo %q with %d warnings, want %q", name, v.From.Logo, len(v.Warnings), c.want)
+		if v.From.Logo != c.want || (len(v.Warnings) > 0) != c.warned || v.RequiresAck != c.warned {
+			t.Errorf("%s: logo %q with %d warnings (ack %v), want %q warned %v", name, v.From.Logo, len(v.Warnings), v.RequiresAck, c.want, c.warned)
 		}
 	}
 }
