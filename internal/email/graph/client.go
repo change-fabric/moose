@@ -15,6 +15,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -176,9 +177,47 @@ func messagesPath(mailbox string) string {
 	return "/me/mailFolders/" + graphapi.Segment(mailbox) + "/messages"
 }
 
-// Search runs q. The cursor carries only Graph's paging token; the rest of the
-// request is rebuilt from q, so a cursor cannot change what is searched.
+// exactToPages bounds how many full pages of look-alikes a ToExact search reads.
+const exactToPages = 4
+
+// Search runs q. With ToExact it returns the exact hits of the first page that
+// has any. KQL to: is looser than an address, so look-alikes can fill a page:
+// it reads full pages, up to exactToPages of them.
 func (c *Client) Search(ctx context.Context, q provider.Query) (provider.SearchResult, error) {
+	if !q.ToExact {
+		return c.searchPage(ctx, q)
+	}
+	if clean(q.To) == "" {
+		// No address to look for, and without one the search would match all mail.
+		return provider.SearchResult{}, nil
+	}
+	// Compared uncleaned: cleaning could turn one address into another.
+	to := strings.TrimSpace(q.To)
+	q.Limit = maxLimit
+	var out provider.SearchResult
+	for range exactToPages {
+		res, err := c.searchPage(ctx, q)
+		if err != nil {
+			return provider.SearchResult{}, err
+		}
+		out.NextCursor = res.NextCursor
+		for _, m := range res.Messages {
+			if slices.ContainsFunc(m.To, func(a provider.Address) bool { return strings.EqualFold(strings.TrimSpace(a.Email), to) }) {
+				out.Messages = append(out.Messages, m)
+			}
+		}
+		if len(out.Messages) > 0 || res.NextCursor == "" {
+			break
+		}
+		q.Cursor = res.NextCursor
+	}
+	return out, nil
+}
+
+// searchPage reads one page of q. The cursor carries only Graph's paging token;
+// the rest of the request is rebuilt from q, so a cursor cannot change what is
+// searched.
+func (c *Client) searchPage(ctx context.Context, q provider.Query) (provider.SearchResult, error) {
 	compiled, err := CompileQuery(q)
 	if err != nil {
 		return provider.SearchResult{}, err
@@ -224,7 +263,11 @@ func (c *Client) Search(ctx context.Context, q provider.Query) (provider.SearchR
 	}
 	out := provider.SearchResult{}
 	for _, m := range res.Value {
-		out.Messages = append(out.Messages, m.convert(sys))
+		pm := m.convert(sys)
+		if compiled.Search != "" && !inBounds(pm, q) {
+			continue
+		}
+		out.Messages = append(out.Messages, pm)
 	}
 	if res.Next != "" {
 		paging, err := pagingParams(res.Next)
@@ -286,6 +329,12 @@ func (c *Client) immutableIDs(ctx context.Context, msgs []message) error {
 		c.g.Log.WarnContext(ctx, "graph: search ids not translated", "count", kept, "of", len(msgs), "code", code)
 	}
 	return nil
+}
+
+// inBounds reports whether a $search hit is inside the exact After and Before
+// of q. KQL date bounds are whole days.
+func inBounds(m provider.Message, q provider.Query) bool {
+	return (q.After.IsZero() || !m.Date.Before(q.After)) && (q.Before.IsZero() || m.Date.Before(q.Before))
 }
 
 // GetMessage returns one message with its body, attachment list and References.

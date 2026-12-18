@@ -234,7 +234,7 @@ func TestDraftAndSendCarryExactBytes(t *testing.T) {
 }
 
 func TestErrorsMapToSentinels(t *testing.T) {
-	for status, want := range map[int]error{404: provider.ErrNotFound, 401: provider.ErrAuth, 400: provider.ErrInvalidQuery, 429: provider.ErrRateLimited} {
+	for status, want := range map[int]error{404: provider.ErrNotFound, 401: provider.ErrAuth, 400: provider.ErrInvalidQuery, 429: provider.ErrRateLimited, 502: provider.ErrUnavailable} {
 		c := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(status)
@@ -243,6 +243,14 @@ func TestErrorsMapToSentinels(t *testing.T) {
 		if _, err := c.GetMessage(context.Background(), "m"); !errors.Is(err, want) {
 			t.Errorf("status %d: err = %v, want %v", status, err, want)
 		}
+	}
+}
+
+// Only a 5xx is worth a retry; an answer that is neither 4xx nor 5xx is not one.
+func TestAnUnexpectedStatusIsNotAServerError(t *testing.T) {
+	c := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNotModified) }))
+	if _, err := c.GetMessage(context.Background(), "m"); err == nil || errors.Is(err, provider.ErrUnavailable) {
+		t.Errorf("err = %v, want an error that is not ErrUnavailable", err)
 	}
 }
 

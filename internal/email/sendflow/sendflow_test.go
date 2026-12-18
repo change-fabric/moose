@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -304,6 +305,87 @@ func TestABlockedRecipientRefusesTheRequest(t *testing.T) {
 	}
 	if r.ap.Creates != 0 {
 		t.Error("a blocked recipient must be refused before any approval exists")
+	}
+}
+
+// searchFails is a provider whose Sent lookup fails with err while every
+// other call works.
+type searchFails struct {
+	*fake.Provider
+	err error
+}
+
+func (p searchFails) Search(context.Context, provider.Query) (provider.SearchResult, error) {
+	return provider.SearchResult{}, p.err
+}
+
+// A transient Sent lookup failure must neither claim new_recipient (the
+// account may have written to the address before) nor let the address pass as
+// known: the request is refused for a retry and no approval exists (issue #137).
+func TestATransientSentLookupFailureRefusesTheRequest(t *testing.T) {
+	for name, lookupErr := range map[string]error{
+		"rate limited": &provider.RateLimitError{RetryAfter: time.Second},
+		"server error": fmt.Errorf("%w: graph 502", provider.ErrUnavailable),
+		"deadline":     fmt.Errorf("search: %w", context.DeadlineExceeded),
+		"net timeout":  &net.OpError{Op: "read", Err: timeoutErr{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t, true)
+			r.svc.Providers.(providers)[r.acct.ID] = searchFails{r.prov, lookupErr}
+			_, err := r.svc.RequestSend(ctx, sendflow.RequestIn{Account: r.acct, FromAddress: r.acct.Address, DraftIDs: []string{r.draft("old@example.com", "s", "b")}})
+			if e := r.refusal(err); e.Code != sendflow.CodeProvider || !strings.Contains(e.Msg, "try again") {
+				t.Fatalf("err = %v, want %s asking for a retry", e, sendflow.CodeProvider)
+			}
+			if r.ap.Creates != 0 {
+				t.Error("a transient lookup failure must be refused before any approval exists")
+			}
+			if _, err := r.st.GetContact(ctx, r.acct.ID, "old@example.com"); !errors.Is(err, store.ErrNotFound) {
+				t.Errorf("a failed lookup must record nothing: %v", err)
+			}
+		})
+	}
+}
+
+type timeoutErr struct{}
+
+func (timeoutErr) Error() string   { return "i/o timeout" }
+func (timeoutErr) Timeout() bool   { return true }
+func (timeoutErr) Temporary() bool { return true }
+
+// Mail sent to a look-alike address must not hide that a recipient is new.
+func TestALookAlikeInSentDoesNotMakeARecipientKnown(t *testing.T) {
+	r := newRig(t, true)
+	r.prov.AddMessage(provider.Message{ID: "s1", From: provider.Address{Email: r.acct.Address}, To: []provider.Address{{Email: "jimbob@example.com"}},
+		Date: time.Now().Add(-time.Hour), Mailboxes: []string{provider.MailboxSent}})
+	it := r.request(r.draft("bob@example.com", "s", "b"))
+	for _, f := range it.SoftFlags {
+		if f.Flag == "new_recipient" && f.Address == "bob@example.com" {
+			return
+		}
+	}
+	t.Errorf("soft flags = %v, want new_recipient for bob@example.com", it.SoftFlags)
+}
+
+// A lookup error that will not clear by retrying, such as an IMAP server with
+// no Sent folder before the first send, must not block the send forever: the
+// recipient is treated as new and the human approver decides.
+func TestAPermanentSentLookupFailureFlagsTheRecipientAsNew(t *testing.T) {
+	for name, lookupErr := range map[string]error{
+		"no sent mailbox": fmt.Errorf("%w: no SENT mailbox on this server", provider.ErrNotFound),
+		"invalid query":   fmt.Errorf("%w: lookup refused", provider.ErrInvalidQuery),
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t, true)
+			r.svc.Providers.(providers)[r.acct.ID] = searchFails{r.prov, lookupErr}
+			it := r.request(r.draft("old@example.com", "s", "b"))
+			flagged := false
+			for _, f := range it.SoftFlags {
+				flagged = flagged || (f.Flag == "new_recipient" && f.Address == "old@example.com")
+			}
+			if !flagged || r.ap.Creates != 1 {
+				t.Fatalf("soft flags = %v, approvals = %d; want new_recipient and one approval", it.SoftFlags, r.ap.Creates)
+			}
+		})
 	}
 }
 

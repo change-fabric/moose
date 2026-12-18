@@ -227,6 +227,8 @@ func mapResponse(resp *http.Response, raw []byte) error {
 		return fmt.Errorf("%w: %s", provider.ErrInvalidQuery, detail)
 	case resp.StatusCode >= 400 && resp.StatusCode < 500:
 		return fmt.Errorf("%w: %s", provider.ErrRejected, detail)
+	case resp.StatusCode >= 500:
+		return fmt.Errorf("%w: %s", provider.ErrUnavailable, detail)
 	}
 	return fmt.Errorf("graph: %s", detail)
 }

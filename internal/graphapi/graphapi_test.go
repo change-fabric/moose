@@ -82,7 +82,7 @@ func TestErrorMapping(t *testing.T) {
 		body    string
 		is      error
 		retry   time.Duration
-		notAny  bool // none of the sentinels
+		notAny  bool // none of the other sentinels
 	}{
 		{name: "401 is auth", status: 401, body: `{}`, is: provider.ErrAuth},
 		{name: "401 claims challenge is auth", status: 401, headers: map[string]string{"WWW-Authenticate": `Bearer error="insufficient_claims", claims="e30="`},
@@ -96,11 +96,12 @@ func TestErrorMapping(t *testing.T) {
 		{name: "429 with Retry-After", status: 429, headers: map[string]string{"Retry-After": "7"}, body: "fixture:error_throttled.json", is: provider.ErrRateLimited, retry: 7 * time.Second},
 		{name: "429 without Retry-After", status: 429, body: `{}`, is: provider.ErrRateLimited},
 		{name: "503 with Retry-After is rate limited", status: 503, headers: map[string]string{"Retry-After": "30"}, body: `{}`, is: provider.ErrRateLimited, retry: 30 * time.Second},
-		{name: "503 without Retry-After is plain", status: 503, body: `{}`, notAny: true},
+		{name: "503 without Retry-After is only a server error", status: 503, body: `{}`, is: provider.ErrUnavailable, notAny: true},
 		{name: "InefficientFilter is invalid query", status: 400, body: "fixture:error_inefficient_filter.json", is: provider.ErrInvalidQuery},
 		{name: "other 400 is invalid query", status: 400, body: `{"error":{"code":"ErrorInvalidRequest","message":"x"}}`, is: provider.ErrInvalidQuery},
 		{name: "other 4xx is rejected", status: 409, body: `{"error":{"code":"ErrorConflict","message":"x"}}`, is: provider.ErrRejected},
-		{name: "500 is plain", status: 500, body: `not json`, notAny: true},
+		{name: "500 is only a server error", status: 500, body: `not json`, is: provider.ErrUnavailable, notAny: true},
+		{name: "any other answer is plain", status: 304, notAny: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -119,9 +120,11 @@ func TestErrorMapping(t *testing.T) {
 						t.Errorf("err %v wrongly wraps %v", err, s)
 					}
 				}
-				return
 			}
-			if !errors.Is(err, tc.is) {
+			if tc.is == nil && errors.Is(err, provider.ErrUnavailable) {
+				t.Errorf("err %v wrongly says the server failed", err)
+			}
+			if tc.is != nil && !errors.Is(err, tc.is) {
 				t.Fatalf("err = %v, want %v", err, tc.is)
 			}
 			if tc.is == provider.ErrRateLimited {

@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -317,6 +319,10 @@ func (s *stub) list(w http.ResponseWriter, r *http.Request, folder string) {
 		gerr(w, http.StatusBadRequest, "error_inefficient_filter.json", nil)
 		return
 	}
+	if strings.Contains(filter, "toRecipients/any(") {
+		gerr(w, http.StatusBadRequest, "error_invalid_url_query_filter.json", nil)
+		return
+	}
 	if strings.Contains(filter, "conversationId") && orderby != "" {
 		gerr(w, http.StatusBadRequest, "error_inefficient_filter.json", nil)
 		return
@@ -333,9 +339,9 @@ func (s *stub) list(w http.ResponseWriter, r *http.Request, folder string) {
 	}
 	unread := strings.Contains(filter, "isRead eq false")
 	sent := strings.Contains(filter, "isDraft eq false")
-	needle := ""
+	var kql []kqlTerm
 	if search != "" {
-		needle = strings.ToLower(strings.ReplaceAll(strings.TrimSuffix(strings.TrimPrefix(search, `"`), `"`), `\"`, ""))
+		kql = parseKQL(search)
 	}
 	var hits []*stubMsg
 	for _, m := range s.msgs {
@@ -343,7 +349,7 @@ func (s *stub) list(w http.ResponseWriter, r *http.Request, folder string) {
 		case folder != "" && m.folder != folder, conv != "" && m.conv != conv, unread && !m.unread,
 			imid != "" && s.render(m, false)["internetMessageId"] != imid, sent && m.isDraft:
 			continue
-		case needle != "" && !strings.Contains(strings.ToLower(m.subject+" "+m.body), needle):
+		case !matchKQL(m, kql):
 			continue
 		}
 		hits = append(hits, m)
@@ -380,6 +386,61 @@ func (s *stub) list(w http.ResponseWriter, r *http.Request, folder string) {
 	}
 	resp["value"] = out
 	writeJSON(w, resp)
+}
+
+// kqlTerm is one term of the KQL CompileQuery emits: op is "" for the bare
+// phrase, else to, from, subject, hasattachment, received>= or received<.
+type kqlTerm struct{ op, value string }
+
+var kqlToken = regexp.MustCompile(`(\w+):"([^"]*)"|"([^"]*)"|(received(?:>=|<))(\S+)|(\w+):(\S+)`)
+
+// parseKQL splits a $search value (outer quotes, inner quotes escaped) into terms.
+func parseKQL(search string) []kqlTerm {
+	inner := strings.ReplaceAll(strings.TrimSuffix(strings.TrimPrefix(search, `"`), `"`), `\"`, `"`)
+	var out []kqlTerm
+	for _, g := range kqlToken.FindAllStringSubmatch(inner, -1) {
+		switch {
+		case g[1] != "":
+			out = append(out, kqlTerm{strings.ToLower(g[1]), strings.ToLower(g[2])})
+		case g[3] != "":
+			out = append(out, kqlTerm{"", strings.ToLower(g[3])})
+		case g[4] != "":
+			out = append(out, kqlTerm{g[4], g[5]})
+		default:
+			out = append(out, kqlTerm{strings.ToLower(g[6]), strings.ToLower(g[7])})
+		}
+	}
+	return out
+}
+
+// matchKQL matches every term. Like Exchange may, it matches loosely: to and
+// from are substrings (to of the name as well), and received bounds are whole
+// UTC days, so tests see that Search makes times and ToExact exact itself.
+func matchKQL(m *stubMsg, terms []kqlTerm) bool {
+	day := m.date.UTC().Format("2006-01-02")
+	for _, t := range terms {
+		ok := true
+		switch t.op {
+		case "":
+			ok = strings.Contains(strings.ToLower(m.subject+" "+m.body), t.value)
+		case "to":
+			ok = slices.ContainsFunc(m.to, func(a provider.Address) bool { return strings.Contains(strings.ToLower(a.Email+" "+a.Name), t.value) })
+		case "from":
+			ok = strings.Contains(strings.ToLower(m.from.Email), t.value)
+		case "subject":
+			ok = strings.Contains(strings.ToLower(m.subject), t.value)
+		case "hasattachment":
+			ok = (m.att != nil) == (t.value == "true")
+		case "received>=":
+			ok = day >= t.value
+		case "received<":
+			ok = day < t.value
+		}
+		if !ok {
+			return false
+		}
+	}
+	return true
 }
 
 func newGraph(t *testing.T) (*graph.Client, *stub) {

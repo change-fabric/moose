@@ -674,11 +674,17 @@ func (d Deps) newTrust(a store.Account, p provider.Provider) *trust {
 	return &trust{d: d, a: a, p: p, cache: map[string]string{}}
 }
 
-// of returns the sender's trust in this account: self, trusted, known, new or
-// blocked. A stored contact wins. Otherwise, when a provider is present, the
-// account's Sent mail is checked once (up to maxSenderLookups per call): an
-// address the account has written to is known. Anything else is new, and a
-// new address is recorded so the screener can list it.
+// trustUnknown labels a sender whose trust could not be read: the contact
+// store or the Sent search failed, or the search ended before settling it. It is never stored, and it claims neither
+// new nor known.
+const trustUnknown = "unknown"
+
+// of returns the sender's trust in this account: self, trusted, known, new,
+// blocked or unknown. A stored contact wins. Otherwise, when a provider is
+// present, the account's Sent mail is checked once (up to maxSenderLookups per
+// call): an address the account has written to is known. Anything else is new,
+// and a new address is recorded so the screener can list it. A failed lookup
+// is unknown and records nothing, since bookkeeping must not fail a read.
 func (t *trust) of(ctx context.Context, addr string) string {
 	addr = strings.ToLower(strings.TrimSpace(addr))
 	if addr == "" {
@@ -701,21 +707,25 @@ func (t *trust) resolve(ctx context.Context, addr string) string {
 		return c.Trust
 	}
 	if !errors.Is(err, store.ErrNotFound) {
-		return store.TrustNew
+		return trustUnknown
 	}
 	if t.p == nil {
 		return store.TrustNew
 	}
 	if t.lookups < maxSenderLookups {
 		t.lookups++
-		res, err := t.p.Search(ctx, provider.Query{To: addr, Mailbox: provider.MailboxSent, Limit: 1})
-		if err == nil && len(res.Messages) > 0 {
+		res, err := t.p.Search(ctx, provider.Query{To: addr, ToExact: true, Mailbox: provider.MailboxSent, Limit: 1})
+		if err != nil {
+			return trustUnknown
+		}
+		if len(res.Messages) > 0 {
 			t.d.putContact(ctx, t.a.ID, addr, store.TrustKnown)
 			return store.TrustKnown
 		}
-		if err == nil {
-			t.d.putContact(ctx, t.a.ID, addr, store.TrustNew)
+		if res.NextCursor != "" {
+			return trustUnknown // only look-alikes so far: not proven new
 		}
+		t.d.putContact(ctx, t.a.ID, addr, store.TrustNew)
 	}
 	return store.TrustNew
 }
