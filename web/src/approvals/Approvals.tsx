@@ -474,7 +474,7 @@ export function Approvals() {
           </div>
           <div className="detail-scroll" data-scroll tabIndex={0} role="region" aria-label="Request content">
             {view ? (
-              <ViewBody view={view} leave={batchItems.length ? { left, onChange: include } : undefined} ack={{ checked: acked.has(view.id ?? ""), onChange: (on) => setAcked((s) => { const n = new Set(s); if (on) n.add(view.id ?? ""); else n.delete(view.id ?? ""); return n; }) }} />
+              <ViewBody view={view} leave={{ left, kept, onChange: include }} ack={{ checked: acked.has(view.id ?? ""), onChange: (on) => setAcked((s) => { const n = new Set(s); if (on) n.add(view.id ?? ""); else n.delete(view.id ?? ""); return n; }) }} />
             ) : entry ? (
               <HistoryDetail entry={entry} />
             ) : total > 0 ? (

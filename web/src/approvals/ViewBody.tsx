@@ -246,6 +246,7 @@ export interface AckProps {
 // The owner's choice of which messages of a pending batch to send.
 export interface LeaveOutProps {
   left: ReadonlySet<string>;
+  kept: number;
   onChange: (id: string, include: boolean) => void;
 }
 
@@ -280,7 +281,6 @@ export function ViewBody({ view, onRendered, ack, leave, headingLevel = 2, recor
   const ackId = useId();
   const itemId = useId();
   const count = view.items?.length ?? 0;
-  const kept = count - (view.items ?? []).filter((it) => leave?.left.has(it.id)).length;
   const from = view.from;
   const paint = paintOf(view);
   useEffect(() => {
@@ -337,7 +337,7 @@ export function ViewBody({ view, onRendered, ack, leave, headingLevel = 2, recor
         <>
           <p className="hint">Untick a message to leave it out. Each message is sent on its own, within the account's hourly limit.</p>
           <p className="hint" role="status">
-            {kept} of {count} messages will be sent.
+            {leave.kept} of {count} messages will be sent.
           </p>
         </>
       )}
