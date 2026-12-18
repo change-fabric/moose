@@ -237,3 +237,23 @@ test("the quick filters show only chosen mailboxes, and a long one stays on one 
   const clip = await pill.evaluate((el) => ({ ws: getComputedStyle(el).whiteSpace, to: getComputedStyle(el).textOverflow, clipped: el.scrollWidth > el.clientWidth }));
   expect(clip).toEqual({ ws: "nowrap", to: "ellipsis", clipped: true });
 });
+
+// #142: the toast after Approve was drawn over the next request's Approve
+// button for its whole 8 seconds. Its box must stay clear of that button.
+for (const width of [NARROW, WIDE]) {
+  test(`at ${width}px the Approved toast does not cover the next request's Approve button`, async ({ page, stack }) => {
+    await stack.signIn();
+    await page.setViewportSize({ width, height: 900 });
+    await openApprovals(page);
+    await row(page, /Friday lunch/).click();
+    await bar(page).getByRole("button", { name: /^Approve/ }).click();
+    await expect(toast(page)).toContainText("Approved, waiting for Claude.");
+    const approve = bar(page).getByRole("button", { name: /^Approve/ });
+    await expect(approve).toBeVisible();
+    const t = await page.locator(".toast-msg").boundingBox();
+    const b = await approve.boundingBox();
+    expect(t && b, "both the toast and the Approve button are drawn").toBeTruthy();
+    const overlap = t!.x < b!.x + b!.width && b!.x < t!.x + t!.width && t!.y < b!.y + b!.height && b!.y < t!.y + t!.height;
+    expect(overlap, `toast ${JSON.stringify(t)} intersects Approve ${JSON.stringify(b)}`).toBe(false);
+  });
+}

@@ -68,10 +68,11 @@ body[data-bar] .shell-main.full { height: 100dvh; }
 .offline { display: flex; gap: var(--space-2); align-items: flex-start; color: var(--warning); background: var(--warning-soft); border-bottom: 1px solid var(--warning-border); font-weight: 600; }
 .new-arrivals { margin: var(--space-2) var(--gutter); }
 .appr .empty { margin: var(--space-4) var(--gutter); }
-.toast { position: fixed; left: var(--gutter); right: var(--gutter); bottom: calc(var(--nav-height) + var(--space-4)); z-index: 30; pointer-events: none; display: flex; justify-content: center; }
+/* The toast sits at the top of the viewport, clear of the decision bar at
+   the bottom (#142), and its message carries the whole surface. */
+.toast { position: fixed; left: var(--gutter); right: var(--gutter); top: calc(var(--space-4) + env(safe-area-inset-top)); z-index: 30; pointer-events: none; display: flex; justify-content: center; }
 .toast:empty { display: none; }
-.toast { color: var(--success); font-weight: 600; }
-.toast > * { padding: var(--space-2) var(--space-4); background: var(--success-soft); border: 1px solid var(--success); border-radius: var(--radius-pill); }
+.toast-msg { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-4); color: var(--success); font-weight: 600; background: var(--success-soft); border: 1px solid var(--success); border-radius: var(--radius-pill); }
 
 /* Detail: the account's tint behind the whole pane */
 .tinted { background: var(--acct-tint, var(--surface)); }
@@ -148,7 +149,7 @@ body[data-bar] .shell-main.full { height: 100dvh; }
 @media (min-width: 768px) {
   .sheet { margin: auto; width: min(32rem, calc(100vw - 2 * var(--gutter))); border-radius: var(--radius-lg); }
   .sheet.sheet-wide { width: min(56rem, calc(100vw - 2 * var(--gutter))); }
-  .toast { left: calc(var(--rail) + var(--gutter)); bottom: var(--space-6); }
+  .toast { left: calc(var(--rail) + var(--gutter)); top: var(--space-6); }
 }
 
 .bar-note { margin: 0; padding: var(--space-3) var(--space-4); border-top: 1px solid var(--border); color: var(--muted); font-size: var(--text-sm); }
