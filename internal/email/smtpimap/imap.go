@@ -429,11 +429,20 @@ func (s *session) fetchMessages(name string, validity uint32, uids []imap.UID, b
 	}
 	var set imap.UIDSet
 	set.AddNum(uids...)
-	section := &imap.FetchItemBodySection{Peek: true, Partial: &imap.SectionPartial{Offset: 0, Size: int64(bodyCap)}}
+	sections := []*imap.FetchItemBodySection{{Peek: true, Partial: &imap.SectionPartial{Offset: 0, Size: int64(bodyCap)}}}
+	if !full {
+		// A search reads the whole header and a prefix of the text, so a
+		// message with headers longer than bodyCap still has its From,
+		// Subject and Date.
+		sections = []*imap.FetchItemBodySection{
+			{Specifier: imap.PartSpecifierHeader, Peek: true},
+			{Specifier: imap.PartSpecifierText, Peek: true, Partial: &imap.SectionPartial{Offset: 0, Size: int64(bodyCap)}},
+		}
+	}
 	bufs, err := s.c.Fetch(set, &imap.FetchOptions{
 		UID: true, Flags: true, InternalDate: true,
 		BodyStructure: &imap.FetchItemBodyStructure{Extended: false},
-		BodySection:   []*imap.FetchItemBodySection{section},
+		BodySection:   sections,
 	}).Collect()
 	if isStructureErr(err) {
 		if err := s.reconnect(name); err != nil {
@@ -478,7 +487,7 @@ func (s *session) fetchMessages(name string, validity uint32, uids []imap.UID, b
 		if b == nil || len(b.BodySection) == 0 {
 			continue
 		}
-		raw := b.BodySection[0].Bytes
+		raw := joinSections(b.BodySection)
 		parts := structureParts(b.BodyStructure)
 		fromRaw, _ := rawParts(raw) // a truncated read still names its early parts
 		parts = withHeaders(parts, fromRaw)
@@ -492,6 +501,24 @@ func (s *session) fetchMessages(name string, validity uint32, uids []imap.UID, b
 		out = append(out, m)
 	}
 	return out, nil
+}
+
+// joinSections rebuilds a message prefix from the sections of one FETCH: the
+// whole message, or HEADER followed by a prefix of TEXT.
+func joinSections(secs []imapclient.FetchBodySectionBuffer) []byte {
+	if len(secs) == 1 {
+		return secs[0].Bytes
+	}
+	var hdr, text []byte
+	for _, sec := range secs {
+		switch sec.Section.Specifier {
+		case imap.PartSpecifierHeader:
+			hdr = sec.Bytes
+		case imap.PartSpecifierText:
+			text = sec.Bytes
+		}
+	}
+	return append(append([]byte{}, hdr...), text...)
 }
 
 // fillHeaders reads, with BODY.PEEK[<part>.MIME], the headers of the parts of

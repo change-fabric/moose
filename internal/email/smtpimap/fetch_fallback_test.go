@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -47,6 +48,28 @@ func TestSearchHitsHaveSnippets(t *testing.T) {
 		if m.BodyText != "" || m.BodyHTML != "" {
 			t.Errorf("%s: a search hit carries a body", m.Subject)
 		}
+	}
+}
+
+// A search reads the whole header apart from the text prefix, so a hit whose
+// headers run past the snippet read still has its sender, subject and snippet.
+func TestSearchHitWithHeadersLongerThanTheSnippetRead(t *testing.T) {
+	f := newFixture(t)
+	p := f.provider()
+	var pad strings.Builder
+	for i := 0; pad.Len() < 2*snippetFetchCap; i++ {
+		fmt.Fprintf(&pad, "Received: from relay%d.qa.test by mx.qa.test; Fri, 18 Dec 2026 10:00:00 +0000\r\n", i)
+	}
+	raw := pad.String() + "From: big@qa.test\r\nTo: " + testUser + "\r\nSubject: long headers\r\nMessage-ID: <big@qa.test>\r\n" +
+		"MIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nbody after long headers\r\n"
+	f.appendRaw("INBOX", []byte(raw), nil, time.Now())
+	res, err := p.Search(ctx, provider.Query{Subject: "long headers"})
+	if err != nil || len(res.Messages) != 1 {
+		t.Fatalf("search = %+v, %v", res, err)
+	}
+	m := res.Messages[0]
+	if m.Subject != "long headers" || m.From.Email != "big@qa.test" || m.Snippet != "body after long headers" {
+		t.Errorf("hit = subject %q from %q snippet %q, want the headers and body past %d bytes", m.Subject, m.From.Email, m.Snippet, snippetFetchCap)
 	}
 }
 
