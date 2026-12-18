@@ -26,6 +26,30 @@ import (
 
 // ---- HTML-only bodies ----
 
+// A search hit carries a snippet, from the text part or, for an HTML-only
+// message, from the HTML, but no body.
+func TestSearchHitsHaveSnippets(t *testing.T) {
+	f := newFixture(t)
+	p := f.provider()
+	seedPlain(f, "INBOX", "plain hit", time.Now().Add(-time.Hour))
+	html := "From: a@qa.test\r\nTo: " + testUser + "\r\nSubject: html hit\r\nMessage-ID: <hit@qa.test>\r\nMIME-Version: 1.0\r\n" +
+		"Content-Type: text/html; charset=utf-8\r\n\r\n<html><body><p>Hello from <b>html</b></p></body></html>\r\n"
+	f.appendRaw("INBOX", []byte(html), nil, time.Now())
+	res, err := p.Search(ctx, provider.Query{Subject: "hit"})
+	if err != nil || len(res.Messages) != 2 {
+		t.Fatalf("search = %+v, %v", res, err)
+	}
+	want := map[string]string{"html hit": "Hello from html", "plain hit": "body of plain hit"}
+	for _, m := range res.Messages {
+		if m.Snippet != want[m.Subject] {
+			t.Errorf("%s snippet = %q, want %q", m.Subject, m.Snippet, want[m.Subject])
+		}
+		if m.BodyText != "" || m.BodyHTML != "" {
+			t.Errorf("%s: a search hit carries a body", m.Subject)
+		}
+	}
+}
+
 func TestHTMLOnlyMessageHasTextBody(t *testing.T) {
 	f := newFixture(t)
 	p := f.provider()
@@ -501,7 +525,9 @@ func TestSearchFallsBackOnlyForTheBrokenMessage(t *testing.T) {
 	if err != nil || len(res.Messages) != 2 || res.Messages[0].ID != clean || res.Messages[1].ID != broken || !res.Messages[1].HasAttachments {
 		t.Fatalf("search = %+v, %v", res, err)
 	}
-	if n := strings.Count(bp.commands(), "BODY.PEEK[]<0."); n != 1 {
+	// A whole-message read asks for the body alone; a search's snippet read
+	// asks for flags and structure with it.
+	if n := strings.Count(bp.commands(), "(UID BODY.PEEK[]<0."); n != 1 {
 		t.Errorf("whole-message reads = %d, want 1 (the broken message only):\n%s", n, bp.commands())
 	}
 }
