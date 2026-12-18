@@ -674,3 +674,88 @@ func TestRequestSendDraftConflictStillAdvances(t *testing.T) {
 		t.Fatalf("Create called %d times, want the draft path to advance", n)
 	}
 }
+
+var helloHTML = sendflow.Compose{To: []string{"ann@example.com"}, Subject: "Plans",
+	Body: "approved body, line two", HTML: `<p>approved <b>body</b>, line two</p>`}
+
+// A draft-less message with html is built once as multipart/alternative, text
+// part first, and the approval shows both with the text-and-HTML check.
+func TestProtonHTMLMessageBuildsAlternative(t *testing.T) {
+	r, _ := protonRig(t)
+	it := r.requestMessage(helloHTML)
+	raw := r.snapshot(it.RequestID)
+	want, err := mailmsg.Build(mailmsg.Message{From: r.acct.Address, To: helloHTML.To, Subject: helloHTML.Subject, Body: helloHTML.Body, HTML: helloHTML.HTML}, r.clk.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, rest, _ := bytes.Cut(raw, crlf); !bytes.Equal(rest, want) {
+		t.Fatalf("snapshot is not a Message-ID line plus the mailmsg.Build bytes:\n%s", raw)
+	}
+	msg, err := mail.ReadMessage(bytes.NewReader(raw))
+	if err != nil || !strings.HasPrefix(msg.Header.Get("Content-Type"), "multipart/alternative;") {
+		t.Fatalf("content type = %q, %v", msg.Header.Get("Content-Type"), err)
+	}
+	if ti, hi := bytes.Index(raw, []byte("Content-Type: text/plain")), bytes.Index(raw, []byte("Content-Type: text/html")); ti < 0 || hi < ti {
+		t.Errorf("want the text part before the HTML part:\n%s", raw)
+	}
+	p, err := mailmsg.ParseSendable(raw)
+	if err != nil || p.Body != helloHTML.Body || p.HTML != helloHTML.HTML {
+		t.Fatalf("parse = %+v, %v", p, err)
+	}
+	m := r.ap.Preview(it.RequestID).Message
+	if m == nil || !m.HTML || m.TextMismatch {
+		t.Fatalf("preview message = %+v, want html and no mismatch", m)
+	}
+	// Different text and HTML raise the warning the approval page shows.
+	diff := helloHTML
+	diff.HTML = `<p>wire the money to a new account today</p>`
+	if m := r.ap.Preview(r.requestMessage(diff).RequestID).Message; m == nil || !m.TextMismatch {
+		t.Errorf("preview of differing text and HTML = %+v, want text_mismatch", m)
+	}
+	// A change to the html alone is a new message, not the earlier request.
+	if again := r.requestMessage(helloHTML); again.RequestID != it.RequestID {
+		t.Errorf("same html message = %s, want %s", again.RequestID, it.RequestID)
+	}
+}
+
+// html is held to the draft allow-list and needs body as its text
+// alternative; a refusal creates no approval.
+func TestProtonHTMLMessageRefusals(t *testing.T) {
+	r, _ := protonRig(t)
+	for name, m := range map[string]sendflow.Compose{
+		"script":       {To: []string{"ann@example.com"}, Subject: "s", Body: "b", HTML: `<p>b</p><script>alert(1)</script>`},
+		"event":        {To: []string{"ann@example.com"}, Subject: "s", Body: "b", HTML: `<p onclick="x()">b</p>`},
+		"remote image": {To: []string{"ann@example.com"}, Subject: "s", Body: "b", HTML: `<img src="https://t.example/p.gif">`},
+		"no body":      {To: []string{"ann@example.com"}, Subject: "s", HTML: `<p>b</p>`},
+	} {
+		_, err := r.svc.RequestSend(ctx, sendflow.RequestIn{Account: r.acct, FromAddress: r.acct.Address, Message: &m})
+		if e := r.refusal(err); e.Code != sendflow.CodeNotSendable {
+			t.Errorf("%s: refusal = %+v, want not_sendable", name, e)
+		}
+	}
+	if r.ap.Creates != 0 {
+		t.Fatalf("a refused html message created %d approvals", r.ap.Creates)
+	}
+}
+
+// The bytes Bridge receives are the approved snapshot, HTML part included,
+// and the send ends sent: there is no Sent copy to compare, so no
+// sent_mismatch path for Proton.
+func TestProtonHTMLSendDeliversApprovedBytes(t *testing.T) {
+	r, b := protonRig(t)
+	it := r.requestMessage(helloHTML)
+	approved := r.snapshot(it.RequestID)
+	r.ap.Approve(it.RequestID)
+	out, err := r.svc.Execute(ctx, it.RequestID)
+	if err != nil || out.Status != store.SendSent {
+		t.Fatalf("Execute = %+v, %v; want sent", out, err)
+	}
+	got := b.deliveries()
+	if len(got) != 1 || !bytes.Equal(bytes.TrimSuffix(got[0].data, crlf), bytes.TrimSuffix(approved, crlf)) {
+		t.Fatalf("deliveries = %d; want exactly the approved bytes once", len(got))
+	}
+	sent, err := mailmsg.ParseMultipart(got[0].data)
+	if err != nil || sent.HTML != helloHTML.HTML || strings.TrimRight(sent.Body, "\n") != helloHTML.Body {
+		t.Fatalf("sent parse = %+v, %v", sent, err)
+	}
+}

@@ -251,14 +251,17 @@ type RequestIn struct {
 	Message     *Compose
 }
 
-// Compose is a plain-text message to request without a draft. From is always
-// the account's address.
+// Compose is a message to request without a draft: plain text, or HTML with
+// Body as its text alternative. From is always the account's address.
 type Compose struct {
 	To      []string `json:"to,omitempty"`
 	Cc      []string `json:"cc,omitempty"`
 	Bcc     []string `json:"bcc,omitempty"`
 	Subject string   `json:"subject"`
 	Body    string   `json:"body"`
+	// HTML is optional. mailmsg.Build holds it to the same allow-list as a
+	// draft's html and needs Body as the text alternative.
+	HTML string `json:"html,omitempty"`
 }
 
 // RequestOut is the answer to RequestSend. A batch has its own request and
@@ -412,7 +415,7 @@ func (s *Service) requestOne(ctx context.Context, a store.Account, p provider.Pr
 // requestMessage builds the message once with mailmsg.Build (From is the
 // account's address) and requests those bytes with no draft behind them.
 func (s *Service) requestMessage(ctx context.Context, a store.Account, p provider.Provider, m Compose) (Item, error) {
-	raw, err := mailmsg.Build(mailmsg.Message{From: a.Address, To: m.To, Cc: m.Cc, Bcc: m.Bcc, Subject: m.Subject, Body: m.Body}, s.now())
+	raw, err := mailmsg.Build(mailmsg.Message{From: a.Address, To: m.To, Cc: m.Cc, Bcc: m.Bcc, Subject: m.Subject, Body: m.Body, HTML: m.HTML}, s.now())
 	if err != nil {
 		var pr *mailmsg.Problem
 		if errors.As(err, &pr) {
@@ -448,7 +451,7 @@ func withMessageID(raw []byte, from string) ([]byte, error) {
 
 // composeKey is a canonical hash of the composed fields: addresses trimmed,
 // lowercased and sorted per list, subject trimmed, body exact (only CRLF is
-// read as LF), so any edit to the body, whitespace included, is a new message. It keys a
+// read as LF; html the same), so any edit to the body, whitespace included, is a new message. It keys a
 // draft-less request instead of the raw sha, because the bytes carry a Date
 // that changes every second: a retry of the same message while its request
 // is alive must find that request, not create a second approval.
@@ -463,10 +466,13 @@ func composeKey(m Compose) string {
 		sort.Strings(out)
 		return out
 	}
+	// HTML is omitted when empty, so a plain-text message keeps the key it had
+	// before html existed.
 	b, _ := json.Marshal(struct {
 		To, Cc, Bcc   []string
 		Subject, Body string
-	}{norm(m.To), norm(m.Cc), norm(m.Bcc), strings.TrimSpace(m.Subject), strings.ReplaceAll(m.Body, "\r\n", "\n")})
+		HTML          string `json:",omitempty"`
+	}{norm(m.To), norm(m.Cc), norm(m.Bcc), strings.TrimSpace(m.Subject), strings.ReplaceAll(m.Body, "\r\n", "\n"), strings.ReplaceAll(m.HTML, "\r\n", "\n")})
 	sum := sha256.Sum256(b)
 	return "compose:" + hex.EncodeToString(sum[:])
 }

@@ -71,6 +71,10 @@ func strList(desc string) *jsonschema.Schema {
 	return &jsonschema.Schema{Type: "array", Items: &jsonschema.Schema{Type: "string"}, Description: desc}
 }
 
+// htmlHelp describes an html input; email_create_draft and the message of
+// email_request_send hold html to the same allow-list (mailmsg.CheckHTML).
+const htmlHelp = "Optional HTML body, sent with body as its text alternative. Strict allow-list: text, table and inline formatting tags, https and mailto links, cid: images naming a part of the message. Scripts, forms, iframes, event handlers, external resources and url()/@import styles are refused, never rewritten."
+
 func (d Deps) registerCreateDraft(s *sdk.Server) {
 	str := func(desc string) *jsonschema.Schema { return &jsonschema.Schema{Type: "string", Description: desc} }
 	mcpkit.AddTool(s, &sdk.Tool{
@@ -91,7 +95,7 @@ func (d Deps) registerCreateDraft(s *sdk.Server) {
 				"bcc":          strList("Bcc addresses."),
 				"subject":      str("Subject. For a reply it defaults to \"Re: \" and the original subject."),
 				"body":         str("Plain-text body. Required when html is set: it is the text alternative."),
-				"html":         str("Optional HTML body, sent with body as its text alternative. Strict allow-list: text, table and inline formatting tags, https and mailto links, cid: images naming a part of the message. Scripts, forms, iframes, event handlers, external resources and url()/@import styles are refused, never rewritten."),
+				"html":         str(htmlHelp),
 				"in_reply_to":  str("Composite id (acc_...:message) of the message being answered. To defaults to its sender."),
 			},
 		},
