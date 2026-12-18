@@ -27,6 +27,8 @@ calendar_invite_live = false
 # Proton Mail through Bridge (docs/email-tenant.md, "Proton Mail through
 # Bridge"). Leave unset until the gateway runs and the two SSM parameters exist.
 # While unset, Proton is off. Once set, email.proton.enabled in the yaml decides.
+# Prod runs Proton: its tfvars MUST set proton_bridge_enabled = true, or the
+# next apply turns Proton off.
 # proton_bridge_enabled       = true
 # proton_bridge_imap_host     = "bridge-gateway" # tailnet peer name
 # proton_bridge_imap_port     = 1143
