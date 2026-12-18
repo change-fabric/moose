@@ -61,6 +61,19 @@ describe("live updates", () => {
     expect(ids()).toEqual(["apr_ccbcc", "apr_single"]);
   });
 
+  it("counts a held batch as one new request, not one per message", async () => {
+    const srv = makeServer([item("mail-cc-bcc", { n: 1 })]);
+    await renderApprovals(srv);
+    const list = screen.getByRole("list", { name: "Pending approvals" });
+    Object.defineProperty(list, "scrollTop", { value: 120, configurable: true });
+    const child = (id: string, n: number) => item("mail-single", { n, id, batch_child_of: "apr_batch" });
+    srv.items = [...srv.items, child("apr_batch_one", 5), child("apr_batch_two", 6), item("batch", { n: 7 })];
+    srv.version = 2;
+    await advance(16000);
+    fireEvent.click(screen.getByRole("button", { name: "1 new request. Show" }));
+    expect(ids()).toEqual(["apr_batch", "apr_ccbcc"]);
+  });
+
   it("drops a request decided elsewhere and says nothing else changed", async () => {
     const srv = makeServer([item("mail-single", { n: 1 }), item("mail-cc-bcc", { n: 2 })]);
     await renderApprovals(srv);

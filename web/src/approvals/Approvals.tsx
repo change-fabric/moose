@@ -68,6 +68,8 @@ export function Approvals() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [acked, setAcked] = useState<Set<string>>(new Set());
+  // The messages left out of each batch, kept only while the batch is unchanged.
+  const [leftOut, setLeftOut] = useState<Record<string, { sha: string; ids: string[] }>>({});
   const [signOutErr, setSignOutErr] = useState("");
   const [tick, setTick] = useState(() => Date.now());
 
@@ -99,7 +101,16 @@ export function Approvals() {
   useEffect(() => holdWhen(() => (listRef.current?.scrollTop ?? 0) > 0), [holdWhen]);
 
   // ---- rows ----
-  const pendingRows = useMemo(() => queue.state.items.map(queueRow), [queue.state.items]);
+  // A message of a batch that can still be decided is decided with its batch,
+  // so only the batch is listed; search still finds it by any message's text.
+  // Once the batch cannot be decided, its messages are listed on their own.
+  const { items: queued, waiting } = queue.state;
+  const listed = useMemo(() => {
+    const live = new Set([...queued, ...waiting].filter((i) => i.kind === "email-send-batch" && i.state === "pending").map((i) => i.id));
+    return (i: QueueItem) => !i.batch_child_of || !live.has(i.batch_child_of);
+  }, [queued, waiting]);
+  const pendingRows = useMemo(() => queued.filter(listed).map(queueRow), [queued, listed]);
+  const arrivals = waiting.filter(listed).length;
   const histEntries = history.entries;
   const histRows = useMemo(() => histEntries.map(historyRow), [histEntries]);
   const matched = useMemo(() => (isHistory ? history.search(text) : null), [isHistory, history, text]);
@@ -221,15 +232,26 @@ export function Approvals() {
   // ---- one request: approve, deny, skip ----
   const dec = view ? canDecide(view, nowMs) : { ok: false, why: "" };
   const needsAck = !!view?.requires_ack && !acked.has(view.id ?? "");
+  const batchItems = view?.items ?? [];
+  const choice = leftOut[view?.id ?? ""];
+  const left = new Set(choice && choice.sha === view?.payload_sha256 ? choice.ids.filter((id) => batchItems.some((it) => it.id === id)) : []);
+  const kept = batchItems.length - left.size;
+  const noneKept = batchItems.length > 0 && kept === 0;
+  const include = (id: string, on: boolean) => {
+    const v = view;
+    if (!v?.id) return;
+    const ids = [...left].filter((x) => x !== id);
+    setLeftOut((s) => ({ ...s, [v.id ?? ""]: { sha: v.payload_sha256 ?? "", ids: on ? ids : [...ids, id] } }));
+  };
   const act = async (action: "approve" | "deny") => {
     const v = view;
     if (!v || busy || !dec.ok) return;
-    if (action === "approve" && needsAck) return;
+    if (action === "approve" && (needsAck || noneKept)) return;
     const next = neighbor(v.id ?? "");
     setBusy(true);
     setErr("");
     try {
-      await decide(queue.state.csrf, v, action);
+      await decide(queue.state.csrf, v, action, [...left]);
       setNotice(action === "approve" ? "Approved, waiting for Claude." : "Denied. Nothing was sent.");
       queue.drop(v.id ?? "");
       setOpenId(next);
@@ -377,9 +399,9 @@ export function Approvals() {
             <OfflineIcon /> Updates paused. This is the list as of {q.lastOk ? new Date(q.lastOk).toISOString().slice(11, 16) + " UTC" : "the last load"}. moose keeps retrying.
           </p>
         )}
-        {q.waiting.length > 0 && !isHistory && (
+        {arrivals > 0 && !isHistory && (
           <button type="button" className="btn quiet new-arrivals" onClick={queue.showWaiting}>
-            {q.waiting.length} new {q.waiting.length === 1 ? "request" : "requests"}. Show
+            {arrivals} new {arrivals === 1 ? "request" : "requests"}. Show
           </button>
         )}
         {!isHistory && (pendingRows.length > 0 || selectMode) && (
@@ -458,7 +480,7 @@ export function Approvals() {
           </div>
           <div className="detail-scroll" data-scroll tabIndex={0} role="region" aria-label="Request content">
             {view ? (
-              <ViewBody view={view} ack={{ checked: acked.has(view.id ?? ""), onChange: (on) => setAcked((s) => { const n = new Set(s); if (on) n.add(view.id ?? ""); else n.delete(view.id ?? ""); return n; }) }} />
+              <ViewBody view={view} leave={{ left, kept, onChange: include }} ack={{ checked: acked.has(view.id ?? ""), onChange: (on) => setAcked((s) => { const n = new Set(s); if (on) n.add(view.id ?? ""); else n.delete(view.id ?? ""); return n; }) }} />
             ) : entry ? (
               <HistoryDetail entry={entry} />
             ) : total > 0 ? (
@@ -482,11 +504,11 @@ export function Approvals() {
           )}
           {view && picked.length === 0 && (
             <ApprovalBar
-              verb={view.verb ?? "Approve"}
+              verb={batchItems.length ? `${view.verb ?? "Approve"} ${kept} ${kept === 1 ? "email" : "emails"}` : view.verb ?? "Approve"}
               busy={busy}
               dead={!dec.ok}
-              canApprove={dec.ok && !needsAck}
-              why={!dec.ok ? dec.why : needsAck ? "Tick the box above to compare the look-alike addresses, then approve." : ""}
+              canApprove={dec.ok && !needsAck && !noneKept}
+              why={!dec.ok ? dec.why : needsAck ? "Tick the box above to compare the look-alike addresses, then approve." : noneKept ? "A batch needs at least one message. Deny it instead." : ""}
               canSkip={visible.length > 1}
               confirmingDeny={asking}
               error={err}

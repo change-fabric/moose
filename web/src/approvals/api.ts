@@ -132,10 +132,11 @@ export function rendered(v: ApprovalView): BoundItem[] {
 }
 
 // decide runs one request's passkey ceremony: begin (which also records the
-// FROM confirmation for an approval, D7), the authenticator, finish.
-export async function decide(csrf: string, v: ApprovalView, action: "approve" | "deny"): Promise<{ status: string }> {
+// FROM confirmation for an approval, D7), the authenticator, finish. drop names
+// the messages of a batch the owner left out; the server signs what is left.
+export async function decide(csrf: string, v: ApprovalView, action: "approve" | "deny", drop: string[] = []): Promise<{ status: string }> {
   const id = encodeURIComponent(v.id ?? "");
-  const body: Record<string, unknown> = { action, drop: [], items: rendered(v) };
+  const body: Record<string, unknown> = { action, drop: action === "approve" ? drop : [], items: rendered(v) };
   if (action === "approve" && v.needs_from && v.from?.account_id) body.confirm_from = [v.from.account_id];
   const assertion = await call<Assertion>("POST", `/approve/r/${id}/begin`, csrf, body);
   const signed = await getAssertion(assertion);

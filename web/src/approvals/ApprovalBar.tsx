@@ -1,4 +1,4 @@
-import { forwardRef } from "react";
+import { forwardRef, useId } from "react";
 import { WarningIcon } from "./icons";
 
 export interface BarProps {
@@ -22,10 +22,12 @@ export interface BarProps {
 // The permanent bottom approval bar. It is the last row of the detail grid, so
 // it is on screen at every scroll position and the content scrolls above it.
 export const ApprovalBar = forwardRef<HTMLButtonElement, BarProps>(function ApprovalBar(p, approveRef) {
+  // The reason Approve is held is read out with the button.
+  const msgId = useId();
   return (
     <div className="bar" role="group" aria-label="Decide this request">
       {(p.why || p.error) && (
-        <p className={p.error ? "bar-msg bad" : "bar-msg"} role={p.error ? "alert" : undefined}>
+        <p id={msgId} className={p.error ? "bar-msg bad" : "bar-msg"} role={p.error ? "alert" : undefined}>
           {p.error && <WarningIcon />} {p.error || p.why}
         </p>
       )}
@@ -43,7 +45,7 @@ export const ApprovalBar = forwardRef<HTMLButtonElement, BarProps>(function Appr
         </div>
       ) : (
         <div className="bar-row">
-          <button ref={approveRef} type="button" className="btn primary" disabled={p.busy || !p.canApprove} onClick={p.onApprove}>
+          <button ref={approveRef} type="button" className="btn primary" disabled={p.busy || !p.canApprove} aria-describedby={p.why || p.error ? msgId : undefined} onClick={p.onApprove}>
             {p.busy ? "Waiting for your passkey" : p.verb}
           </button>
           <button type="button" className="btn deny" disabled={p.busy || p.dead} onClick={p.onAskDeny}>
