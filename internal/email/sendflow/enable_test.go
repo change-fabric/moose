@@ -120,8 +120,6 @@ func TestEnableRejectsAReceiptForAnotherAccountOrKindOrExpiry(t *testing.T) {
 	check("another kind")
 	r.ap.Tamper(ra.RequestID, r.ap.SignFor(ra.RequestID, api.KindAccountSendEnable, strings.Repeat("a", 64), now, now.Add(15*time.Minute)))
 	check("another payload")
-	r.ap.Tamper(ra.RequestID, r.ap.SignFor(ra.RequestID, api.KindAccountSendEnable, aSHA, now.Add(-40*time.Minute), now.Add(-25*time.Minute)))
-	check("expired")
 
 	// The genuine receipt for A's own request works, and B stays off.
 	r.ap.Tamper(ra.RequestID, r.ap.SignFor(ra.RequestID, api.KindAccountSendEnable, aSHA, now, now.Add(15*time.Minute)))
@@ -207,6 +205,47 @@ func TestEnableIsRefusedWhileTheApproverIsDownAndWhenDenied(t *testing.T) {
 	r2.ap.Deny(res2.RequestID)
 	if _, applied, err := r2.svc.ApplyEnable(ctx, a2); err != nil || applied || r2.account().SendEnabled {
 		t.Fatalf("denied: %v %v", err, applied)
+	}
+}
+
+// Issue #143: an enable that lapsed (its receipt expired before it was
+// applied, or the approver no longer holds it) is closed on the first look,
+// so the accounts page does not fail on it, and log, on every load.
+func TestALapsedEnableIsClosedOnce(t *testing.T) {
+	r := newRig(t, true)
+	a := r.offAccount()
+	res, err := r.svc.RequestEnable(ctx, a, a.Address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.ap.Approve(res.RequestID)
+	_, sha, _ := r.ap.Request(res.RequestID)
+	now := r.clk.Now()
+	r.ap.Tamper(res.RequestID, r.ap.SignFor(res.RequestID, api.KindAccountSendEnable, sha, now.Add(-40*time.Minute), now.Add(-25*time.Minute)))
+	var e *sendflow.Error
+	if _, applied, err := r.svc.ApplyEnable(ctx, r.account()); applied || !asErr(err, &e) || e.Code != sendflow.CodeReceipt {
+		t.Fatalf("expired receipt: applied=%v err=%v, want receipt_invalid", applied, err)
+	}
+	if _, applied, err := r.svc.ApplyEnable(ctx, r.account()); applied || err != nil {
+		t.Fatalf("second look at the expired receipt: applied=%v err=%v, want a quiet skip", applied, err)
+	}
+	if ap, _ := r.st.GetApproval(ctx, res.RequestID); ap.Status != store.ApprovalExpired {
+		t.Errorf("expired receipt: request is %s, want expired", ap.Status)
+	}
+
+	gone, err := r.svc.RequestEnable(ctx, a, a.Address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.ap.Forget(gone.RequestID)
+	if _, applied, err := r.svc.ApplyEnable(ctx, r.account()); applied || err != nil {
+		t.Fatalf("forgotten request: applied=%v err=%v, want a quiet skip", applied, err)
+	}
+	if ap, _ := r.st.GetApproval(ctx, gone.RequestID); ap.Status != store.ApprovalExpired {
+		t.Errorf("forgotten request: status %s, want expired", ap.Status)
+	}
+	if r.account().SendEnabled {
+		t.Error("a lapsed enable turned sending on")
 	}
 }
 

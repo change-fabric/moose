@@ -28,6 +28,13 @@ func (e *Error) Error() string {
 	return fmt.Sprintf("approver: %d %s: %s", e.Status, e.Code, e.Message)
 }
 
+// Lapsed reports an approver answer that asking again can never change: 404
+// (the request's record is gone) or 410 (the approval lapsed).
+func Lapsed(err error) bool {
+	var ae *Error
+	return errors.As(err, &ae) && (ae.Status == http.StatusNotFound || ae.Status == http.StatusGone)
+}
+
 // ErrAlreadyConsumed is returned by Consume on a 409 already_consumed.
 var ErrAlreadyConsumed = errors.New("approver: request already consumed")
 
