@@ -99,6 +99,11 @@ func TestZeroFontWrapperKeepsResizedChildren(t *testing.T) {
 			t.Errorf("relative size %s under zero: %q", rel, got)
 		}
 	}
+	for _, st := range []string{"font-size:0!important;font-size:14px", "font-size:0px !important; font-size:14px"} {
+		if got := htmltext.Convert(`<div style="` + st + `">secret</div><p>c</p>`); got != "c" {
+			t.Errorf("important zero %q: %q", st, got)
+		}
+	}
 	if got := htmltext.Convert(`<a style="font-size:0" href="https://x.test/h">hidden</a><p>c</p>`); got != "c" {
 		t.Errorf("zero-size link target survived: %q", got)
 	}

@@ -186,8 +186,9 @@ func hidden(n *html.Node) bool {
 
 var hiddenStyle = regexp.MustCompile(`(^|;)(display:none|visibility:hidden|opacity:0(\.0+)?|max-height:0(px)?)(;|!|$)`)
 
-// fontSizeStyle finds the last font-size in a style attribute.
-var fontSizeStyle = regexp.MustCompile(`(?:^|;)font-size:([^;!]*)`)
+// fontSizeStyle finds each font-size in a style attribute and its
+// !important flag.
+var fontSizeStyle = regexp.MustCompile(`(?:^|;)font-size:([^;!]*)(!important)?`)
 
 // fontSize reports whether n's style sets an absolute font size, and
 // whether that size is zero. A relative size (em, %, inherit and the like)
@@ -198,7 +199,13 @@ func fontSize(n *html.Node) (zero, set bool) {
 	if len(m) == 0 {
 		return false, false
 	}
+	// The last declaration wins, unless an earlier one is !important.
 	v := m[len(m)-1][1]
+	for _, d := range m {
+		if d[2] != "" {
+			v = d[1]
+		}
+	}
 	num := strings.TrimLeft(v, "0123456789.+-")
 	if strings.Trim(v[:len(v)-len(num)], "0.+-") == "" && num != v {
 		return true, true // 0, 0px, 0.0em, 0%
