@@ -225,6 +225,9 @@ type SearchResult struct {
 	Messages []Message `json:"messages"`
 	// NextCursor is empty on the last page.
 	NextCursor string `json:"next_cursor,omitempty"`
+	// Partial is set when the search stopped for want of time: Messages are
+	// the hits found so far (possibly none) and NextCursor resumes it.
+	Partial bool `json:"partial,omitempty"`
 }
 
 // DraftInput carries a complete RFC822 message. Building the message belongs to

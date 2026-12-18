@@ -25,6 +25,8 @@ type slowSearchProxy struct {
 	port   int
 	perUID time.Duration
 	total  int // UIDs a search with no UID range covers
+	// slowBox, when set, slows only searches of the mailbox with this name.
+	slowBox string
 }
 
 var uidRangeRe = regexp.MustCompile(`UID (\d+):(\d+)`)
@@ -58,9 +60,13 @@ func (sp *slowSearchProxy) serve(c net.Conn, backend int) {
 	defer b.Close()
 	go func() { _, _ = io.Copy(c, b) }()
 	r := bufio.NewReader(c)
+	cur := ""
 	for {
 		line, err := r.ReadString('\n')
-		if strings.Contains(line, " UID SEARCH ") {
+		if strings.Contains(line, " EXAMINE ") || strings.Contains(line, " SELECT ") {
+			cur = line
+		}
+		if strings.Contains(line, " UID SEARCH ") && (sp.slowBox == "" || strings.Contains(cur, sp.slowBox)) {
 			n := sp.total
 			if m := uidRangeRe.FindStringSubmatch(line); m != nil {
 				lo, _ := strconv.Atoi(m[1])
@@ -132,4 +138,98 @@ func TestColdSearchReturnsNewestHitsAndCursor(t *testing.T) {
 	if len(seen) != total {
 		t.Fatalf("paging reached %d of %d messages", len(seen), total)
 	}
+}
+
+func (f *fixture) slowProvider(t *testing.T, sp *slowSearchProxy) *Provider {
+	t.Helper()
+	cfg := f.config()
+	cfg.IMAPPort = sp.port
+	p, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// TestUnscopedSearchSkipsAllMail: with no mailbox a search reads INBOX and
+// Sent, merged newest first, and never the huge All Mail that a cold Bridge
+// cannot search in time. Naming All Mail still searches it.
+func TestUnscopedSearchSkipsAllMail(t *testing.T) {
+	f := newFixture(t, func(o *fixtureOpts) { o.imapPlain = true })
+	if err := f.user.Create("All Mail", nil); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 3, 2, 12, 0, 0, 0, time.UTC)
+	seedClear(t, f, "INBOX", "spinach received", at)
+	seedClear(t, f, "Sent", "spinach sent", at.Add(time.Hour), imap.FlagSeen)
+	for i := 0; i < 40; i++ {
+		seedClear(t, f, "All Mail", fmt.Sprintf("filler %d", i), at)
+	}
+	sp := newSlowSearchProxy(t, f, 100*time.Millisecond, 40) // All Mail: 4s
+	sp.slowBox = "All Mail"
+	p := f.slowProvider(t, sp)
+
+	cctx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+	defer cancel()
+	res, err := p.Search(cctx, provider.Query{Text: "spinach"})
+	if err != nil {
+		t.Fatalf("unscoped search: %v", err)
+	}
+	var got []string
+	for _, m := range res.Messages {
+		got = append(got, m.Subject)
+	}
+	if strings.Join(got, "|") != "spinach sent|spinach received" || res.Partial || res.NextCursor != "" {
+		t.Fatalf("got %v partial=%v cursor=%q; want sent then received, complete", got, res.Partial, res.NextCursor)
+	}
+
+	nctx, ncancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+	defer ncancel()
+	res, err = p.Search(nctx, provider.Query{Text: "spinach", Mailbox: "All Mail"})
+	if err != nil || !res.Partial || res.NextCursor == "" {
+		t.Fatalf("named All Mail: %+v, %v; want a partial page with a cursor", res, err)
+	}
+}
+
+// TestStuckStageReturnsPartialNotTimeout: when the first stage cannot finish
+// inside the budget the search abandons it and returns a partial page with a
+// cursor (not an error), and the retry starts with a smaller stage so it
+// makes progress instead of redoing the same cold work.
+func TestStuckStageReturnsPartialNotTimeout(t *testing.T) {
+	defer func(w imap.UID, r time.Duration) { searchWindow, searchReserve = w, r }(searchWindow, searchReserve)
+	searchWindow, searchReserve = 100, 100*time.Millisecond
+
+	const total = 100
+	f := newFixture(t, func(o *fixtureOpts) { o.imapPlain = true })
+	for i := 1; i <= total; i++ {
+		seedClear(t, f, "INBOX", fmt.Sprintf("note %d", i), time.Date(2026, 3, 2, 0, i, 0, 0, time.UTC))
+	}
+	sp := newSlowSearchProxy(t, f, 10*time.Millisecond, total) // first stage: 1s
+	p := f.slowProvider(t, sp)
+
+	cctx, cancel := context.WithTimeout(ctx, 700*time.Millisecond)
+	defer cancel()
+	res, err := p.Search(cctx, provider.Query{Subject: "note", Limit: 5})
+	if err != nil {
+		t.Fatalf("stuck first stage: %v; want a partial page", err)
+	}
+	if !res.Partial || res.NextCursor == "" || len(res.Messages) != 0 {
+		t.Fatalf("got %d messages partial=%v cursor=%q; want none, partial, with a cursor", len(res.Messages), res.Partial, res.NextCursor)
+	}
+
+	rctx, rcancel := context.WithTimeout(ctx, 700*time.Millisecond)
+	defer rcancel()
+	res, err = p.Search(rctx, provider.Query{Subject: "note", Limit: 5, Cursor: res.NextCursor})
+	if err != nil || len(res.Messages) != 5 || res.Messages[0].Subject != "note 100" {
+		t.Fatalf("retry: %d messages, %v; want the newest five after a smaller first stage", len(res.Messages), err)
+	}
+}
+
+// seedClear files a plain message in box on a fixture that serves IMAP in
+// the clear. at is the message's Date header.
+func seedClear(t *testing.T, f *fixture, box, subject string, at time.Time, _ ...imap.Flag) {
+	t.Helper()
+	raw := "From: Bob <bob@qa.test>\r\nTo: " + testUser + "\r\nSubject: " + subject + "\r\nDate: " + at.Format(time.RFC1123Z) +
+		"\r\nMessage-ID: <" + strings.ReplaceAll(subject, " ", "-") + "@qa.test>\r\n\r\nbody of " + subject + "\r\n"
+	appendPlainIn(t, f, box, []byte(raw))
 }

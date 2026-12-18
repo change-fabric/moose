@@ -1,0 +1,23 @@
+package fanout_test
+
+import (
+	"context"
+	"testing"
+
+	"github.com/change-fabric/moose/internal/accounts/fanout"
+	"github.com/change-fabric/moose/internal/accounts/store"
+)
+
+// An account that stops for want of time but returns hits is reported as
+// partial with reason still_indexing, not as a timeout, and keeps its place.
+func TestRunReportsPartialAccountAsStillIndexing(t *testing.T) {
+	accts := []store.Account{{ID: "acc_a", Address: "a@x.com", Status: store.StatusOK}}
+	results, reports, keep := fanout.Run(context.Background(), fanout.Limits{}, accts,
+		func(context.Context, store.Account) (fanout.PerAccountResult[int], error) {
+			return fanout.PerAccountResult[int]{Next: "c", Partial: true}, nil
+		})
+	r := reports[0]
+	if r.Status != fanout.StatusPartial || r.Reason != "still_indexing" || !r.HasMore || !keep["acc_a"] || results["acc_a"].Next != "c" {
+		t.Fatalf("report %+v keep %v results %+v", r, keep, results)
+	}
+}
