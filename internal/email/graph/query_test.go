@@ -36,14 +36,46 @@ func TestCompileQuery(t *testing.T) {
 		},
 		{
 			name:    "structured fields compile to filter",
-			q:       provider.Query{From: "bob@example.com", To: "me@example.com", Subject: "it's", After: after, Before: before, HasAttachment: true},
-			filter:  "receivedDateTime ge 2026-03-01T09:30:00Z and receivedDateTime lt 2026-04-01T00:00:00Z and from/emailAddress/address eq 'bob@example.com' and toRecipients/any(r:r/emailAddress/address eq 'me@example.com') and contains(subject,'it''s') and hasAttachments eq true",
+			q:       provider.Query{From: "bob@example.com", Subject: "it's", After: after, Before: before, HasAttachment: true},
+			filter:  "receivedDateTime ge 2026-03-01T09:30:00Z and receivedDateTime lt 2026-04-01T00:00:00Z and from/emailAddress/address eq 'bob@example.com' and contains(subject,'it''s') and hasAttachments eq true",
 			orderBy: "receivedDateTime desc",
 		},
 		{
+			// Graph refuses a lambda over toRecipients (ErrorInvalidUrlQueryFilter),
+			// so a recipient compiles to KQL, as text does (issue #137).
+			name:       "to alone compiles to KQL, never a toRecipients filter",
+			q:          provider.Query{To: "me@example.com"},
+			search:     `to:"me@example.com"`,
+			notContain: []string{"toRecipients"},
+		},
+		{
+			name:       "to carries the other KQL properties with it",
+			q:          provider.Query{To: "me@example.com", From: "bob@example.com", Subject: "q1", After: after, Before: before, HasAttachment: true},
+			search:     `from:"bob@example.com" to:"me@example.com" subject:"q1" received>=2026-03-01 received<2026-04-01 hasattachment:true`,
+			notContain: []string{"toRecipients"},
+		},
+		{
+			name:   "to with text is one KQL query",
+			q:      provider.Query{Text: "plan", To: "me@example.com"},
+			search: `"plan" to:"me@example.com"`,
+		},
+		{
+			name:       "to cannot break out of its phrase",
+			q:          provider.Query{To: `a" OR from:b\`},
+			search:     `to:"a OR from:b"`,
+			notContain: []string{`\`},
+		},
+		{
+			name:   "a before bound with a time of day excludes from the next day",
+			q:      provider.Query{To: "me@example.com", Before: time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)},
+			search: `to:"me@example.com" received<2026-04-02`,
+		},
+		{name: "unread with to is refused", q: provider.Query{To: "me@example.com", Unread: true}, wantErr: true},
+		{name: "blank to after cleaning is a filter query", q: provider.Query{To: ` " `}, filter: "receivedDateTime ge 1970-01-01T00:00:00Z", orderBy: "receivedDateTime desc"},
+		{
 			name:   "text compiles to KQL with no filter or order",
 			q:      provider.Query{Text: "quarterly plan", From: "bob@example.com", Subject: "q1", After: after, Before: before, HasAttachment: true},
-			search: `"quarterly plan" from:"bob@example.com" subject:"q1" received>=2026-03-01 received<=2026-04-01 hasattachment:true`,
+			search: `"quarterly plan" from:"bob@example.com" subject:"q1" received>=2026-03-01 received<2026-04-01 hasattachment:true`,
 		},
 		{
 			name:       "quotes and backslashes cannot end the phrase",

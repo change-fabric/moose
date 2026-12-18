@@ -40,6 +40,8 @@ func TestSearchFilters(t *testing.T) {
 		{"all newest first", provider.Query{}, []string{"c", "b", "a"}},
 		{"from", provider.Query{From: "bob"}, []string{"a"}},
 		{"to", provider.Query{To: "bob"}, []string{"b"}},
+		{"to exact", provider.Query{To: "Bob@x.com", ToExact: true}, []string{"b"}},
+		{"to exact refuses a part", provider.Query{To: "bob", ToExact: true}, nil},
 		{"unread", provider.Query{Unread: true}, []string{"a"}},
 		{"mailbox", provider.Query{Mailbox: "SENT"}, []string{"b"}},
 		{"has attachment", provider.Query{HasAttachment: true}, []string{"c"}},

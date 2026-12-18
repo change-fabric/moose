@@ -214,6 +214,199 @@ func TestSearchUnreadPlusTextIsRefusedBeforeAnyRequest(t *testing.T) {
 	}
 }
 
+// lastMessageList is the last GET of a messages collection, whatever other
+// requests the search made around it.
+func lastMessageList(t *testing.T, s *stub) string {
+	t.Helper()
+	reqs := s.Requests()
+	for i := len(reqs) - 1; i >= 0; i-- {
+		if strings.HasPrefix(reqs[i], "GET ") && strings.Contains(reqs[i], "/messages?") {
+			return reqs[i]
+		}
+	}
+	t.Fatalf("no messages request in %v", reqs)
+	return ""
+}
+
+// The new-recipient check searches Sent by recipient. Graph refuses a
+// toRecipients lambda filter, so the lookup must go out as KQL (issue #137).
+func TestSearchByRecipientUsesKQLOnSent(t *testing.T) {
+	c, s := newGraph(t)
+	hit := seed(t, s, provider.MailboxSent, "out", "x", time.Now(), false)
+	res, err := c.Search(context.Background(), provider.Query{Mailbox: provider.MailboxSent, To: "Me@Example.com", Limit: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Messages) != 1 || res.Messages[0].ID != hit.ID {
+		t.Fatalf("recipient search = %+v, want %s", res.Messages, hit.ID)
+	}
+	last := lastMessageList(t, s)
+	if !strings.Contains(last, "%24search=") || strings.Contains(last, "filter") || strings.Contains(last, "orderby") {
+		t.Errorf("recipient search request = %s, want $search only", last)
+	}
+	// A folder named by its id and an oversized limit take the same KQL path.
+	res, err = c.Search(context.Background(), provider.Query{Mailbox: folderIDs[provider.MailboxSent], To: "me@example.com", Limit: 1000})
+	if err != nil || len(res.Messages) != 1 {
+		t.Fatalf("recipient search by folder id = %+v, %v", res.Messages, err)
+	}
+	last = lastMessageList(t, s)
+	if !strings.Contains(last, "/me/mailFolders/"+url.PathEscape(folderIDs[provider.MailboxSent])+"/messages") || !strings.Contains(last, "%24top=25") {
+		t.Errorf("request = %s, want the folder id path and $top clamped to 25", last)
+	}
+	res, err = c.Search(context.Background(), provider.Query{Mailbox: provider.MailboxSent, To: "nobody@example.com", Limit: 1})
+	if err != nil || len(res.Messages) != 0 {
+		t.Errorf("unknown recipient = %+v, %v; want no hits", res.Messages, err)
+	}
+}
+
+// email_search promises "a recipient address or name contains this", so a plain
+// To keeps whatever Graph matched.
+func TestSearchByRecipientMatchesPartsAndNames(t *testing.T) {
+	c, s := newGraph(t)
+	hit := s.SeedMessage(t, providertest.SeedMessage{Mailbox: provider.MailboxSent, From: provider.Address{Email: "me@example.com"},
+		To: []provider.Address{{Name: "Bob Jones", Email: "bob@example.com"}}, Subject: "hello", Body: "x", Date: time.Now()})
+	for _, to := range []string{"bob", "example.com", "Bob Jones", "bob@example.com"} {
+		res, err := c.Search(context.Background(), provider.Query{Mailbox: provider.MailboxSent, To: to})
+		if err != nil || len(res.Messages) != 1 || res.Messages[0].ID != hit.ID {
+			t.Errorf("to %q = %+v, %v; want %s", to, res.Messages, err, hit.ID)
+		}
+	}
+}
+
+// seedSent adds n Sent messages to addr, the newest at the given age.
+func seedSent(t *testing.T, s *stub, addr string, n int, age time.Duration) {
+	t.Helper()
+	for i := range n {
+		s.SeedMessage(t, providertest.SeedMessage{Mailbox: provider.MailboxSent, From: provider.Address{Email: "me@example.com"},
+			To: []provider.Address{{Email: addr}}, Subject: "hello", Body: "x", Date: time.Now().Add(-age - time.Duration(i)*time.Second)})
+	}
+}
+
+// A known address must be found behind newer look-alikes, also when they fill
+// the first page, and with the Limit of 1 that the trust lookups send.
+func TestSearchToExactLooksPastLookAlikes(t *testing.T) {
+	for _, n := range []int{1, provider.MaxFetch + 1} {
+		c, s := newGraph(t)
+		seedSent(t, s, "jimbob@example.com", n, 0)
+		seedSent(t, s, "Bob@Example.com", 1, time.Hour)
+		res, err := c.Search(context.Background(), provider.Query{Mailbox: provider.MailboxSent, To: "bob@example.com", ToExact: true, Limit: 1})
+		if err != nil || len(res.Messages) != 1 || res.Messages[0].To[0].Email != "Bob@Example.com" {
+			t.Errorf("behind %d look-alikes: %+v, %v; want the message to Bob@Example.com", n, res.Messages, err)
+		}
+	}
+}
+
+// Issue #141 on the ToExact path: every page searchPage reads goes through
+// translateExchangeIds, so a hit found behind a page of look-alikes carries the
+// same ImmutableId as GetMessage and filter search.
+func TestSearchToExactReturnsImmutableIDsOnEveryPage(t *testing.T) {
+	c, s := newGraph(t)
+	seedSent(t, s, "jimbob@example.com", provider.MaxFetch+1, 0)
+	want := s.SeedMessage(t, providertest.SeedMessage{Mailbox: provider.MailboxSent, From: provider.Address{Email: "me@example.com"},
+		To: []provider.Address{{Email: "bob@example.com"}}, Subject: "hello", Body: "x", Date: time.Now().Add(-time.Hour)})
+	res, err := c.Search(context.Background(), provider.Query{Mailbox: provider.MailboxSent, To: "bob@example.com", ToExact: true, Limit: 1})
+	if err != nil || len(res.Messages) != 1 || res.Messages[0].ID != want.ID {
+		t.Fatalf("exact recipient search = %+v, %v; want the immutable id %s", res.Messages, err, want.ID)
+	}
+	pages, translates := 0, 0
+	for _, r := range s.Requests() {
+		switch {
+		case strings.Contains(r, "%24search="):
+			pages++
+		case strings.HasPrefix(r, "POST /v1.0/me/translateExchangeIds"):
+			translates++
+		}
+	}
+	if pages < 2 || translates != pages {
+		t.Errorf("read %d $search pages and made %d translate calls, want one per page over at least 2 pages", pages, translates)
+	}
+}
+
+// The search for an exact recipient is bounded. Giving up leaves a NextCursor,
+// so the caller can tell "not settled" from "never written to".
+func TestSearchToExactGivesUpWithACursor(t *testing.T) {
+	c, s := newGraph(t)
+	seedSent(t, s, "jimbob@example.com", 4*provider.MaxFetch+1, 0)
+	res, err := c.Search(context.Background(), provider.Query{Mailbox: provider.MailboxSent, To: "bob@example.com", ToExact: true, Limit: 1})
+	if err != nil || len(res.Messages) != 0 || res.NextCursor == "" {
+		t.Errorf("got %d hits, cursor %q, %v; want none and a cursor", len(res.Messages), res.NextCursor, err)
+	}
+	pages := 0
+	for _, r := range s.Requests() {
+		if strings.Contains(r, "%24search=") {
+			pages++
+		}
+	}
+	if pages != 4 {
+		t.Errorf("read %d pages, want 4", pages)
+	}
+}
+
+// Exchange may match KQL to: loosely, so a ToExact search keeps only hits sent to
+// the exact address: a look-alike recipient must never make a stranger look known.
+func TestSearchByRecipientIgnoresLookAlikeAddresses(t *testing.T) {
+	c, s := newGraph(t)
+	for _, addr := range []string{"jimbob@example.com", "bob@example.com.evil"} {
+		s.SeedMessage(t, providertest.SeedMessage{Mailbox: provider.MailboxSent, From: provider.Address{Email: "me@example.com"},
+			To: []provider.Address{{Email: addr}}, Subject: "hello", Body: "x", Date: time.Now()})
+	}
+	res, err := c.Search(context.Background(), provider.Query{Mailbox: provider.MailboxSent, To: "bob@example.com", ToExact: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Messages) != 0 {
+		t.Errorf("look-alike recipients matched bob@example.com: %+v", res.Messages)
+	}
+}
+
+// Cleaning a malformed address for KQL must not turn it into one the account
+// has written to, or into no address at all, which would match any mail.
+func TestSearchToExactDoesNotMatchACleanedAddress(t *testing.T) {
+	c, s := newGraph(t)
+	seedSent(t, s, "bob@example.com", 1, 0)
+	for _, to := range []string{"", `"`, `\`, `""`, `b\ob@example.com`, `"bob"@example.com`} {
+		res, err := c.Search(context.Background(), provider.Query{Mailbox: provider.MailboxSent, To: to, ToExact: true, Limit: 1})
+		if err != nil || len(res.Messages) != 0 {
+			t.Errorf("to %q = %d hits, %v; want none", to, len(res.Messages), err)
+		}
+	}
+}
+
+func TestSearchByRecipientAndSubject(t *testing.T) {
+	c, s := newGraph(t)
+	send := func(to, subject string) providertest.Seeded {
+		return s.SeedMessage(t, providertest.SeedMessage{Mailbox: provider.MailboxSent, From: provider.Address{Email: "me@example.com"},
+			To: []provider.Address{{Email: to}}, Subject: subject, Body: "x", Date: time.Now()})
+	}
+	want := send("Bob@Example.com", "Quarterly plan")
+	send("bob@example.com", "Lunch")
+	send("ann@example.com", "Quarterly plan")
+	res, err := c.Search(context.Background(), provider.Query{Mailbox: provider.MailboxSent, To: "bob@example.com", Subject: "quarterly"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Messages) != 1 || res.Messages[0].ID != want.ID {
+		t.Errorf("to plus subject = %+v, want only %s", res.Messages, want.ID)
+	}
+}
+
+// KQL date bounds are whole days, so Search keeps only hits inside the exact
+// After and Before the caller asked for.
+func TestSearchKQLAppliesExactTimeBounds(t *testing.T) {
+	c, s := newGraph(t)
+	early := seed(t, s, provider.MailboxSent, "early", "x", time.Date(2026, 3, 1, 8, 0, 0, 0, time.UTC), false)
+	in := seed(t, s, provider.MailboxSent, "in", "x", time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC), false)
+	late := seed(t, s, provider.MailboxSent, "late", "x", time.Date(2026, 4, 1, 6, 0, 0, 0, time.UTC), false)
+	res, err := c.Search(context.Background(), provider.Query{Mailbox: provider.MailboxSent, To: "me@example.com",
+		After: time.Date(2026, 3, 1, 9, 30, 0, 0, time.UTC), Before: time.Date(2026, 4, 1, 3, 0, 0, 0, time.UTC)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Messages) != 1 || res.Messages[0].ID != in.ID {
+		t.Errorf("hits = %+v, want only %s (not %s or %s)", res.Messages, in.ID, early.ID, late.ID)
+	}
+}
+
 func TestSearchWithoutMailboxSpansAllFolders(t *testing.T) {
 	c, s := newGraph(t)
 	seed(t, s, provider.MailboxInbox, "a", "x", time.Now(), false)

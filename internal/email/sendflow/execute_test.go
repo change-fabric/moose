@@ -2,12 +2,14 @@ package sendflow_test
 
 import (
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/change-fabric/moose/internal/accounts/store"
 	"github.com/change-fabric/moose/internal/email/mailmsg"
+	"github.com/change-fabric/moose/internal/email/provider"
 	"github.com/change-fabric/moose/internal/email/sendflow"
 )
 
@@ -138,6 +140,17 @@ func TestLeaseDiesAfterDispatchStartedGoesUnknownNeverResent(t *testing.T) {
 	}
 	if len(r.prov.SentMessages()) != 0 {
 		t.Fatal("a send that may have gone out was sent again")
+	}
+}
+
+// A 5xx answer to a send does not say whether the message went out, so it must
+// end unknown: calling it failed would invite a duplicate.
+func TestAServerErrorOnSendIsUnknownNotFailed(t *testing.T) {
+	r := newRig(t, true)
+	id := r.approved(r.draft("a@example.com", "s", "b"))
+	r.prov.SendErr = fmt.Errorf("%w: HTTP 502", provider.ErrUnavailable)
+	if out := r.execute(id); out.Status != store.SendUnknown {
+		t.Fatalf("after a 502 on send: %+v, want unknown", out)
 	}
 }
 

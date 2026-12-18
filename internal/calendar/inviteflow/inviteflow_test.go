@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -22,6 +23,7 @@ import (
 	"github.com/change-fabric/moose/internal/calendar/inviteflow"
 	"github.com/change-fabric/moose/internal/calendar/provider"
 	"github.com/change-fabric/moose/internal/email/outbox"
+	mail "github.com/change-fabric/moose/internal/email/provider"
 	"github.com/change-fabric/moose/internal/email/sendflow/flowtest"
 )
 
@@ -84,7 +86,7 @@ func (p *faulty) after(op string) error {
 	defer p.mu.Unlock()
 	if p.lostAfter[op] > 0 {
 		p.lostAfter[op]--
-		return errors.New("connection reset by peer")
+		return errServer
 	}
 	return nil
 }
@@ -96,6 +98,9 @@ func (p *faulty) count(op string) int {
 }
 
 var errReset = errors.New("connection reset by peer")
+
+// errServer is a 5xx answer: the write may have been applied.
+var errServer = fmt.Errorf("%w: HTTP 502", mail.ErrUnavailable)
 
 func (p *faulty) CreateEvent(c context.Context, cal string, in provider.EventInput, o provider.CreateOptions) (provider.Event, error) {
 	if p.begin("create") {

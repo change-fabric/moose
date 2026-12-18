@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -198,6 +199,8 @@ func matches(m provider.Message, q provider.Query) bool {
 	case q.From != "" && !has(m.From.Email+" "+m.From.Name, q.From):
 		return false
 	case q.To != "" && !anyAddr(m.To, q.To):
+		return false
+	case q.ToExact && !slices.ContainsFunc(m.To, func(a provider.Address) bool { return strings.EqualFold(a.Email, q.To) }):
 		return false
 	case q.Subject != "" && !has(m.Subject, q.Subject):
 		return false

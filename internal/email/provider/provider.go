@@ -24,6 +24,9 @@ var (
 	// ErrRateLimited means the provider asked the caller to slow down (HTTP 429 or
 	// a quota error). It is transient: back off and retry.
 	ErrRateLimited = errors.New("provider: rate limited")
+	// ErrUnavailable means the provider answered with a server error (HTTP 5xx).
+	// A read may be retried. It says nothing about whether a send went out.
+	ErrUnavailable = errors.New("provider: server error")
 	// ErrTooLarge means an attachment is over MaxAttachment and was not downloaded.
 	ErrTooLarge = errors.New("provider: attachment too large")
 	// ErrDraftTooLarge means a draft is over MaxDraftRaw and was not downloaded.
@@ -141,8 +144,15 @@ type Capabilities struct {
 // Query is the neutral search request. Zero fields are unset. Text fields are
 // literal user input, never provider syntax: compilers must quote them.
 type Query struct {
-	From          string
-	To            string
+	From string
+	// To matches a recipient whose address or name contains it, as closely as
+	// the provider's own search allows.
+	To string
+	// ToExact asks whether mail went to exactly the address To, so that a
+	// look-alike address never counts. It is for existence lookups: Limit does
+	// not apply, and no messages with a NextCursor means not settled, not none.
+	// Only Microsoft accounts honour it; others still match To as above.
+	ToExact       bool
 	Subject       string
 	Text          string
 	After         time.Time

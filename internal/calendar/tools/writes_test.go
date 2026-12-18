@@ -2,6 +2,7 @@ package tools_test
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/change-fabric/moose/internal/calendar/fake"
 	"github.com/change-fabric/moose/internal/calendar/provider"
 	"github.com/change-fabric/moose/internal/calendar/tools"
+	mail "github.com/change-fabric/moose/internal/email/provider"
 )
 
 func berlinTime(h int) map[string]any {
@@ -280,6 +282,20 @@ func TestARetryAfterAnUnseenCreateFindsTheSameEvent(t *testing.T) {
 	rec, _, err := st.ReserveCalendarIdempotency(context.Background(), store.CalendarIdempotency{AccountID: "acc_full", Key: "lost-answer", RequestHash: "x"})
 	if err == nil || rec.EventID == "" {
 		t.Errorf("idempotency record = %+v, %v; want the event id recorded after the retry", rec, err)
+	}
+}
+
+// A 5xx answer does not prove that nothing was written, so the key stays taken.
+func TestACreateAnsweredWithAServerErrorKeepsItsKey(t *testing.T) {
+	d, src, st := deps(t)
+	src.wrap = func(_ string, p provider.Provider) provider.Provider {
+		return &hook{Provider: p, afterCreate: func() error { return fmt.Errorf("%w: HTTP 502", mail.ErrUnavailable) }}
+	}
+	if _, errText := run[tools.WriteOut](t, d, tools.ToolCreateEvent, create("idempotency_key", "server-error")); errText == "" {
+		t.Fatal("the create must report the failure")
+	}
+	if _, _, err := st.ReserveCalendarIdempotency(context.Background(), store.CalendarIdempotency{AccountID: "acc_full", Key: "server-error", RequestHash: "x"}); err == nil {
+		t.Error("the key was released after a 502, so a retry could write a second event")
 	}
 }
 

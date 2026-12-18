@@ -559,6 +559,74 @@ func TestSenderTrustIsPerAccountKnownNewTrustedSelf(t *testing.T) {
 	}
 }
 
+// searchFails fails only the Sent lookup; reading the message still works.
+type searchFails struct{ *fake.Provider }
+
+func (searchFails) Search(context.Context, provider.Query) (provider.SearchResult, error) {
+	return provider.SearchResult{}, fmt.Errorf("%w: lookup refused", provider.ErrInvalidQuery)
+}
+
+// A failed Sent lookup is unknown: not new (the account may have written to
+// the sender) and not known or trusted. Nothing is recorded (issue #137).
+func TestSenderTrustIsUnknownWhenTheSentLookupFails(t *testing.T) {
+	e := newEnv(t)
+	a := e.account("acc_a", "me@a.com", store.StatusOK)
+	a.AddMessage(msg("f1", "friend@y.com", "hi", "hello", time.Hour))
+	e.src.set("acc_a", searchFails{a})
+	var out tools.MessageOut
+	if res := e.call("email_get_message", map[string]any{"id": "acc_a:f1"}, &out); res.IsError {
+		t.Fatal(errText(res))
+	}
+	if out.SenderTrust != "unknown" || !strings.Contains(out.Content, "sender_trust=unknown;") {
+		t.Fatalf("sender_trust = %q, want unknown: %.200s", out.SenderTrust, out.Content)
+	}
+	if _, err := e.st.GetContact(context.Background(), "acc_a", "friend@y.com"); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("a failed lookup must record nothing: %v", err)
+	}
+}
+
+// Mail sent to a look-alike address must not make a stranger known.
+func TestSenderTrustIgnoresLookAlikesInSent(t *testing.T) {
+	e := newEnv(t)
+	a := e.account("acc_a", "me@a.com", store.StatusOK)
+	a.AddMessage(provider.Message{ID: "s1", From: provider.Address{Email: "me@a.com"}, To: []provider.Address{{Email: "jimbob@y.com"}},
+		Date: now.Add(-time.Hour), Mailboxes: []string{"SENT"}})
+	a.AddMessage(msg("b1", "bob@y.com", "hi", "hello", time.Hour))
+	var out tools.MessageOut
+	if res := e.call("email_get_message", map[string]any{"id": "acc_a:b1"}, &out); res.IsError {
+		t.Fatal(errText(res))
+	}
+	if out.SenderTrust != "new" {
+		t.Errorf("sender_trust = %q, want new", out.SenderTrust)
+	}
+}
+
+// searchUnsettled gives up the Sent lookup with more pages left to read.
+type searchUnsettled struct{ *fake.Provider }
+
+func (searchUnsettled) Search(context.Context, provider.Query) (provider.SearchResult, error) {
+	return provider.SearchResult{NextCursor: "more"}, nil
+}
+
+// A lookup that stopped before the end has not shown the sender to be new, so
+// new must not be stored, where it would stick.
+func TestSenderTrustIsUnknownWhenTheSentLookupIsUnsettled(t *testing.T) {
+	e := newEnv(t)
+	a := e.account("acc_a", "me@a.com", store.StatusOK)
+	a.AddMessage(msg("f1", "friend@y.com", "hi", "hello", time.Hour))
+	e.src.set("acc_a", searchUnsettled{a})
+	var out tools.MessageOut
+	if res := e.call("email_get_message", map[string]any{"id": "acc_a:f1"}, &out); res.IsError {
+		t.Fatal(errText(res))
+	}
+	if out.SenderTrust != "unknown" {
+		t.Errorf("sender_trust = %q, want unknown", out.SenderTrust)
+	}
+	if _, err := e.st.GetContact(context.Background(), "acc_a", "friend@y.com"); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("an unsettled lookup must record nothing: %v", err)
+	}
+}
+
 func TestReadingSentMailRecordsRecipientsAsKnown(t *testing.T) {
 	e := newEnv(t)
 	a := e.account("acc_a", "me@a.com", store.StatusOK)

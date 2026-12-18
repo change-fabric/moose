@@ -474,6 +474,9 @@ func mapErr(err error) error {
 		if ge.Code >= 400 && ge.Code < 500 {
 			return fmt.Errorf("%w: HTTP %s: %v", provider.ErrRejected, strconv.Itoa(ge.Code), err)
 		}
+		if ge.Code >= 500 {
+			return fmt.Errorf("%w: gmail: HTTP %s: %w", provider.ErrUnavailable, strconv.Itoa(ge.Code), err)
+		}
 		return fmt.Errorf("gmail: HTTP %s: %w", strconv.Itoa(ge.Code), err)
 	}
 	return fmt.Errorf("gmail: %w", err)
