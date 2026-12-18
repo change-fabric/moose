@@ -7,7 +7,9 @@ import { ProtonForm } from "./ProtonForm";
 
 function offers(e: CatalogEntry): string {
   if (e.availability !== "active") return "Coming soon";
-  return e.capabilities.calendar ? "Mail and calendar" : "Mail";
+  const { read, calendar } = e.capabilities;
+  if (!read) return "Calendar only";
+  return calendar ? "Mail and calendar" : "Mail";
 }
 
 // The state ids the step never shows: the 403 guidance belongs to the one
