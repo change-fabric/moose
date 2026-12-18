@@ -67,3 +67,25 @@ Run once on the Mini on 2026-12-14 (result in table row 9). It submits one messa
 - Body search works: raw `UID SEARCH BODY` and `SEARCH TEXT` and the provider `Search(Query{Text})` found a word that appears only in a body (`Query.Text` maps to `SEARCH TEXT`, which also matches headers).
 - Mini mailbox sizes: INBOX 20,706 messages, All Mail 20,888.
 - The step 9 send does NOT prove the approved-send flow; that is the no-draft Proton send route (lead, Phase 2).
+
+## Prod run through the approved-send flow (2026-12-18)
+
+First run against prod: claude.ai, the moose-email MCP, the Lambda, the tailnet, moose-gateway on the Mini, then Bridge 3.27.2. The owner was present and approved each step by passkey.
+
+| Step | Result |
+| --- | --- |
+| Connect form (`/connect/proton/connect`) | PASS: fingerprint shown, pinned on "Trust this certificate and connect"; the account lists as `proton`, status `ok` |
+| Enable send | PASS: passkey approval, then `send_enabled: true` |
+| Plain-text send, no-draft route (`email_request_send` with `message`) | PASS: `sent`, Message-ID `@pstaylor.net` stamped by moose; received in the Gmail INBOX of the test recipient |
+| Keyword search (`email_search` text) | PASS: 10 hits with `has_more`, including body-only matches; `unread` set per hit |
+| Read a message (`email_get_message`) | PASS for a multipart message; see finding 3 |
+| HTML send, Google to Proton (`html` plus text alternative) | PASS: `sent`, not `sent_mismatch`, so the kill switch stayed off. Gmail kept the sent copy with no bounce; it was not yet found in the Proton INBOX when this was written |
+
+### Findings
+
+1. The Mini's reaper (a local launchd job that quits GUI apps) killed Bridge, so connect failed with "could not reach Proton Mail Bridge". Fix, on the Mini only: Bridge is on the reaper keep list and runs headless (`bridge --noninteractive`) under a launchd agent with `KeepAlive`.
+2. Search hits from Proton carry an empty `Snippet`.
+3. A text/html-only message reads as `(no text body)`: the HTML-to-text fallback does not reach the Proton read path.
+4. Search finds no copy of a message the account itself sent: Sent seems not to be searched.
+5. The first search, about 10 minutes after Bridge restarted, timed out (`reason: deadline`); the next one an hour later returned in time.
+6. `email_request_send` with `message` is plain text only, so an HTML send from Proton is not possible yet.
