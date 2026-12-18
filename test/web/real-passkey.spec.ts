@@ -34,5 +34,5 @@ test("the dashboard sign-in page signs in with one tap and creates nothing on lo
   await page.goto("/connect/login");
   await expect(page.locator('a[href*="/approve/r/"]')).toHaveCount(0);
   await page.getByRole("link", { name: "Sign in with passkey" }).click();
-  await expect(page).toHaveURL(/\/connect\/google/, { timeout: 15_000 });
+  await expect(page).toHaveURL(/\/connect(\?|$)/, { timeout: 15_000 });
 });
