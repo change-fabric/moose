@@ -39,8 +39,8 @@ func (c *Client) FindBounces(ctx context.Context, since time.Time, messageIDs []
 	if err != nil {
 		return nil, mapErr(err)
 	}
-	var out []bounce.Outcome
-	done := map[string]bool{}
+	best := map[string]bounce.Outcome{}
+	var order []string
 	for _, ref := range res.Messages {
 		m, err := c.svc.Users.Messages.Get(userMe, ref.Id).Format("raw").Context(ctx).Do()
 		if err != nil {
@@ -51,14 +51,21 @@ func (c *Client) FindBounces(ctx context.Context, since time.Time, messageIDs []
 			continue
 		}
 		for _, id := range messageIDs {
-			if done[id] {
+			if best[id].State == bounce.StateBounced {
 				continue
 			}
+			// A permanent failure supersedes a delay notice for the same id.
 			if o := bounce.Evaluate(raw, id, since); o.State != bounce.StateNone {
-				done[id] = true
-				out = append(out, o)
+				if _, seen := best[id]; !seen {
+					order = append(order, id)
+				}
+				best[id] = o
 			}
 		}
+	}
+	var out []bounce.Outcome
+	for _, id := range order {
+		out = append(out, best[id])
 	}
 	return out, nil
 }

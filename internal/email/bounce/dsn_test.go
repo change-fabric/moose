@@ -79,3 +79,15 @@ func TestDSNBeforeSendTimeIsNotBounce(t *testing.T) {
 		t.Fatalf("outcome %+v", o)
 	}
 }
+
+func TestDSNWithinSendSkewCounts(t *testing.T) {
+	// The notice is dated 12:05:00 (whole seconds); the send was recorded later.
+	notice := sentAt.Add(5 * time.Minute)
+	at := notice.Add(500 * time.Millisecond)
+	if o := eval(t, "gmail_dsn.eml", sentID, at); o.State != bounce.StateBounced {
+		t.Fatalf("subsecond: %+v", o)
+	}
+	if o := eval(t, "gmail_dsn.eml", sentID, notice.Add(bounce.SendSkew-time.Second)); o.State != bounce.StateBounced {
+		t.Fatalf("within skew: %+v", o)
+	}
+}
