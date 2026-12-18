@@ -36,7 +36,13 @@ const (
 // base64 plus messageFetchCap for the rest. A var so tests can lower it.
 var rawFallbackCap int64 = provider.MaxAttachment*4/3 + messageFetchCap
 
-type mailboxInfo struct{ name, role string }
+// mailboxInfo is one selectable mailbox. all marks the mailbox that holds
+// every message (special-use \All, or a folder named "All Mail" as Proton
+// Mail Bridge and Gmail name it).
+type mailboxInfo struct {
+	name, role string
+	all        bool
+}
 
 // session is one logged-in IMAPS connection.
 type session struct {
@@ -195,10 +201,41 @@ func (s *session) load() error {
 				role = ""
 			}
 		}
-		s.boxes = append(s.boxes, mailboxInfo{name: ld.Mailbox, role: role})
+		s.boxes = append(s.boxes, mailboxInfo{name: ld.Mailbox, role: role, all: isAllMail(ld)})
 	}
 	s.loaded = true
 	return nil
+}
+
+// isAllMail reports the mailbox that holds every message, sent mail included.
+func isAllMail(ld *imap.ListData) bool {
+	for _, a := range ld.Attrs {
+		if a == imap.MailboxAttrAll {
+			return true
+		}
+	}
+	base := ld.Mailbox
+	if ld.Delim != 0 {
+		if i := strings.LastIndex(base, string(ld.Delim)); i >= 0 {
+			base = base[i+1:]
+		}
+	}
+	return strings.EqualFold(base, "All Mail")
+}
+
+// searchBox is the mailbox a search with no mailbox reads: the all-mail
+// mailbox when the server has one, so the account's own sent mail is found
+// too, else INBOX.
+func (s *session) searchBox() (string, error) {
+	if err := s.load(); err != nil {
+		return "", err
+	}
+	for _, b := range s.boxes {
+		if b.all {
+			return b.name, nil
+		}
+	}
+	return s.resolve(provider.MailboxInbox)
 }
 
 func isNeutral(id string) bool {
@@ -296,11 +333,12 @@ func (p *Provider) Search(ctx context.Context, q provider.Query) (provider.Searc
 		return provider.SearchResult{}, err
 	}
 	defer s.close()
-	box := q.Mailbox
-	if box == "" {
-		box = provider.MailboxInbox
+	var name string
+	if q.Mailbox == "" {
+		name, err = s.searchBox()
+	} else {
+		name, err = s.resolve(q.Mailbox)
 	}
-	name, err := s.resolve(box)
 	if err != nil {
 		return provider.SearchResult{}, err
 	}
