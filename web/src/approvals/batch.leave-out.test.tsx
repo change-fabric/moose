@@ -28,6 +28,15 @@ describe("a batch in the queue (#217)", () => {
     expect(screen.getByRole("tab", { name: /Pending/ }).textContent).toBe("Pending 2");
   });
 
+  it("lists the messages of a batch that can no longer be decided, so they can be decided one by one", async () => {
+    // One message of the batch was decided on its own, so the server shows the
+    // batch as unavailable while its other messages are still pending.
+    const dead = item("batch", { n: 3, state: "batch_unavailable", items: undefined, verb: "" });
+    await renderApprovals(makeServer([dead, child("apr_batch_one", 2), child("apr_batch_two", 1)]));
+    const ids = Array.from(document.querySelectorAll("li[data-id]")).map((li) => li.getAttribute("data-id"));
+    expect(ids).toEqual(["apr_batch", "apr_batch_one", "apr_batch_two"]);
+  });
+
   it("offers Include this message for each message, ticked, and counts them on the button", async () => {
     await renderApprovals(makeServer([item("batch")]));
     expect(within(detail()).getByText(/Untick a message to leave it out\. Each message is sent on its own, within the account's hourly limit\./)).toBeTruthy();
@@ -88,7 +97,7 @@ describe("a batch in the queue (#217)", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.spyOn(Math, "random").mockReturnValue(0.5);
     try {
-        const srv = makeServer([item("batch")]);
+      const srv = makeServer([item("batch")]);
       await renderApprovals(srv);
       fireEvent.click(include(1));
       expect(include(1).checked).toBe(false);

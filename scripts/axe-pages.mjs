@@ -73,7 +73,7 @@ const spaStates = [
   { name: 'approvals, history', open: async (page) => { await approvalsOpen(page, '/approve/queue/history'); await page.getByRole('status').filter({ hasText: /Search covers all/ }).waitFor(); } },
   { name: 'approvals, history entry open', open: async (page) => { await approvalsOpen(page, '/approve/queue/history'); await page.getByRole('status').filter({ hasText: /Search covers all/ }).waitFor(); await row(page, /Budget approval/).click(); await page.getByRole('region', { name: 'Request detail' }).waitFor(); } },
   // Last: the batch it creates stays pending for the states after it.
-  { name: 'approvals, batch open with a message left out', open: async (page) => { await page.request.post(spa + '/__fixture/batch', { data: { key: 'axe-batch', subjects: ['Batch first', 'Batch second'] } }); await approvalsOpen(page); await row(page, /2 emails/).click(); await page.getByRole('checkbox', { name: 'Include this message' }).nth(1).uncheck(); await page.getByRole('status').filter({ hasText: '1 of 2 messages will be sent.' }).waitFor(); } },
+  { name: 'approvals, batch open with a message left out', open: async (page) => { const r = await page.request.post(spa + '/__fixture/batch', { data: { key: 'axe-batch', subjects: ['Batch first', 'Batch second'] } }); if (!r.ok()) throw new Error('/__fixture/batch: ' + r.status() + ' ' + (await r.text())); await approvalsOpen(page); await row(page, /2 emails/).click(); await page.getByRole('checkbox', { name: 'Include this message' }).nth(1).uncheck(); await page.getByRole('status').filter({ hasText: '1 of 2 messages will be sent.' }).waitFor(); } },
 ];
 
 async function runSpa() {

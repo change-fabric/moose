@@ -101,10 +101,16 @@ export function Approvals() {
   useEffect(() => holdWhen(() => (listRef.current?.scrollTop ?? 0) > 0), [holdWhen]);
 
   // ---- rows ----
-  // A message of a pending batch is decided with its batch, so only the batch
-  // is listed; search still finds the batch by any message's text.
-  const pendingRows = useMemo(() => queue.state.items.filter((i) => !i.batch_child_of).map(queueRow), [queue.state.items]);
-  const arrivals = queue.state.waiting.filter((i) => !i.batch_child_of).length;
+  // A message of a batch that can still be decided is decided with its batch,
+  // so only the batch is listed; search still finds it by any message's text.
+  // Once the batch cannot be decided, its messages are listed on their own.
+  const { items: queued, waiting } = queue.state;
+  const listed = useMemo(() => {
+    const live = new Set([...queued, ...waiting].filter((i) => i.kind === "email-send-batch" && i.state === "pending").map((i) => i.id));
+    return (i: QueueItem) => !i.batch_child_of || !live.has(i.batch_child_of);
+  }, [queued, waiting]);
+  const pendingRows = useMemo(() => queued.filter(listed).map(queueRow), [queued, listed]);
+  const arrivals = waiting.filter(listed).length;
   const histEntries = history.entries;
   const histRows = useMemo(() => histEntries.map(historyRow), [histEntries]);
   const matched = useMemo(() => (isHistory ? history.search(text) : null), [isHistory, history, text]);

@@ -44,8 +44,14 @@ test.describe("a batch in the queue", () => {
     expect([st[b.id], st[b.items[0] ?? ""], st[b.items[1] ?? ""]]).toEqual(["approved", "approved", "denied"]);
   });
 
-  test("holds Approve while every message is left out, and asks for no passkey", async ({ page, stack }) => {
+  test("holds Approve while every message is left out, and starts no approval", async ({ page, stack }) => {
     const b = await stack.batch("none-kept", ["Batch first", "Batch second"]);
+    // The server would refuse an empty batch too, so the check is that the
+    // client never asks: no begin request goes out.
+    const begins: string[] = [];
+    page.on("request", (r) => {
+      if (r.method() === "POST" && /\/approve\/r\/[^/]+\/begin$/.test(new URL(r.url()).pathname)) begins.push(r.url());
+    });
     await openApprovals(page);
     await row(page, /2 emails/).click();
     await include(page, 1).uncheck();
@@ -53,7 +59,8 @@ test.describe("a batch in the queue", () => {
     await expect(approve(page)).toBeDisabled();
     await expect(detail(page).getByText("A batch needs at least one message. Deny it instead.")).toBeVisible();
     await page.keyboard.press("a");
-    expect(await page.evaluate(() => (window as unknown as { __passkeyAsks?: number }).__passkeyAsks ?? 0)).toBe(0);
+    await page.waitForLoadState("networkidle");
+    expect(begins).toEqual([]);
     const pending = (await (await page.request.get("/approve/queue/api/queue")).json()).items.map((i: { id: string }) => i.id);
     expect(pending).toContain(b.id);
   });
