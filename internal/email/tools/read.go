@@ -251,7 +251,11 @@ func (d Deps) search(ctx context.Context, req *sdk.CallToolRequest, in SearchIn)
 	out := SearchOut{Results: []MessageSummary{}, Accounts: reports, Hint: narrowHint(len(picked))}
 	for _, r := range reports {
 		if r.Status == fanout.StatusPartial {
-			out.Hint = strings.TrimSpace(out.Hint + " " + indexingHint)
+			h := indexingHint
+			if r.Reason == "no_progress" {
+				h = noProgressHint
+			}
+			out.Hint = strings.TrimSpace(out.Hint + " " + h)
 			break
 		}
 	}
@@ -299,6 +303,10 @@ func (d Deps) search(ctx context.Context, req *sdk.CallToolRequest, in SearchIn)
 
 // indexingHint tells the user why a page is partial.
 const indexingHint = "Some mail is still indexing, so this page holds only the newest hits found in time. Narrow the search or name a mailbox, or pass cursor to continue."
+
+// noProgressHint ends paging for an account that could not finish its
+// smallest step in time.
+const noProgressHint = "Some mail is still indexing and the search could not get further in time, so there is no cursor. Name a mailbox or retry later."
 
 func buildQuery(in SearchIn) (provider.Query, error) {
 	for name, v := range map[string]string{"from": in.From, "to": in.To, "subject": in.Subject, "text": in.Text, "mailbox": in.Mailbox} {

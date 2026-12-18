@@ -350,7 +350,7 @@ func (p *Provider) Search(ctx context.Context, q provider.Query) (provider.Searc
 
 	var res provider.SearchResult
 	runs := make([]boxRun, len(names))
-	lost := false
+	lost, progress := false, false
 	var final time.Time
 	if dl, ok := ctx.Deadline(); ok {
 		final = dl.Add(-searchReserve)
@@ -403,6 +403,13 @@ func (p *Provider) Search(ctx context.Context, q provider.Query) (provider.Searc
 			r.sr.uids, r.overflow = r.sr.uids[:limit], true
 		}
 		res.Partial, lost = res.Partial || r.sr.partial, lost || r.sr.lost
+		if r.sr.lost {
+			// The connection is gone, so this mailbox's hits cannot be read.
+			// Keep the hits of earlier mailboxes, and this mailbox's place.
+			r.skipped, r.sr = true, stagedSearch{}
+			continue
+		}
+		progress = progress || r.sr.progress
 		msgs, err := s.fetchMessages(name, r.sd.UIDValidity, r.sr.uids, snippetFetchCap, false, false)
 		if err != nil {
 			return provider.SearchResult{}, err
@@ -465,7 +472,12 @@ func (p *Provider) Search(ctx context.Context, q provider.Query) (provider.Searc
 		}
 		next[i] = np
 	}
-	if more {
+	if more && !progress {
+		// Every mailbox ran out of time before it finished even its smallest
+		// step, so a cursor would send the caller round again forever. End
+		// the paging here: the caller names a mailbox or retries later.
+		res.Partial = true
+	} else if more {
 		res.NextCursor = encodeSearchCursor(next)
 	}
 	return res, nil
@@ -552,7 +564,12 @@ func parseSearchCursor(c string, n int) ([]boxPos, error) {
 		if err1 != nil || err2 != nil || err3 != nil {
 			return boxPos{}, false
 		}
-		return boxPos{set: true, validity: uint32(v), last: imap.UID(u), window: imap.UID(w)}, true
+		win := imap.UID(w)
+		if win != 0 {
+			// A cursor is client-held: keep its window in a sane range.
+			win = min(max(win, minSearchWindow), maxSearchWindow)
+		}
+		return boxPos{set: true, validity: uint32(v), last: imap.UID(u), window: win}, true
 	}
 	if strings.HasPrefix(c, "m1") {
 		parts := strings.Split(c, "~")[1:]
@@ -602,6 +619,9 @@ var (
 // minSearchWindow is the smallest first step a retry shrinks to.
 const minSearchWindow imap.UID = 25
 
+// maxSearchWindow bounds the first step a cursor can ask for.
+const maxSearchWindow imap.UID = 4096
+
 // stagedSearch is what searchNewest found.
 type stagedSearch struct {
 	uids []imap.UID
@@ -612,6 +632,9 @@ type stagedSearch struct {
 	partial bool
 	// window is the first step size the next call should start with.
 	window imap.UID
+	// progress is set when a step finished or the next try starts smaller, so
+	// following the cursor gets further.
+	progress bool
 	// lost is set when the connection could not be reopened after a step was
 	// abandoned.
 	lost bool
@@ -663,9 +686,11 @@ func (s *session) searchNewest(name string, crit imap.SearchCriteria, top imap.U
 			sr.lost = s.reconnect(name) != nil
 			sr.partial, sr.below = true, hi+1
 			sr.window = max(w/4, minSearchWindow)
+			sr.progress = sr.progress || sr.window < w
 			return sr, nil
 		}
 		sr.uids = append(sr.uids, d.AllUIDs()...)
+		sr.progress = true
 		if lo == 1 {
 			return sr, nil
 		}

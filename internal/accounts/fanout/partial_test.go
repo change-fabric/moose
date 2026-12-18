@@ -21,3 +21,17 @@ func TestRunReportsPartialAccountAsStillIndexing(t *testing.T) {
 		t.Fatalf("report %+v keep %v results %+v", r, keep, results)
 	}
 }
+
+// A partial account with no cursor cannot be resumed: it reports no_progress,
+// no more pages, and keeps no place.
+func TestRunPartialWithoutCursorEndsTheAccount(t *testing.T) {
+	accts := []store.Account{{ID: "acc_a", Address: "a@x.com", Status: store.StatusOK}}
+	_, reports, keep := fanout.Run(context.Background(), fanout.Limits{}, accts,
+		func(context.Context, store.Account) (fanout.PerAccountResult[int], error) {
+			return fanout.PerAccountResult[int]{Partial: true}, nil
+		})
+	r := reports[0]
+	if r.Status != fanout.StatusPartial || r.Reason != "no_progress" || r.HasMore || keep["acc_a"] {
+		t.Fatalf("report %+v keep %v", r, keep)
+	}
+}

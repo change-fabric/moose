@@ -1,6 +1,10 @@
 package smtpimap
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/emersion/go-imap/v2"
+)
 
 // A cursor for a mailbox that was not searched yet (no time was left) must
 // parse back, for one mailbox as for several.
@@ -24,5 +28,24 @@ func TestSearchCursorRoundTrips(t *testing.T) {
 	}
 	if _, err := parseSearchCursor("m1~0~0", 1); err == nil {
 		t.Fatal("a cursor for two mailboxes parsed for one")
+	}
+}
+
+// TestCursorWindowIsClamped: a client-held cursor cannot ask for a first step
+// below the minimum or above the maximum.
+func TestCursorWindowIsClamped(t *testing.T) {
+	for _, tc := range []struct {
+		cursor string
+		want   imap.UID
+	}{
+		{"v1.7.100.3", minSearchWindow},
+		{"v1.7.100.4000000000", maxSearchWindow},
+		{"v1.7.100.500", 500},
+		{"v1.7.100.0", 0},
+	} {
+		pos, err := parseSearchCursor(tc.cursor, 1)
+		if err != nil || pos[0].window != tc.want {
+			t.Errorf("%s: window %d, err %v; want %d", tc.cursor, pos[0].window, err, tc.want)
+		}
 	}
 }

@@ -154,8 +154,12 @@ func Run[T any](ctx context.Context, lim Limits, accts []store.Account,
 			results[o.acct.ID] = o.res
 			reports[i].Returned, reports[i].HasMore = len(o.res.Items), o.res.Next != ""
 			if o.res.Partial {
-				reports[i].Status, reports[i].Reason, reports[i].HasMore = StatusPartial, "still_indexing", true
-				keep[o.acct.ID] = true
+				reports[i].Status, reports[i].Reason, reports[i].HasMore = StatusPartial, "still_indexing", o.res.Next != ""
+				if o.res.Next == "" {
+					// Out of time with no way to resume: the account ends here.
+					reports[i].Reason = "no_progress"
+				}
+				keep[o.acct.ID] = o.res.Next != ""
 			}
 			return
 		}
