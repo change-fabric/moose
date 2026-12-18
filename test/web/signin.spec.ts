@@ -21,7 +21,7 @@ test("a deep link to History returns to History after sign-in", async ({ page })
 });
 
 test("the dashboard sign-in shows a QR code for the phone and one tap on this device continues to Accounts", async ({ page }) => {
-  await page.goto("/connect/google");
+  await page.goto("/connect");
   await expect(page).toHaveURL(/\/connect\/login/);
   await expect(page.getByRole("heading", { name: "Sign in to moose" })).toBeVisible();
   await page.getByRole("button", { name: "Show the code" }).click();

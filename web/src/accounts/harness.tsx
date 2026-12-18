@@ -35,7 +35,7 @@ export function installFetch(fix: AccountsResponse, routes: Routes = {}) {
 }
 
 export async function renderAccounts(fix: AccountsResponse, routes: Routes = {}, search = "") {
-  window.history.replaceState(null, "", "/connect/google" + search);
+  window.history.replaceState(null, "", "/connect" + search);
   const api = installFetch(fix, routes);
   const view = render(<Accounts />);
   await screen.findByRole("list", { name: "Connected accounts" });

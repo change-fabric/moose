@@ -631,10 +631,10 @@ func TestReplayDoesNotResend(t *testing.T) {
 func TestNeedsReauthLinksTheConfiguredAccountsPage(t *testing.T) {
 	r := newRig(t, true)
 	id := r.draft("a@example.com", "s", "b")
-	r.svc.AccountsURL = "https://moose.example.org/connect/google"
+	r.svc.AccountsURL = "https://moose.example.org/connect"
 	r.prov.Err = provider.ErrAuth
 	_, err := r.svc.RequestSend(ctx, sendflow.RequestIn{Account: r.acct, FromAddress: r.acct.Address, DraftIDs: []string{id}})
-	if err == nil || !strings.Contains(err.Error(), "needs_reauth") || !strings.Contains(err.Error(), "at https://moose.example.org/connect/google") {
+	if err == nil || !strings.Contains(err.Error(), "needs_reauth") || !strings.Contains(err.Error(), "at https://moose.example.org/connect") {
 		t.Fatalf("err = %v", err)
 	}
 }

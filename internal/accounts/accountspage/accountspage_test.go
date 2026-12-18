@@ -7,10 +7,10 @@ func TestURLAndAt(t *testing.T) {
 		t.Fatalf("URL(\"\") = %q", got)
 	}
 	u := URL("https://moose.example.org/")
-	if u != "https://moose.example.org/connect/google" {
+	if u != "https://moose.example.org/connect" {
 		t.Fatalf("URL = %q", u)
 	}
-	if got := At(u); got != "at https://moose.example.org/connect/google" {
+	if got := At(u); got != "at https://moose.example.org/connect" {
 		t.Fatalf("At = %q", got)
 	}
 	if got := At(""); got != "on the moose accounts page" {

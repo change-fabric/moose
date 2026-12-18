@@ -241,6 +241,26 @@ func TestOAuthProtectsMCPAndServesTheAuthorizationServer(t *testing.T) {
 			t.Errorf("GET %s = %d, want %d", path, res.StatusCode, want)
 		}
 	}
+	// GET /connect is the accounts page (a login redirect without a session);
+	// the old Google-era address and /connect/ redirect to it permanently.
+	res, err = noRedirect.Get(srv.URL + "/connect")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusSeeOther || !strings.HasPrefix(res.Header.Get("Location"), "/connect/login") {
+		t.Errorf("GET /connect = %d %q, want 303 to the login", res.StatusCode, res.Header.Get("Location"))
+	}
+	for path, want := range map[string]string{"/connect/google": "/connect", "/connect/": "/connect", "/connect/google?connected=a1": "/connect?connected=a1"} {
+		res, err = noRedirect.Get(srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusMovedPermanently || res.Header.Get("Location") != want {
+			t.Errorf("GET %s = %d %q, want 301 to %s", path, res.StatusCode, res.Header.Get("Location"), want)
+		}
+	}
 }
 
 // An approval link opens without a session and shows the account's logo, so the

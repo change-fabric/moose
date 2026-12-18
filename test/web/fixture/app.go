@@ -264,7 +264,9 @@ func newStack(opts Options, origin string, auth authOrigins) (*stack, error) {
 	mux := http.NewServeMux()
 	mux.Handle("GET /assets/{name}", bundle.Assets())
 	mux.Handle(api.Prefix, apiSrv)
-	mux.Handle(connect.Prefix, cs.Handler())
+	h := cs.Handler()
+	mux.Handle(connect.Prefix, h)
+	mux.Handle(connect.PagePath, h)
 	oah := oa.Handler()
 	for _, p := range []string{oauthas.LoginPollPath, oauthas.LoginContinuePath} {
 		mux.Handle("GET "+p, oah)

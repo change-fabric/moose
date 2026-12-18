@@ -120,6 +120,8 @@ locals {
     "GET /authorize/poll",
     "GET /authorize/continue",
     "ANY /token",
+    # The accounts page. {proxy+} below needs a segment, so it is named here.
+    "GET /connect",
     "ANY /connect/{proxy+}",
     # The SMTP and IMAP credential form. It falls under the proxy route above;
     # it is named on its own so a route that takes a password is never implicit.

@@ -94,11 +94,11 @@ func TestDashboardLoginMintsASessionTheConnectPageAccepts(t *testing.T) {
 	}
 	e.ap.approve(t, e.ap.last().id)
 	status, p = e.loginPoll(b)
-	if status != 200 || p.Status != "approved" || p.Redirect != "/connect/google" {
+	if status != 200 || p.Status != "approved" || p.Redirect != "/connect" {
 		t.Fatalf("approved poll = %d %+v", status, p)
 	}
 	var sess *http.Cookie
-	cu, _ := url.Parse(e.base + "/connect/google")
+	cu, _ := url.Parse(e.base + "/connect")
 	for _, c := range b.Jar.Cookies(cu) {
 		if c.Name == oauthas.DashboardCookie {
 			sess = c
@@ -108,7 +108,7 @@ func TestDashboardLoginMintsASessionTheConnectPageAccepts(t *testing.T) {
 		t.Fatal("no dashboard session cookie")
 	}
 	// The cookie is the same thing connect.SessionAuth accepts.
-	req, _ := http.NewRequest("GET", e.base+"/connect/google", nil)
+	req, _ := http.NewRequest("GET", e.base+"/connect", nil)
 	req.AddCookie(sess)
 	auth := connect.SessionAuth{Guard: e.guard}
 	owner, ok := auth.Owner(req)

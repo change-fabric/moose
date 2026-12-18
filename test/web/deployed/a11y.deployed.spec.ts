@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
-for (const path of ["/approve/queue", "/connect/google"]) {
+for (const path of ["/approve/queue", "/connect"]) {
   test(`@deployed axe finds no serious or critical violations on ${path}`, async ({ page }) => {
     await page.goto(path);
     await expect(page.locator("main, [role=main], h1").first()).toBeVisible();

@@ -163,7 +163,9 @@ func newRigWith(t *testing.T, calendar bool, edit func(*connect.Deps)) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mux.Handle(connect.Prefix, r.guard.Middleware(srv.Handler()))
+	h := r.guard.Middleware(srv.Handler())
+	mux.Handle(connect.Prefix, h)
+	mux.Handle(connect.PagePath, h)
 
 	jar, _ := cookiejar.New(nil)
 	r.client = &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -451,7 +453,7 @@ func TestConnectStoresAReadOnlyAccount(t *testing.T) {
 	if len(a.Scopes) != 2 || a.Scopes[0] != connect.ScopeReadonly || a.Scopes[1] != connect.ScopeCompose {
 		t.Errorf("scopes = %v", a.Scopes)
 	}
-	if loc := res.Header.Get("Location"); loc != "/connect/google?connected="+a.ID {
+	if loc := res.Header.Get("Location"); loc != "/connect?connected="+a.ID {
 		t.Errorf("redirect = %q", loc)
 	}
 	// The refresh token is sealed to {owner, account_id}: it opens only there.
@@ -523,7 +525,7 @@ func TestReconnectKeepsIdentity(t *testing.T) {
 	// Through the Reconnect button.
 	res, _ := r.connectAccount("pat@x.example", url.Values{"account_id": {orig.ID}})
 	r.wantStatus(res, http.StatusSeeOther)
-	if loc := res.Header.Get("Location"); loc != "/connect/google?reconnected="+orig.ID {
+	if loc := res.Header.Get("Location"); loc != "/connect?reconnected="+orig.ID {
 		t.Errorf("reconnect redirect = %q", loc)
 	}
 	got, _ := r.st.GetAccount(context.Background(), owner, orig.ID)

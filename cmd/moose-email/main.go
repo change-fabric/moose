@@ -184,6 +184,10 @@ func newHandlerAuth(version string, protect func(http.Handler) http.Handler, reg
 	mux.Handle(oauthas.MCPPath, mcp)
 	for _, m := range mounts {
 		mux.Handle(m.pattern, m.handler)
+		if m.pattern == connect.Prefix {
+			// The accounts page is /connect itself, which Prefix does not match.
+			mux.Handle(connect.PagePath, m.handler)
+		}
 	}
 	return secheaders.HSTS(mux)
 }

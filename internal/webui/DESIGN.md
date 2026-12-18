@@ -2,7 +2,7 @@
 
 ## Problem and users
 
-One owner, usually on a phone, decides whether moose may send a specific email, from a specific account, right now. The same owner signs in to the dashboard and connects Gmail accounts from a laptop. Every page is a short decision: read, check the sending account, press one button. The pages are the approver (send, batch send, enable send, contact trust, dashboard sign-in, queue, result pages), the accounts page at /connect/google and the dashboard sign-in at /connect/login.
+One owner, usually on a phone, decides whether moose may send a specific email, from a specific account, right now. The same owner signs in to the dashboard and connects Gmail accounts from a laptop. Every page is a short decision: read, check the sending account, press one button. The pages are the approver (send, batch send, enable send, contact trust, dashboard sign-in, queue, result pages), the accounts page at /connect and the dashboard sign-in at /connect/login.
 
 ## Principles
 

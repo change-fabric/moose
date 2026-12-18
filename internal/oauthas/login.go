@@ -32,7 +32,7 @@ const (
 	// DashboardTTL is the session's idle window; it slides on use up to 12 h.
 	DashboardTTL = session.IdleTTL
 	// connectPath is where a completed login lands.
-	connectPath = "/connect/google"
+	connectPath = "/connect"
 
 	loginCookie = "moose_login_txn"
 	// loginCSRFCookie and loginCSRFHeader carry the double-submit token that

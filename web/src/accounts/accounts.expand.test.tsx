@@ -216,7 +216,7 @@ describe("accounts list", () => {
   it("explains an empty list", async () => {
     const empty = copy(fix);
     empty.accounts = [];
-    window.history.replaceState(null, "", "/connect/google");
+    window.history.replaceState(null, "", "/connect");
     const { installFetch } = await import("./harness");
     installFetch(empty);
     const { render } = await import("@testing-library/react");

@@ -28,7 +28,7 @@ func TestTheAccountsURLComesFromTheBaseURL(t *testing.T) {
 		t.Fatalf("buildConnect = %v, %v", w, err)
 	}
 	defer w.store.Close()
-	want := strings.TrimRight(cfg.Email.BaseURL, "/") + "/connect/google"
+	want := strings.TrimRight(cfg.Email.BaseURL, "/") + "/connect"
 	if w.send.AccountsURL != want {
 		t.Errorf("send AccountsURL = %q, want %q", w.send.AccountsURL, want)
 	}
