@@ -22,6 +22,20 @@ import (
 // so the canonical rebuild always has the text body mailmsg requires.
 const preferText = `outlook.body-content-type="text"`
 
+// The reply headers of a message as Exchange stores them: PidTagInReplyToId and
+// PidTagInternetReferences. createReply sets them on the draft, where
+// internetMessageHeaders is absent (spike row "draft-reply-headers").
+const (
+	propInReplyTo  = "String 0x1042"
+	propReferences = "String 0x1039"
+)
+
+// replyHeaders asks for both properties on a message GET.
+const replyHeaders = "singleValueExtendedProperties($filter=id eq '" + propInReplyTo + "' or id eq '" + propReferences + "')"
+
+// cleanupTimeout bounds deleting a reply draft that could not be finished.
+const cleanupTimeout = 10 * time.Second
+
 const draftSelect = "id,internetMessageId,conversationId,parentFolderId,isDraft,hasAttachments," +
 	"from,toRecipients,ccRecipients,bccRecipients,subject,body,lastModifiedDateTime,sentDateTime"
 
@@ -44,6 +58,21 @@ type draftMsg struct {
 		ContentType string `json:"contentType"`
 		Content     string `json:"content"`
 	} `json:"body"`
+	Props []struct {
+		ID    string `json:"id"`
+		Value string `json:"value"`
+	} `json:"singleValueExtendedProperties"`
+}
+
+// prop returns the value of one extended property, or "". Graph may answer with
+// the tag in another case than it was asked for.
+func (m draftMsg) prop(id string) string {
+	for _, p := range m.Props {
+		if strings.EqualFold(p.ID, id) {
+			return strings.Join(strings.Fields(p.Value), " ")
+		}
+	}
+	return ""
 }
 
 func mkRecipients(in []mail.Address) []recipient {
@@ -57,8 +86,9 @@ func mkRecipients(in []mail.Address) []recipient {
 }
 
 // draftJSON is the JSON body of POST /me/messages and PATCH /me/messages/{id}
-// for an approved message. Every field is always written, so a PATCH replaces
-// the draft's content rather than merging with it.
+// (including the PATCH that follows createReply) for an approved message. Every
+// field is always written, so a PATCH replaces the draft's content rather than
+// merging with it.
 func draftJSON(raw []byte) ([]byte, error) {
 	p, err := mailmsg.Parse(raw)
 	if err != nil {
@@ -79,8 +109,10 @@ func draftJSON(raw []byte) ([]byte, error) {
 // bytes are a pure function of the message's fields: the same draft reads the
 // same every time, whatever headers Exchange keeps for itself. Date is pinned
 // to the given time (lastModifiedDateTime for a draft, sentDateTime for a Sent
-// copy), and no Message-ID is written. A message moose cannot send as plain
-// text (attachments, no recipients) is a mailmsg.Problem.
+// copy), and no Message-ID is written. In-Reply-To and References are kept: the
+// approved bytes are staged as a new draft, and CreateDraft needs the
+// In-Reply-To to put that draft in the original's conversation. A message moose
+// cannot send as plain text (attachments, no recipients) is a mailmsg.Problem.
 func canonical(m draftMsg, date time.Time) ([]byte, error) {
 	if m.HasAttachments {
 		return nil, &mailmsg.Problem{Msg: "the draft has attachments; moose sends plain-text messages without attachments only"}
@@ -106,6 +138,7 @@ func canonical(m draftMsg, date time.Time) ([]byte, error) {
 	raw, err := mailmsg.Build(mailmsg.Message{
 		From: from.String(), To: fmtAddrs(m.To), Cc: fmtAddrs(m.Cc), Bcc: fmtAddrs(m.Bcc),
 		Subject: m.Subject, Body: m.Body.Content,
+		InReplyTo: m.prop(propInReplyTo), References: m.prop(propReferences),
 	}, date)
 	if err != nil {
 		return nil, err
@@ -118,7 +151,7 @@ func messagePath(id string) string { return "/me/messages/" + graphapi.Segment(i
 // getDraftMsg reads one message in the shape the canonical rebuild needs.
 func (c *Client) getDraftMsg(ctx context.Context, id string) (draftMsg, error) {
 	var m draftMsg
-	err := c.g.GetJSON(ctx, messagePath(id), url.Values{"$select": {draftSelect}}, http.Header{"Prefer": {preferText}}, &m)
+	err := c.g.GetJSON(ctx, messagePath(id), url.Values{"$select": {draftSelect}, "$expand": {replyHeaders}}, http.Header{"Prefer": {preferText}}, &m)
 	return m, err
 }
 
@@ -156,14 +189,28 @@ func (c *Client) sendJSON(ctx context.Context, method, path string, body []byte,
 	return nil
 }
 
-// CreateDraft stores raw as a draft (POST /me/messages with JSON). The id is the
-// ImmutableId, so it survives moves and edits. DraftInput.ThreadID is not used:
-// Graph assigns the conversation itself, and a draft's In-Reply-To and
-// References cannot be set on create.
+// CreateDraft stores raw as a draft. The id is the ImmutableId, so it survives
+// moves and edits. Graph cannot set In-Reply-To or References on a created
+// draft, so a reply (raw names an In-Reply-To this mailbox holds outside its
+// drafts) is made with POST /me/messages/{id}/createReply, which puts it in the
+// original's conversation. Anything else, including a reply to a message this
+// mailbox does not hold, is a plain POST /me/messages. DraftInput.ThreadID is
+// not used: Graph assigns the conversation itself.
 func (c *Client) CreateDraft(ctx context.Context, in provider.DraftInput) (provider.Draft, error) {
 	body, err := draftJSON(in.Raw)
 	if err != nil {
 		return provider.Draft{}, err
+	}
+	p, err := mailmsg.Parse(in.Raw)
+	if err != nil {
+		return provider.Draft{}, err
+	}
+	origID, err := c.findByInternetMessageID(ctx, p.InReplyTo)
+	if err != nil {
+		return provider.Draft{}, err
+	}
+	if origID != "" {
+		return c.createReply(ctx, origID, body)
 	}
 	var m draftMsg
 	if err := c.sendJSON(ctx, http.MethodPost, "/me/messages", body, &m); err != nil {
@@ -173,6 +220,78 @@ func (c *Client) CreateDraft(ctx context.Context, in provider.DraftInput) (provi
 		return provider.Draft{}, errors.New("graph: create draft returned no id")
 	}
 	return provider.Draft{ID: m.ID, MessageID: m.InternetMessageID, ThreadID: m.ConversationID}, nil
+}
+
+// findByInternetMessageID returns the ImmutableId of a message in this mailbox
+// whose internetMessageId is msgID, or "" when there is none (or msgID is
+// empty). Drafts are skipped: one can share the Message-ID (an earlier draft
+// of the same reply, a staging copy) and is never the message answered. The id
+// is matched as it is: a quoted local part is legal, so it is not cleaned.
+func (c *Client) findByInternetMessageID(ctx context.Context, msgID string) (string, error) {
+	msgID = strings.TrimSpace(msgID)
+	if msgID == "" {
+		return "", nil
+	}
+	q := url.Values{
+		"$filter": {"internetMessageId eq " + odataString(msgID) + " and isDraft eq false"},
+		"$top":    {"1"},
+		"$select": {"id"},
+	}
+	var res struct {
+		Value []struct {
+			ID string `json:"id"`
+		} `json:"value"`
+	}
+	if err := c.g.GetJSON(ctx, "/me/messages", q, nil, &res); err != nil {
+		return "", err
+	}
+	if len(res.Value) == 0 {
+		return "", nil
+	}
+	return res.Value[0].ID, nil
+}
+
+// createReply makes a reply draft to origID that already carries moose's fields
+// (body is the full draftJSON, sent as createReply's message parameter), so
+// Graph never holds a reply with only the quoted original. The docs do not say
+// whether message.body replaces the quoted original or is combined with it, so
+// the draft is then patched with the same fields, which makes the body exactly
+// moose's. If that PATCH fails the reply draft is deleted, under its own
+// deadline because the caller's may be what failed the PATCH.
+func (c *Client) createReply(ctx context.Context, origID string, body []byte) (provider.Draft, error) {
+	req, err := json.Marshal(map[string]json.RawMessage{"message": body})
+	if err != nil {
+		return provider.Draft{}, err
+	}
+	var r draftMsg
+	if err := c.sendJSON(ctx, http.MethodPost, messagePath(origID)+"/createReply", req, &r); err != nil {
+		return provider.Draft{}, err
+	}
+	if r.ID == "" {
+		return provider.Draft{}, errors.New("graph: createReply returned no id")
+	}
+	var m draftMsg
+	if err := c.sendJSON(ctx, http.MethodPatch, messagePath(r.ID), body, &m); err != nil {
+		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+		defer cancel()
+		if derr := c.sendJSON(dctx, http.MethodPost, messagePath(r.ID)+"/permanentDelete", nil, nil); derr != nil {
+			if errors.Is(err, provider.ErrRateLimited) {
+				// Callers retry a rate limit by creating the draft again, which
+				// would leave one more behind each time.
+				return provider.Draft{}, fmt.Errorf("graph: %v (and deleting the reply draft %s failed: %v)", err, r.ID, derr)
+			}
+			return provider.Draft{}, fmt.Errorf("%w (and deleting the reply draft %s failed: %v)", err, r.ID, derr)
+		}
+		return provider.Draft{}, err
+	}
+	out := provider.Draft{ID: r.ID, MessageID: m.InternetMessageID, ThreadID: m.ConversationID}
+	if out.MessageID == "" {
+		out.MessageID = r.InternetMessageID
+	}
+	if out.ThreadID == "" {
+		out.ThreadID = r.ConversationID
+	}
+	return out, nil
 }
 
 // UpdateDraft replaces a draft's content with PATCH. The id does not change.

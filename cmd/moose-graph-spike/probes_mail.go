@@ -370,10 +370,31 @@ func probeDraftReplyHeaders(s *spike) (string, string) {
 		"subject":                spikeMarker + " draft-reply-headers x- " + stamp(),
 		"internetMessageHeaders": []map[string]string{{"name": "x-moose-spike", "value": "1"}},
 	})
-	// The reply-shaped alternative: createReply on an existing message keeps threading.
-	return verdict(!reply.ok() && custom.ok()), fmt.Sprintf(
-		"In-Reply-To/References on create: %s (%s); x- header on create: %s",
-		reply.summary(), firstLine(gs(reply.JSON, "error", "message")), custom.summary())
+	// What moose relies on: createReply joins the conversation and stores the
+	// reply headers where GetDraftRaw reads them. Nothing is sent.
+	in := s.call("GET", q("/me/mailFolders/inbox/messages", "$top", "1", "$select", "id,internetMessageId,conversationId"), nil)
+	orig := firstOf(in.JSON)
+	if orig == nil {
+		return statusInfo, "the inbox is empty; send the account a message and rerun"
+	}
+	cr := s.call("POST", "/me/messages/"+gs(orig, "id")+"/createReply", map[string]any{"message": map[string]any{
+		"subject": spikeMarker + " createReply " + stamp(), "body": map[string]any{"contentType": "text", "content": "moose spike"}}})
+	id := gs(cr.JSON, "id")
+	if id != "" {
+		s.later(func() { s.discardMessage(id) })
+	}
+	got := s.call("GET", q("/me/messages/"+id, "$select", "id,conversationId", "$expand",
+		"singleValueExtendedProperties($filter=id eq 'String 0x1042' or id eq 'String 0x1039')"), nil)
+	named := 0
+	for _, p := range arr(got.JSON, "singleValueExtendedProperties") {
+		if strings.Contains(gs(p, "value"), gs(orig, "internetMessageId")) {
+			named++
+		}
+	}
+	same := id != "" && gs(got.JSON, "conversationId") == gs(orig, "conversationId")
+	return verdict(!reply.ok() && custom.ok() && same && named == 2), fmt.Sprintf(
+		"In-Reply-To/References on create: %s (%s); x- header on create: %s; createReply %s, in the original's conversation=%v, reply properties naming the original=%d of 2",
+		reply.summary(), firstLine(gs(reply.JSON, "error", "message")), custom.summary(), cr.summary(), same, named)
 }
 
 func probeSendRejection(s *spike) (string, string) {

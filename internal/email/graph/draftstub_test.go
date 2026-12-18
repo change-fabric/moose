@@ -55,6 +55,7 @@ func (s *stub) apply(m *stubMsg, in inMessage) {
 	m.subject = in.Subject
 	if in.Body != nil {
 		m.body = in.Body.Content
+		m.htmlBody = !strings.EqualFold(in.Body.ContentType, "text")
 	}
 	if in.From != nil {
 		m.from = provider.Address{Name: in.From.EmailAddress.Name, Email: in.From.EmailAddress.Address}
@@ -82,10 +83,55 @@ func (s *stub) draftRoutes(w http.ResponseWriter, r *http.Request, path string) 
 		w.WriteHeader(http.StatusCreated)
 		writeJSON(w, s.render(m, true))
 		return true
+	case r.Method == http.MethodPost && len(segs) == 3 && segs[0] == "messages" && segs[2] == "createReply":
+		// Exchange's reply draft: same conversation, addressed to the original
+		// sender, an RE: subject and the original quoted in an HTML body. The
+		// optional message parameter's fields are applied on top; its body is
+		// put above the quote, the worst case the docs leave open, so only the
+		// follow-up PATCH makes the body exactly moose's.
+		orig := s.find(segs[1])
+		if orig == nil || orig.isDraft {
+			gerr(w, http.StatusNotFound, "error_item_not_found.json", nil)
+			return true
+		}
+		var in struct {
+			Comment *string    `json:"comment"`
+			Message *inMessage `json:"message"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return true
+		}
+		if in.Comment != nil && in.Message != nil && in.Message.Body != nil {
+			http.Error(w, `{"error":{"code":"ErrorInvalidRequest","message":"comment and body"}}`, http.StatusBadRequest)
+			return true
+		}
+		s.seq++
+		quote := "<html>quoted: " + orig.body + "</html>"
+		m := &stubMsg{id: "AAMkReply" + strconv.Itoa(s.seq) + "=", conv: orig.conv,
+			folder: folderIDs[provider.MailboxDraft], isDraft: true, date: s.tick(), msgID: "<reply" + strconv.Itoa(s.seq) + "@example.com>",
+			to: []provider.Address{orig.from}, subject: "RE: " + orig.subject, body: quote, htmlBody: true,
+			inReplyTo: s.render(orig, false)["internetMessageId"].(string)}
+		if in.Message != nil {
+			s.replyIn = in.Message
+			s.apply(m, *in.Message)
+			if in.Message.Body != nil {
+				m.body, m.htmlBody = in.Message.Body.Content+quote, true
+			}
+		}
+		m.modified = m.date
+		s.msgs = append(s.msgs, m)
+		w.WriteHeader(http.StatusCreated)
+		writeJSON(w, s.render(m, true))
+		return true
 	case r.Method == http.MethodPatch && len(segs) == 2 && segs[0] == "messages":
 		m := s.find(segs[1])
 		if m == nil {
 			gerr(w, http.StatusNotFound, "error_item_not_found.json", nil)
+			return true
+		}
+		if s.failPatch {
+			gerr(w, http.StatusInternalServerError, "error_item_not_found.json", nil)
 			return true
 		}
 		var in inMessage

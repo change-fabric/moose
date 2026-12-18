@@ -7,12 +7,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/change-fabric/moose/internal/email/graph"
 	"github.com/change-fabric/moose/internal/email/mailmsg"
 	"github.com/change-fabric/moose/internal/email/provider"
+	"github.com/change-fabric/moose/internal/email/provider/providertest"
 	"github.com/change-fabric/moose/internal/graphapi"
 )
 
@@ -142,7 +144,7 @@ func TestDeleteDraftUsesPermanentDeleteAndNeverTouchesANonDraft(t *testing.T) {
 		t.Fatalf("GetDraftRaw of a received message err = %v, want ErrNotFound", err)
 	}
 	for _, r := range s.Requests()[n:] {
-		if strings.HasPrefix(r, "POST") || strings.HasPrefix(r, "PATCH") {
+		if !strings.HasPrefix(r, "GET ") {
 			t.Errorf("a non-draft id caused a write: %s", r)
 		}
 	}
@@ -294,6 +296,12 @@ func TestAHTMLOrAttachmentDraftIsNotSendableAsText(t *testing.T) {
 	m := s.find(d.ID)
 	m.hasAtt, m.htmlBody = false, true
 	s.mu.Unlock()
+	if _, err = c.GetDraftRaw(ctx, d.ID); err != nil {
+		t.Fatalf("an HTML draft Graph converts to text on request err = %v, want none", err)
+	}
+	s.mu.Lock()
+	s.ignoreBodyPref = true
+	s.mu.Unlock()
 	if _, err = c.GetDraftRaw(ctx, d.ID); !mailmsg.IsProblem(err) {
 		t.Fatalf("a draft whose body Graph returns as HTML err = %v, want a mailmsg.Problem", err)
 	}
@@ -323,5 +331,324 @@ func TestGraphRefusesHTMLDrafts(t *testing.T) {
 	}
 	if n := len(s.Requests()); n != 0 {
 		t.Errorf("%d requests reached Graph for an HTML draft", n)
+	}
+}
+
+// reply builds the approved bytes of a reply to orig, as email_create_draft
+// does: In-Reply-To and References name the original's Message-ID.
+func reply(t *testing.T, origMsgID string) []byte {
+	t.Helper()
+	raw, err := mailmsg.Build(mailmsg.Message{
+		From: "Me <me@example.com>", To: []string{"you@example.com"}, Cc: []string{"cc@example.com"},
+		Subject: "Re: Quarterly plan", Body: "Sounds good.\n", InReplyTo: origMsgID, References: origMsgID,
+	}, time.Date(2026, 3, 4, 10, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// Graph cannot set In-Reply-To on a created draft, so a reply is made with
+// createReply on the original (which joins its conversation) and then patched
+// to carry exactly the fields moose was given.
+func TestCreateDraftReplyUsesCreateReplyAndJoinsTheConversation(t *testing.T) {
+	c, s := newGraph(t)
+	ctx := context.Background()
+	orig := s.SeedMessage(t, providertest.SeedMessage{Mailbox: provider.MailboxInbox, ThreadKey: "plan",
+		From: provider.Address{Email: "bob@example.com"}, To: []provider.Address{{Email: "me@example.com"}},
+		Subject: "Quarterly plan", Body: "the original", Date: time.Now()})
+	d, err := c.CreateDraft(ctx, provider.DraftInput{Raw: reply(t, "<"+orig.ID+"@example.com>"), ThreadID: orig.ThreadID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.ThreadID != orig.ThreadID {
+		t.Errorf("reply thread = %q, want the original's %q", d.ThreadID, orig.ThreadID)
+	}
+	var created, patched bool
+	for _, r := range s.Requests() {
+		if r == "POST /v1.0/me/messages" {
+			t.Errorf("a reply must not be created with a plain POST /me/messages: %v", s.Requests())
+		}
+		created = created || r == "POST /v1.0/me/messages/"+orig.ID+"/createReply"
+		patched = patched || (created && r == "PATCH /v1.0/me/messages/"+d.ID)
+	}
+	if !created || !patched {
+		t.Fatalf("requests = %v, want createReply on %s then a PATCH of the new draft", s.Requests(), orig.ID)
+	}
+	// createReply itself carries moose's fields, so Graph never holds a draft
+	// with only the quoted original.
+	s.mu.Lock()
+	in := s.replyIn
+	s.mu.Unlock()
+	if in == nil {
+		t.Fatal("createReply was called without the message parameter")
+	}
+	if in.Subject != "Re: Quarterly plan" || in.Body == nil || in.Body.Content != "Sounds good.\n" || in.Body.ContentType != "text" ||
+		len(in.ToRecipients) != 1 || in.ToRecipients[0].EmailAddress.Address != "you@example.com" ||
+		len(in.CcRecipients) != 1 || in.CcRecipients[0].EmailAddress.Address != "cc@example.com" ||
+		in.BccRecipients == nil || in.From == nil || in.From.EmailAddress.Address != "me@example.com" {
+		t.Errorf("createReply message = %+v, want moose's subject, text body, from and recipients", in)
+	}
+	// The PATCH replaces what createReply pre-filled (sender as To, RE: subject,
+	// quoted HTML body) with moose's fields.
+	raw, err := c.GetDraftRaw(ctx, d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := mailmsg.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(p.Recipients(), ","); got != "cc@example.com,you@example.com" {
+		t.Errorf("recipients = %s, want moose's to and cc only", got)
+	}
+	if p.Subject != "Re: Quarterly plan" || p.Body != "Sounds good.\n" {
+		t.Errorf("subject %q body %q, want moose's", p.Subject, p.Body)
+	}
+	th, err := c.GetThread(ctx, orig.ThreadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var inThread bool
+	for _, m := range th.Messages {
+		inThread = inThread || m.ID == d.ID
+	}
+	if !inThread {
+		t.Errorf("the reply draft is missing from the original's thread %+v", th.Messages)
+	}
+}
+
+// A reply to a message this mailbox does not hold (sent from another account)
+// has nothing to createReply on, so it is created as before.
+func TestCreateDraftReplyToAnUnknownMessageFallsBackToAPlainDraft(t *testing.T) {
+	c, s := newGraph(t)
+	d, err := c.CreateDraft(context.Background(), provider.DraftInput{Raw: reply(t, "<elsewhere@example.com>")})
+	if err != nil || d.ID == "" {
+		t.Fatalf("draft = %+v, %v", d, err)
+	}
+	for _, r := range s.Requests() {
+		if strings.Contains(r, "createReply") {
+			t.Errorf("createReply without an original: %v", s.Requests())
+		}
+	}
+	if last := s.Requests()[len(s.Requests())-1]; last != "POST /v1.0/me/messages" {
+		t.Errorf("last request = %s, want POST /me/messages", last)
+	}
+}
+
+// If the PATCH fails, the reply draft createReply made (holding the quoted
+// original, not moose's text) is deleted rather than left behind.
+func TestCreateDraftReplyDeletesTheReplyDraftWhenThePatchFails(t *testing.T) {
+	c, s := newGraph(t)
+	orig := seed(t, s, provider.MailboxInbox, "Quarterly plan", "the original", time.Now(), false)
+	s.mu.Lock()
+	s.failPatch = true
+	s.mu.Unlock()
+	if _, err := c.CreateDraft(context.Background(), provider.DraftInput{Raw: reply(t, "<"+orig.ID+"@example.com>")}); err == nil {
+		t.Fatal("a failed PATCH must fail the create")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, m := range s.msgs {
+		if m.isDraft {
+			t.Errorf("draft %s was left behind after the failed PATCH", m.id)
+		}
+	}
+}
+
+// The reply path's failure answers, from a scripted server: each step's error
+// fails the create, and a PATCH answer without ids keeps createReply's ids.
+func TestCreateDraftReplyFailureAnswers(t *testing.T) {
+	const lookup = `{"value":[{"id":"AAMkOrig="}]}`
+	const replyDraft = `{"id":"AAMkReply=","internetMessageId":"<r@example.com>","conversationId":"AAQkConv="}`
+	cases := []struct {
+		name                         string
+		lookup, create, patch, purge int
+		createBody                   string
+		wantErr                      string
+	}{
+		{name: "lookup fails", lookup: 500, wantErr: "500"},
+		{name: "createReply fails", lookup: 200, create: 500, wantErr: "500"},
+		{name: "createReply returns no id", lookup: 200, create: 201, createBody: `{}`, wantErr: "no id"},
+		{name: "patch and delete both fail", lookup: 200, create: 201, patch: 500, purge: 500, wantErr: "deleting the reply draft"},
+		{name: "patch answers without ids", lookup: 200, create: 201, patch: 200},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				status, body := 404, `{"error":{"code":"ErrorItemNotFound","message":"x"}}`
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == "/v1.0/me/messages":
+					status, body = tc.lookup, lookup
+				case strings.HasSuffix(r.URL.Path, "/createReply"):
+					status, body = tc.create, replyDraft
+					if tc.createBody != "" {
+						body = tc.createBody
+					}
+				case r.Method == http.MethodPatch:
+					status, body = tc.patch, `{}`
+				case strings.HasSuffix(r.URL.Path, "/permanentDelete"):
+					status, body = tc.purge, ``
+				}
+				if status >= 400 {
+					body = `{"error":{"code":"ErrorInternalServerError","message":"x"}}`
+				}
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte(body))
+			}))
+			defer srv.Close()
+			g := graphapi.New(nil)
+			g.BaseURL = srv.URL + "/v1.0"
+			d, err := graph.New(g).CreateDraft(context.Background(), provider.DraftInput{Raw: reply(t, "<orig@example.com>")})
+			if tc.wantErr == "" {
+				if err != nil || d.ID != "AAMkReply=" || d.MessageID != "<r@example.com>" || d.ThreadID != "AAQkConv=" {
+					t.Fatalf("draft = %+v, %v; want createReply's id, Message-ID and conversation", d, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("err = %v, want one containing %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+// A draft can share the Message-ID it names (an earlier draft of the same
+// reply, or a staging copy). It is never the original: with no received or
+// sent match, the reply is a plain draft.
+func TestCreateDraftReplyNeverAnswersADraft(t *testing.T) {
+	c, s := newGraph(t)
+	ctx := context.Background()
+	first, err := c.CreateDraft(ctx, provider.DraftInput{Raw: approved(t)})
+	if err != nil || first.MessageID == "" {
+		t.Fatalf("draft = %+v, %v", first, err)
+	}
+	n := len(s.Requests())
+	if _, err := c.CreateDraft(ctx, provider.DraftInput{Raw: reply(t, first.MessageID)}); err != nil {
+		t.Fatal(err)
+	}
+	reqs := s.Requests()[n:]
+	for _, r := range reqs {
+		if strings.Contains(r, "createReply") {
+			t.Errorf("createReply on a draft: %v", reqs)
+		}
+	}
+	if !strings.Contains(reqs[0], "isDraft%20eq%20false") {
+		t.Errorf("lookup %s does not exclude drafts", reqs[0])
+	}
+	if last := reqs[len(reqs)-1]; last != "POST /v1.0/me/messages" {
+		t.Errorf("last request = %s, want POST /me/messages", last)
+	}
+}
+
+// The approved bytes come from GetDraftRaw and are staged as a fresh draft, so
+// the reply target must survive that round trip: otherwise the draft threads
+// but the message that is sent starts a new conversation (issue #136).
+func TestAnApprovedReplyIsSentInTheOriginalsConversation(t *testing.T) {
+	c, s := newGraph(t)
+	ctx := context.Background()
+	orig := seed(t, s, provider.MailboxInbox, "Quarterly plan", "the original", time.Now(), false)
+	d, err := c.CreateDraft(ctx, provider.DraftInput{Raw: reply(t, "<"+orig.ID+"@example.com>")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := c.GetDraftRaw(ctx, d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := mailmsg.Parse(snapshot)
+	if want := "<" + orig.ID + "@example.com>"; err != nil || p.InReplyTo != want || p.References != "<root@example.com> "+want {
+		t.Errorf("approved In-Reply-To %q References %q (%v), want the original and its chain", p.InReplyTo, p.References, err)
+	}
+	st, err := c.StageDraft(ctx, snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.IssueSend(ctx, st.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := s.msg(st.ID).conv, s.msg(orig.ID).conv; got != want {
+		t.Errorf("sent reply is in conversation %q, want the original's %q", got, want)
+	}
+}
+
+// A Message-ID may have a quoted local part; it is looked up as it is.
+func TestCreateDraftReplyFindsAQuotedMessageID(t *testing.T) {
+	c, s := newGraph(t)
+	orig := seed(t, s, provider.MailboxInbox, "Quarterly plan", "the original", time.Now(), false)
+	const id = `<"a b"@example.com>`
+	s.mu.Lock()
+	s.find(orig.ID).msgID = id
+	s.mu.Unlock()
+	d, err := c.CreateDraft(context.Background(), provider.DraftInput{Raw: reply(t, id)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := s.msg(orig.ID).conv; d.ThreadID != want {
+		t.Errorf("reply thread = %q, want the original's %q", d.ThreadID, want)
+	}
+}
+
+// replyServer answers the reply path with patch and purge for the PATCH and the
+// permanentDelete, and counts createReply and permanentDelete calls.
+func replyServer(t *testing.T, patch, purge http.HandlerFunc) (c *graph.Client, creates, purges *atomic.Int32) {
+	t.Helper()
+	creates, purges = new(atomic.Int32), new(atomic.Int32)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet:
+			writeJSON(w, map[string]any{"value": []map[string]string{{"id": "AAMkOrig="}}})
+		case strings.HasSuffix(r.URL.Path, "/createReply"):
+			creates.Add(1)
+			writeJSON(w, map[string]string{"id": "AAMkReply="})
+		case r.Method == http.MethodPatch:
+			patch(w, r)
+		case strings.HasSuffix(r.URL.Path, "/permanentDelete"):
+			purges.Add(1)
+			purge(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	g := graphapi.New(nil)
+	g.BaseURL = srv.URL + "/v1.0"
+	return graph.New(g), creates, purges
+}
+
+// The caller's deadline may be what failed the PATCH, so the cleanup must not
+// depend on it.
+func TestCreateDraftReplyCleansUpAfterTheCallersDeadline(t *testing.T) {
+	release := make(chan struct{})
+	c, _, purges := replyServer(t,
+		func(http.ResponseWriter, *http.Request) { <-release },
+		func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	defer close(release)
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	_, err := c.CreateDraft(ctx, provider.DraftInput{Raw: reply(t, "<orig@example.com>")})
+	if !errors.Is(err, context.DeadlineExceeded) || purges.Load() != 1 {
+		t.Errorf("err = %v with %d deletes, want the deadline and one delete", err, purges.Load())
+	}
+}
+
+// Callers retry a rate limit by creating the draft again. That is safe only
+// when the unfinished reply draft is gone.
+func TestCreateDraftReplyIsNotRetriedWhileADraftIsLeftBehind(t *testing.T) {
+	throttled := func(w http.ResponseWriter, _ *http.Request) {
+		gerr(w, http.StatusTooManyRequests, "error_throttled.json", nil)
+	}
+	gone := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }
+	for _, tc := range []struct {
+		name      string
+		purge     http.HandlerFunc
+		retryable bool
+	}{{"deleted", gone, true}, {"left behind", throttled, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, creates, _ := replyServer(t, throttled, tc.purge)
+			_, err := c.CreateDraft(context.Background(), provider.DraftInput{Raw: reply(t, "<orig@example.com>")})
+			if err == nil || errors.Is(err, provider.ErrRateLimited) != tc.retryable || creates.Load() != 1 {
+				t.Errorf("err = %v after %d creates, want retryable=%v", err, creates.Load(), tc.retryable)
+			}
+		})
 	}
 }

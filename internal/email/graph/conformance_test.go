@@ -44,6 +44,12 @@ type stub struct {
 	// mutateSent, when set, rewrites a message as it is delivered, so a test can
 	// make the Sent copy differ from what was approved.
 	mutateSent func(*stubMsg)
+	// failPatch makes every PATCH of a message answer 500.
+	failPatch bool
+	// ignoreBodyPref serves an HTML body as HTML even when text is preferred.
+	ignoreBodyPref bool
+	// replyIn is the message parameter of the last createReply call.
+	replyIn *inMessage
 }
 
 type stubMsg struct {
@@ -60,8 +66,11 @@ type stubMsg struct {
 	modified time.Time
 	sent     time.Time
 	msgID    string
-	hasAtt   bool
-	htmlBody bool
+	// inReplyTo is set by createReply only, as Exchange does; it is served as an
+	// extended property when a GET expands it.
+	inReplyTo string
+	hasAtt    bool
+	htmlBody  bool
 }
 
 // folderIDs are the ids in testdata/synthetic/mailfolders.json.
@@ -175,9 +184,18 @@ func (s *stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			folder = folderIDs[n]
 		}
 		s.list(w, r, folder)
-	case len(segs) == 2 && segs[0] == "messages":
+	case r.Method == http.MethodGet && len(segs) == 2 && segs[0] == "messages":
 		if m := s.find(segs[1]); m != nil {
-			writeJSON(w, s.render(m, true))
+			v := s.render(m, true)
+			// Extended properties come back only when the request expands them.
+			if m.inReplyTo != "" && strings.Contains(r.URL.Query().Get("$expand"), "String 0x1042") {
+				v["singleValueExtendedProperties"] = []map[string]string{{"id": "String 0x1042", "value": m.inReplyTo}, {"id": "String 0x1039", "value": "<root@example.com> " + m.inReplyTo}}
+			}
+			// Exchange converts an HTML body when the request prefers text.
+			if b, ok := v["body"].(map[string]string); ok && !s.ignoreBodyPref && strings.Contains(r.Header.Get("Prefer"), `outlook.body-content-type="text"`) {
+				b["contentType"] = "text"
+			}
+			writeJSON(w, v)
 			return
 		}
 		gerr(w, http.StatusNotFound, "error_item_not_found.json", nil)
@@ -308,7 +326,13 @@ func (s *stub) list(w http.ResponseWriter, r *http.Request, folder string) {
 		rest := filter[i+len("conversationId eq '"):]
 		conv = rest[:strings.Index(rest, "'")]
 	}
+	imid := ""
+	if i := strings.Index(filter, "internetMessageId eq '"); i >= 0 {
+		rest := filter[i+len("internetMessageId eq '"):]
+		imid = rest[:strings.Index(rest, "'")]
+	}
 	unread := strings.Contains(filter, "isRead eq false")
+	sent := strings.Contains(filter, "isDraft eq false")
 	needle := ""
 	if search != "" {
 		needle = strings.ToLower(strings.ReplaceAll(strings.TrimSuffix(strings.TrimPrefix(search, `"`), `"`), `\"`, ""))
@@ -316,7 +340,8 @@ func (s *stub) list(w http.ResponseWriter, r *http.Request, folder string) {
 	var hits []*stubMsg
 	for _, m := range s.msgs {
 		switch {
-		case folder != "" && m.folder != folder, conv != "" && m.conv != conv, unread && !m.unread:
+		case folder != "" && m.folder != folder, conv != "" && m.conv != conv, unread && !m.unread,
+			imid != "" && s.render(m, false)["internetMessageId"] != imid, sent && m.isDraft:
 			continue
 		case needle != "" && !strings.Contains(strings.ToLower(m.subject+" "+m.body), needle):
 			continue
