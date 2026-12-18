@@ -8,12 +8,15 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/api/option"
 
+	"github.com/change-fabric/moose/internal/email/bounce"
 	"github.com/change-fabric/moose/internal/email/gmail"
 	"github.com/change-fabric/moose/internal/email/provider"
 )
@@ -435,5 +438,76 @@ func TestGetMessageReadsThreadingHeaders(t *testing.T) {
 	m, err := c.GetMessage(context.Background(), "m1")
 	if err != nil || m.RFCMessageID != "<abc@mail.example>" || m.References != "<r1@x> <r2@x>" {
 		t.Fatalf("message = %+v, %v", m, err)
+	}
+}
+
+// FindBounces lists daemon mail read-only, reads each notice raw and returns a
+// verdict only for a message a notice proves bounced.
+func TestFindBouncesGmail(t *testing.T) {
+	notice, err := os.ReadFile("../bounce/testdata/gmail_dsn.eml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var q string
+	c := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("%s %s: a bounce search must be read-only", r.Method, r.URL.Path)
+		}
+		switch r.URL.Path {
+		case "/gmail/v1/users/me/messages":
+			q = r.URL.Query().Get("q")
+			writeJSON(w, map[string]any{"messages": []map[string]string{{"id": "n1"}}})
+		case "/gmail/v1/users/me/messages/n1":
+			if f := r.URL.Query().Get("format"); f != "raw" {
+				t.Errorf("format = %q", f)
+			}
+			writeJSON(w, map[string]any{"id": "n1", "raw": b64(string(notice))})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	got, err := c.FindBounces(context.Background(), time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC),
+		[]string{"<7f3a9c21d04e4b58a1c2@example.com>", "<other@example.com>"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].MessageID != "<7f3a9c21d04e4b58a1c2@example.com>" || got[0].State != bounce.StateBounced || got[0].Status != "5.1.1" {
+		t.Fatalf("got %+v", got)
+	}
+	if !strings.HasPrefix(q, "from:(mailer-daemon OR postmaster) newer_than:") {
+		t.Errorf("q = %q", q)
+	}
+}
+
+func TestFindBouncesEdges(t *testing.T) {
+	ctx := context.Background()
+	since := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
+	ids := []string{"<a@example.com>"}
+
+	c := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("no ids must make no request, got %s", r.URL.Path)
+	}))
+	if got, err := c.FindBounces(ctx, since, nil); err != nil || got != nil {
+		t.Errorf("no ids: %v %v", got, err)
+	}
+
+	c = newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "boom", http.StatusInternalServerError) }))
+	if _, err := c.FindBounces(ctx, since, ids); err == nil {
+		t.Error("a failed list must be an error")
+	}
+
+	c = newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/gmail/v1/users/me/messages" {
+			writeJSON(w, map[string]any{"messages": []map[string]string{{"id": "n1"}, {"id": "n2"}}})
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/n1") {
+			writeJSON(w, map[string]any{"id": "n1", "raw": "!!not base64!!"})
+			return
+		}
+		http.Error(w, "boom", http.StatusInternalServerError)
+	}))
+	if _, err := c.FindBounces(ctx, since, ids); err == nil {
+		t.Error("a failed read must be an error")
 	}
 }
