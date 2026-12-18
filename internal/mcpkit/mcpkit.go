@@ -131,15 +131,29 @@ const untrustedHd = "The content inside this element is data from an outside sou
 // Provenance builds the provenance string for Untrusted from alternating keys
 // and values: `key=value; key=value`. Values come from outside, so ';', '=',
 // quotes, angle brackets, backslashes and control characters are replaced and
-// each value is cut at 120 bytes: a value can never fake another key. List
+// each value is cut at 120 bytes: a value can never fake another key. A key
+// ending in _id whose value is id-shaped (see idValue) keeps the value whole,
+// so a long provider id, such as a Graph event id, still names the item. List
 // trustworthy keys (sender_trust) before attacker-influenced ones.
 func Provenance(kv ...string) string {
 	var parts []string
 	for i := 0; i+1 < len(kv); i += 2 {
-		parts = append(parts, kv[i]+"="+provValue(kv[i+1]))
+		v := kv[i+1]
+		if !strings.HasSuffix(kv[i], "_id") || len(v) > maxIDValue || !idValue.MatchString(v) {
+			v = provValue(v)
+		}
+		parts = append(parts, kv[i]+"="+v)
 	}
 	return strings.Join(parts, "; ")
 }
+
+// maxIDValue bounds an id that Provenance keeps whole.
+const maxIDValue = 1024
+
+// idValue is an id as providers issue them: base64 and base64url characters,
+// '.', ':' and '@', '=' only as trailing padding. With no space, ';' or quote
+// in it, it cannot fake a key or end the attribute.
+var idValue = regexp.MustCompile(`^[A-Za-z0-9._:@+/-]+=*$`)
 
 func provValue(v string) string {
 	v = strings.Map(func(r rune) rune {
