@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -451,6 +453,31 @@ func (s *impl) AccountLogo(ctx context.Context, owner, id, logoID string) ([]byt
 		return nil, ErrNotFound
 	}
 	return row.PNG, nil
+}
+
+// LogoSHA256 is the hex SHA-256 of a's logo picture, empty when it has none or
+// the picture cannot be read. logo.Normalize redraws every upload the same way,
+// so the same file uploaded twice, or the served PNG uploaded again, has one
+// digest under two ids. A re-encoded or resized copy has another.
+func LogoSHA256(ctx context.Context, st Store, a Account) string {
+	if a.LogoID == "" {
+		return ""
+	}
+	png, err := st.AccountLogo(ctx, a.Owner, a.ID, a.LogoID)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(png)
+	return hex.EncodeToString(sum[:])
+}
+
+// SiblingLogoSHA256 is o's LogoSHA256 when self has a logo, the one case in
+// which o's picture is compared with self's, and empty without a read otherwise.
+func SiblingLogoSHA256(ctx context.Context, st Store, self, o Account) string {
+	if self.LogoID == "" {
+		return ""
+	}
+	return LogoSHA256(ctx, st, o)
 }
 
 func (s *impl) DisconnectAccount(ctx context.Context, owner, id string, now time.Time) error {

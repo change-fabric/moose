@@ -26,7 +26,7 @@ github.com/change-fabric/moose/internal/accounts/logo 97.2
 github.com/change-fabric/moose/internal/accounts/oauthwire 0.0
 github.com/change-fabric/moose/internal/accounts/palette 93.3
 github.com/change-fabric/moose/internal/accounts/scopes 94.8
-github.com/change-fabric/moose/internal/accounts/store 29.4
+github.com/change-fabric/moose/internal/accounts/store 30.5
 github.com/change-fabric/moose/internal/accounts/store/dynamo 86.2
 github.com/change-fabric/moose/internal/accounts/store/sqlite 81.9
 github.com/change-fabric/moose/internal/approvalevent 100.0

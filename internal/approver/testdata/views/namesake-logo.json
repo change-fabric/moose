@@ -1,0 +1,80 @@
+{
+  "version": 1,
+  "id": "apr_namesake",
+  "kind": "email-send",
+  "workspace": true,
+  "state": "pending",
+  "title": "Approve email",
+  "heading": "Approve this email",
+  "verb": "Approve \u0026 send",
+  "payload_sha256": "2b33af059adaa84c47a80015af8a8ff8ba004e982a9f41d847118ae42edfc8fc",
+  "expires_at": "2026-03-01T13:00:00Z",
+  "needs_from": true,
+  "requires_ack": true,
+  "from": {
+    "account_id": "acc_work",
+    "nickname": "Work",
+    "address": "alice@example.com",
+    "local": "alice",
+    "domain": "example.com",
+    "display_name": "Alice Doe",
+    "monogram": "W",
+    "color": "#4269b1",
+    "color_name": "Blue",
+    "pattern": "solid",
+    "logo": "logo1",
+    "tokens": {
+      "ink": "#ffffff",
+      "tint": "#e8edf6",
+      "tint_dark": "#1d232f",
+      "border": "#849ecc",
+      "ring": "#5175b7",
+      "overlay": "#000000"
+    },
+    "show_nick": true,
+    "eyebrow": "Sending from",
+    "region": "Sending account: Work, alice@example.com, colour Blue",
+    "confirm_label": "Send from Work (alice@example.com)"
+  },
+  "warnings": [
+    {
+      "nickname": "Namesake",
+      "address": "totally.different@elsewhere.example",
+      "reasons": [
+        "same display name"
+      ],
+      "shared_name": "Alice Doe",
+      "ours": [
+        {
+          "text": "alice@example.com"
+        }
+      ],
+      "theirs": [
+        {
+          "text": "totally.different@elsewhere.example"
+        }
+      ]
+    }
+  ],
+  "mail": {
+    "from": "alice@example.com",
+    "to": [
+      {
+        "address": "bob@elsewhere.example",
+        "flags": [
+          "new_recipient"
+        ]
+      }
+    ],
+    "subject": "Friday",
+    "body": "Hello Bob,\n\nSee you Friday.\n",
+    "flags": [
+      {
+        "flag": "new_recipient",
+        "address": "bob@elsewhere.example",
+        "text": "New recipient: bob@elsewhere.example"
+      }
+    ],
+    "rfc822_sha256": "2d9efb391d2a300ef740e9f5643d6c4f32260b6e3302076795e220b447b32e92"
+  }
+}
