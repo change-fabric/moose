@@ -89,3 +89,46 @@ First run against prod: claude.ai, the moose-email MCP, the Lambda, the tailnet,
 4. Search finds no copy of a message the account itself sent: Sent seems not to be searched.
 5. The first search, about 10 minutes after Bridge restarted, timed out (`reason: deadline`); the next one an hour later returned in time.
 6. `email_request_send` with `message` was plain text only, so an HTML send from Proton was not possible. Fixed: `message` takes an optional `html`, held to the same allow-list as `email_create_draft` and needing `body` as its text alternative; moose builds multipart/alternative bytes once and the owner approves exactly those, with the text-and-HTML check on the approval page. Not yet run against Bridge.
+
+### Finding status after the close-out run
+
+Nothing below is resolved. A finding resolves only when its prod check is verified; a fixing PR alone never does. Phase 1 (deploy #235 and the unscoped search check) parked at the owner phone approval for request a01f541a-59a0-445c-af33-fd820927772a, and Phases 2 and 3 were skipped behind it, so no prod check ran in this run.
+
+| Finding | Prod check | Status | Evidence | Gate |
+| --- | --- | --- | --- | --- |
+| 1. Reaper kills Bridge | Cold-Bridge restart, then connect | not-run | Mini runbook and installer in #236 (open); the Mini reaper keep-list has no Bridge entry yet | Phase 1 deploy window; owner edits the keep-list on the Mini |
+| 2. Empty search snippets | Unscoped `email_search` on Proton shows snippets | not-run | Fix #224 merged; no prod search ran | Phase 1 approval |
+| 3. HTML-only reads as `(no text body)` | `email_get_message` on an HTML-only Proton message | not-run | Fix #229 merged | Phase 1 approval |
+| 4. Sent copy not searched | Search a unique Sent subject | not-run | Fix #235 merged, not deployed | Phase 1 approval (deploy, about 0 add, 4 change, 0 destroy) |
+| 5. Cold-Bridge search timeout | Timed unscoped search under about 10 s | not-run | Fixes #231 and #235 merged, not deployed | Phase 1 approval |
+| 6. No HTML send from Proton | HTML send over Bridge | not-run | Fix #233 merged; Google-to-Proton HTML send passed on 2026-12-18 but the Proton INBOX copy was not confirmed | Phase 7 test-matrix run, parked behind the Phase 4 owner decision |
+
+### Per-PR status
+
+Status `not-run` means the PR is merged but its prod check did not run.
+
+| PR | Behavior | Check | Status | Evidence or gate |
+| --- | --- | --- | --- | --- |
+| #222 | Records the first prod Proton run | docs-check | verified | merged |
+| #215 | Connect picker calendar-only label | Connect page | not-run | Phase 2/3 gate |
+| #219 | Microsoft Sent copy found sooner | Microsoft send | not-run | Microsoft off in prod; owner decision |
+| #221 | Logo beside same-name accounts | Accounts page | not-run | Phase 2/3 gate |
+| #220 | Leave a message out of a batch | Approvals queue | not-run | Phase 7 gate |
+| #191 | Outlook replies keep thread | Microsoft | not-run | Microsoft off in prod |
+| #192 | Stable Outlook search id | Microsoft | not-run | Microsoft off in prod |
+| #193 | Outlook recipient search | Microsoft | not-run | Microsoft off in prod |
+| #223 | IMAP search covers All Mail | Unscoped search | not-run | Phase 1 approval |
+| #224 | Snippets on Proton and IMAP | Search hit snippet | not-run | Phase 1 approval |
+| #229 | Text under font-size:0 wrappers | Read HTML message | not-run | Phase 1 approval |
+| #231 | Newest-first search | Cold search | not-run | Phase 1 approval |
+| #233 | Proton HTML send | HTML send | not-run | Phase 7 gate |
+| #226 | Sent means accepted, not delivered | `email_send_status` | not-run | Phase 3 skipped |
+| #227 | `has_attachments` on Outlook hits | Microsoft | not-run | Microsoft off in prod |
+| #228 | Long provider ids whole | Provenance view | not-run | Phase 3 skipped |
+| #230 | Toast clear of decision bar | Approval page | not-run | Phase 3 skipped |
+| #232 | Lapsed enable closes once | Enable approval | not-run | Phase 3 skipped |
+| #234 | Graph coverage floor 90.8% | CI | verified | merged on green CI |
+| #235 | INBOX and Sent search, partial pages | Unscoped and Sent search | not-run | Phase 1 approval; deploy parked |
+| #225 | `/connect` serves accounts page | Signed-in `/connect` | not-run | Phase 2 skipped behind Phase 1 |
+| #236 | Mini Bridge launchd runbook | `install_test.sh`, docs-check | open | merge bar not met after 4 rounds |
+| #237 | Gmail bounces in `email_send_status` | Bounce tests | open | merge bar not met after 4 rounds |
