@@ -9,8 +9,8 @@ import (
 	"net"
 	"regexp"
 	"strconv"
-	"sync"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 

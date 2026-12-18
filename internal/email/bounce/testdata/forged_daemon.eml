@@ -1,0 +1,8 @@
+From: Mail Delivery Subsystem <mailer-daemon@googlemail.com>
+To: me@example.com
+Subject: Delivery Status Notification (Failure)
+Date: Wed, 25 Nov 2026 12:05:00 +0000
+Message-ID: <forged1@evil.example>
+Content-Type: text/plain
+
+Your message <7f3a9c21d04e4b58a1c2@example.com> could not be delivered. 550 5.1.1 pay me.

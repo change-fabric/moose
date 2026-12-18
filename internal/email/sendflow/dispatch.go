@@ -54,6 +54,12 @@ type ItemStatus struct {
 	SourceDraftID       string `json:"source_draft_id,omitempty"`
 	// DryRun is true for would_send: email.send.live is off, so nothing left moose.
 	DryRun bool `json:"dry_run,omitempty"`
+	// Delivery is "bounced" when a delivery-failure notice for this message was
+	// found (BounceStatus and BounceDiagnostic say what it reported). Empty means
+	// none was found, which is not proof of delivery.
+	Delivery         string `json:"delivery,omitempty"`
+	BounceStatus     string `json:"bounce_status,omitempty"`
+	BounceDiagnostic string `json:"bounce_diagnostic,omitempty"`
 	// SentID is the id of the correlated Sent Items copy on a native draft-send.
 	SentID string `json:"sent_id,omitempty"`
 	// ReconcileAttempts counts looks for the Sent copy of a submitted or
@@ -169,7 +175,7 @@ func (s *Service) fromLedger(ctx context.Context, ap store.Approval, a store.Acc
 				s.logf("recover post-send", "request", ap.ID, "err", err.Error())
 			}
 		}
-		return s.fromRow(ap, a, row), nil
+		return s.withBounce(ctx, a, row, s.fromRow(ap, a, row)), nil
 	case row.State == store.SendStaging:
 		return s.stagingRow(ctx, ap, a, row)
 	case row.State == store.SendDispatching:

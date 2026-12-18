@@ -1,0 +1,56 @@
+package sendflow
+
+import (
+	"context"
+	"time"
+
+	"github.com/change-fabric/moose/internal/accounts/store"
+	"github.com/change-fabric/moose/internal/email/bounce"
+)
+
+// bounceWindow is how long after a send a status read looks for a
+// delivery-failure notice. Later reads keep the plain sent answer.
+const bounceWindow = 7 * 24 * time.Hour
+
+// withBounce adds a bounce verdict to the answer for a sent row. It asks the
+// provider, when it can look, for a delivery-failure notice naming the sent
+// message's RFC Message-ID, read from the Sent copy by its provider id. The
+// lookup is best effort and read-only: any failure leaves the answer as it
+// was ("accepted, not delivered"), and nothing is stored.
+func (s *Service) withBounce(ctx context.Context, a store.Account, row store.SendRow, out StatusOut) StatusOut {
+	if row.State != store.SendSent || row.ProviderMessageID == "" {
+		return out
+	}
+	since := row.SentAt
+	if since.IsZero() {
+		since = row.Created
+	}
+	if since.IsZero() || s.now().Sub(since) > bounceWindow {
+		return out
+	}
+	p, err := s.Providers.Provider(ctx, a)
+	if err != nil {
+		return out
+	}
+	f, ok := p.(bounce.Finder)
+	if !ok {
+		return out
+	}
+	m, err := p.GetMessage(ctx, row.ProviderMessageID)
+	if err != nil || m.RFCMessageID == "" {
+		return out
+	}
+	found, err := f.FindBounces(ctx, since, []string{m.RFCMessageID})
+	if err != nil {
+		s.logf("find bounces", "request", row.RequestID, "err", err.Error())
+		return out
+	}
+	for _, o := range found {
+		if o.State == bounce.StateBounced {
+			out.Delivery, out.BounceStatus, out.BounceDiagnostic = "bounced", o.Status, o.Diagnostic
+			out.Note = "The provider accepted the message, but a delivery-failure notice says it bounced for " + o.Recipient + " (" + o.Status + ")."
+			break
+		}
+	}
+	return out
+}
