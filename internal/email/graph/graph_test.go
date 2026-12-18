@@ -296,6 +296,32 @@ func TestSearchToExactLooksPastLookAlikes(t *testing.T) {
 	}
 }
 
+// Issue #141 on the ToExact path: every page searchPage reads goes through
+// translateExchangeIds, so a hit found behind a page of look-alikes carries the
+// same ImmutableId as GetMessage and filter search.
+func TestSearchToExactReturnsImmutableIDsOnEveryPage(t *testing.T) {
+	c, s := newGraph(t)
+	seedSent(t, s, "jimbob@example.com", provider.MaxFetch+1, 0)
+	want := s.SeedMessage(t, providertest.SeedMessage{Mailbox: provider.MailboxSent, From: provider.Address{Email: "me@example.com"},
+		To: []provider.Address{{Email: "bob@example.com"}}, Subject: "hello", Body: "x", Date: time.Now().Add(-time.Hour)})
+	res, err := c.Search(context.Background(), provider.Query{Mailbox: provider.MailboxSent, To: "bob@example.com", ToExact: true, Limit: 1})
+	if err != nil || len(res.Messages) != 1 || res.Messages[0].ID != want.ID {
+		t.Fatalf("exact recipient search = %+v, %v; want the immutable id %s", res.Messages, err, want.ID)
+	}
+	pages, translates := 0, 0
+	for _, r := range s.Requests() {
+		switch {
+		case strings.Contains(r, "%24search="):
+			pages++
+		case strings.HasPrefix(r, "POST /v1.0/me/translateExchangeIds"):
+			translates++
+		}
+	}
+	if pages < 2 || translates != pages {
+		t.Errorf("read %d $search pages and made %d translate calls, want one per page over at least 2 pages", pages, translates)
+	}
+}
+
 // The search for an exact recipient is bounded. Giving up leaves a NextCursor,
 // so the caller can tell "not settled" from "never written to".
 func TestSearchToExactGivesUpWithACursor(t *testing.T) {
