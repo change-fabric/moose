@@ -543,3 +543,32 @@ func TestFindBouncesBouncedSupersedesDelayed(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 }
+
+// A matching notice on a later page of daemon mail is still found.
+func TestFindBouncesFollowsPages(t *testing.T) {
+	failed, err := os.ReadFile("../bounce/testdata/gmail_dsn.eml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/gmail/v1/users/me/messages":
+			if r.URL.Query().Get("pageToken") == "p2" {
+				writeJSON(w, map[string]any{"messages": []map[string]string{{"id": "n2"}}})
+				return
+			}
+			writeJSON(w, map[string]any{"messages": []map[string]string{{"id": "n1"}}, "nextPageToken": "p2"})
+		case "/gmail/v1/users/me/messages/n1":
+			writeJSON(w, map[string]any{"id": "n1", "raw": b64("Subject: unrelated\r\n\r\nhi")})
+		case "/gmail/v1/users/me/messages/n2":
+			writeJSON(w, map[string]any{"id": "n2", "raw": b64(string(failed))})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	got, err := c.FindBounces(context.Background(), time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC),
+		[]string{"<7f3a9c21d04e4b58a1c2@example.com>"})
+	if err != nil || len(got) != 1 || got[0].State != bounce.StateBounced {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+}

@@ -10,6 +10,8 @@ import (
 
 const (
 	maxBounceNotices = 50
+	// maxBouncePages caps how many pages of notices one lookup follows.
+	maxBouncePages = 6
 	day              = 24 * time.Hour
 )
 
@@ -34,33 +36,50 @@ func (c *Client) FindBounces(ctx context.Context, since time.Time, messageIDs []
 	if len(messageIDs) == 0 {
 		return nil, nil
 	}
-	res, err := c.svc.Users.Messages.List(userMe).Q(bounceQuery(since, time.Now())).
-		MaxResults(maxBounceNotices).Context(ctx).Do()
-	if err != nil {
-		return nil, mapErr(err)
-	}
 	best := map[string]bounce.Outcome{}
 	var order []string
-	for _, ref := range res.Messages {
-		m, err := c.svc.Users.Messages.Get(userMe, ref.Id).Format("raw").Context(ctx).Do()
+	q := bounceQuery(since, time.Now())
+	token := ""
+	for page := 0; page < maxBouncePages; page++ {
+		call := c.svc.Users.Messages.List(userMe).Q(q).MaxResults(maxBounceNotices).Context(ctx)
+		if token != "" {
+			call = call.PageToken(token)
+		}
+		res, err := call.Do()
 		if err != nil {
 			return nil, mapErr(err)
 		}
-		raw, err := decode(m.Raw)
-		if err != nil {
-			continue
-		}
-		for _, id := range messageIDs {
-			if best[id].State == bounce.StateBounced {
+		for _, ref := range res.Messages {
+			m, err := c.svc.Users.Messages.Get(userMe, ref.Id).Format("raw").Context(ctx).Do()
+			if err != nil {
+				return nil, mapErr(err)
+			}
+			raw, err := decode(m.Raw)
+			if err != nil {
 				continue
 			}
-			// A permanent failure supersedes a delay notice for the same id.
-			if o := bounce.Evaluate(raw, id, since); o.State != bounce.StateNone {
-				if _, seen := best[id]; !seen {
-					order = append(order, id)
+			for _, id := range messageIDs {
+				if best[id].State == bounce.StateBounced {
+					continue
 				}
-				best[id] = o
+				// A permanent failure supersedes a delay notice for the same id.
+				if o := bounce.Evaluate(raw, id, since); o.State != bounce.StateNone {
+					if _, seen := best[id]; !seen {
+						order = append(order, id)
+					}
+					best[id] = o
+				}
 			}
+		}
+		done := true
+		for _, id := range messageIDs {
+			if best[id].State != bounce.StateBounced {
+				done = false
+			}
+		}
+		token = res.NextPageToken
+		if done || token == "" {
+			break
 		}
 	}
 	var out []bounce.Outcome
