@@ -72,6 +72,8 @@ const spaStates = [
   { name: 'approvals, bulk review sheet open', open: async (page) => { await approvalsOpen(page); await page.getByRole('button', { name: 'Select', exact: true }).click(); await page.getByRole('checkbox', { name: /Friday lunch/ }).check(); await page.getByRole('checkbox', { name: /Press kit/ }).check(); await page.getByRole('button', { name: /Review 2 selected/ }).click(); await page.getByRole('dialog', { name: /Review 2 selected/ }).getByText('Content shown in full').first().waitFor(); } },
   { name: 'approvals, history', open: async (page) => { await approvalsOpen(page, '/approve/queue/history'); await page.getByRole('status').filter({ hasText: /Search covers all/ }).waitFor(); } },
   { name: 'approvals, history entry open', open: async (page) => { await approvalsOpen(page, '/approve/queue/history'); await page.getByRole('status').filter({ hasText: /Search covers all/ }).waitFor(); await row(page, /Budget approval/).click(); await page.getByRole('region', { name: 'Request detail' }).waitFor(); } },
+  // Last: the batch it creates stays pending for the states after it.
+  { name: 'approvals, batch open with a message left out', open: async (page) => { await page.request.post(spa + '/__fixture/batch', { data: { key: 'axe-batch', subjects: ['Batch first', 'Batch second'] } }); await approvalsOpen(page); await row(page, /2 emails/).click(); await page.getByRole('checkbox', { name: 'Include this message' }).nth(1).uncheck(); await page.getByRole('status').filter({ hasText: '1 of 2 messages will be sent.' }).waitFor(); } },
 ];
 
 async function runSpa() {

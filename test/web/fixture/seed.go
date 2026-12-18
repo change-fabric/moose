@@ -216,6 +216,27 @@ func (s *stack) createMail(m mailSpec) (api.CreateResponse, error) {
 	return r, err
 }
 
+// createBatch drafts one message per subject from the account and asks to send
+// them as one batch. It returns the batch and its messages, in order.
+func (s *stack) createBatch(from who, key string, subjects []string) (api.CreateResponse, []api.CreateResponse, error) {
+	p := api.BatchPayload{Owner: owner, AccountID: from.ID, FromAddress: from.Addr}
+	var items []api.CreateResponse
+	for i, sub := range subjects {
+		r, err := s.createMail(mailSpec{Key: fmt.Sprintf("%s-%d", key, i+1), From: from, Subject: sub, Body: "Body of " + sub + ".\n"})
+		if err != nil {
+			return api.CreateResponse{}, nil, err
+		}
+		items = append(items, r)
+		p.Items = append(p.Items, api.BatchItem{RequestID: r.RequestID, PayloadSHA256: r.PayloadSHA256})
+	}
+	on := true
+	payload, _ := json.Marshal(p)
+	preview, _ := json.Marshal(api.Preview{AccountID: from.ID, Nickname: from.Nick, FromAddress: from.Addr, DisplayName: from.Display, Color: from.Color, Pattern: from.Pattern,
+		Logo: s.logoOf(from.ID), AccountStatus: "ok", SendEnabled: &on, HourlyCap: 10})
+	b, _, err := s.client.Create(context.Background(), api.CreateBody{IdempotencyKey: "fx-" + key, Kind: api.KindEmailSendBatch, Payload: payload, Preview: preview})
+	return b, items, err
+}
+
 func (s *stack) createEnable(from who, key string) (api.CreateResponse, error) {
 	payload, _ := json.Marshal(api.SendEnablePayload{Owner: owner, AccountID: from.ID, FromAddress: from.Addr})
 	preview, _ := json.Marshal(api.Preview{Action: "Enable sending", AccountID: from.ID, Nickname: from.Nick, FromAddress: from.Addr, DisplayName: from.Display, Color: from.Color, Pattern: from.Pattern, Logo: s.logoOf(from.ID)})

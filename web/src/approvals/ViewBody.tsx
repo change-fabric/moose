@@ -243,12 +243,19 @@ export interface AckProps {
   onChange: (on: boolean) => void;
 }
 
+// The owner's choice of which messages of a pending batch to send.
+export interface LeaveOutProps {
+  left: ReadonlySet<string>;
+  onChange: (id: string, include: boolean) => void;
+}
+
 interface Props {
   view: ApprovalView;
   // Reports the digest of the view this instance rendered. Bulk review sends
   // exactly what was reported.
   onRendered?: (id: string, sha: string) => void;
   ack?: AckProps;
+  leave?: LeaveOutProps;
   headingLevel?: 2 | 3;
   /** A History record: read-only, so the heading names the request instead of asking for approval. */
   record?: boolean;
@@ -268,9 +275,12 @@ export function recordHeading(title: string): string {
   return m ? `${(m[1] ?? "").toUpperCase()}${m[2] ?? ""} request` : `${title} request`;
 }
 
-export function ViewBody({ view, onRendered, ack, headingLevel = 2, record, trust, applied }: Props) {
+export function ViewBody({ view, onRendered, ack, leave, headingLevel = 2, record, trust, applied }: Props) {
   const H = `h${headingLevel}` as "h2" | "h3";
   const ackId = useId();
+  const itemId = useId();
+  const count = view.items?.length ?? 0;
+  const kept = count - (view.items ?? []).filter((it) => leave?.left.has(it.id)).length;
   const from = view.from;
   const paint = paintOf(view);
   useEffect(() => {
@@ -323,11 +333,25 @@ export function ViewBody({ view, onRendered, ack, headingLevel = 2, record, trus
           </ul>
         </section>
       )}
+      {leave && count > 0 && (
+        <>
+          <p className="hint">Untick a message to leave it out. Each message is sent on its own, within the account's hourly limit.</p>
+          <p className="hint" role="status">
+            {kept} of {count} messages will be sent.
+          </p>
+        </>
+      )}
       {view.items?.map((it, i) => (
-        <div key={it.id} className="batch-item">
-          <h3>
-            Message {i + 1} of {view.items?.length}
+        <div key={it.id} className="batch-item" role="group" aria-labelledby={`${itemId}-${i}`}>
+          <h3 id={`${itemId}-${i}`}>
+            Message {i + 1} of {count}
           </h3>
+          {leave && (
+            <label className="check">
+              <input type="checkbox" checked={!leave.left.has(it.id)} onChange={(e) => leave.onChange(it.id, e.target.checked)} />
+              <span>Include this message</span>
+            </label>
+          )}
           <MailBody mail={it.mail} record={record} trust={trust} label={`Message ${i + 1}`} />
         </div>
       ))}
