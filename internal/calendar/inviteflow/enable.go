@@ -132,6 +132,10 @@ func (s *Service) ApplyEnable(ctx context.Context, a store.Account) (store.Accou
 		switch ap.Status {
 		case store.ApprovalPending:
 			st, err := s.Approver.Status(ctx, ap.ID)
+			if api.Lapsed(err) {
+				s.lapseEnable(ctx, ap)
+				continue
+			}
 			if err != nil {
 				return a, false, errf(CodeApprover, "the approval service could not be reached; nothing was changed")
 			}
@@ -162,11 +166,25 @@ func (s *Service) ApplyEnable(ctx context.Context, a store.Account) (store.Accou
 	return a, false, nil
 }
 
+// lapseEnable closes an enable request that can no longer apply, so later
+// looks skip it instead of failing on it each time.
+func (s *Service) lapseEnable(ctx context.Context, ap store.Approval) {
+	if _, err := s.Store.TransitionApproval(ctx, ap.ID, []string{store.ApprovalPending, store.ApprovalApproved}, store.ApprovalExpired, true); err != nil && !errors.Is(err, store.ErrInvalidTransition) {
+		s.logf("close lapsed enable", "request", ap.ID, "err", err.Error())
+	}
+}
+
 func (s *Service) finishEnable(ctx context.Context, ap store.Approval, a store.Account) (store.Account, bool, error) {
 	if _, err := s.Approver.Consume(ctx, ap.ID, ap.ID); err != nil {
 		if errors.Is(err, api.ErrAlreadyConsumed) {
 			_, _ = s.Store.TransitionApproval(ctx, ap.ID, []string{store.ApprovalApproved}, store.ApprovalDenied, false)
 			e := errf(CodeReceipt, "the approval was already consumed by another claimant; invites stay off")
+			e.Request = ap.ID
+			return a, false, e
+		}
+		if api.Lapsed(err) {
+			s.lapseEnable(ctx, ap)
+			e := errf(CodeReceipt, "the approval lapsed before it was applied; invites stay off, request the enable again")
 			e.Request = ap.ID
 			return a, false, e
 		}

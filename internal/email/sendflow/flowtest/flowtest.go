@@ -261,6 +261,14 @@ func (a *Approver) Deny(id string) {
 	a.must(id).status = "denied"
 }
 
+// Forget drops id, as the approver does once a request's record lapses: Status
+// and Consume then answer 404 not_found.
+func (a *Approver) Forget(id string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	delete(a.reqs, id)
+}
+
 // Tamper replaces the receipt returned for id, to test receipt substitution.
 func (a *Approver) Tamper(id string, rc receipt.Receipt) {
 	a.mu.Lock()

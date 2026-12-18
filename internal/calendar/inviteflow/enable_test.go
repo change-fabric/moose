@@ -89,6 +89,28 @@ func TestEnableReceiptForAnotherKindOrAccountIsRejected(t *testing.T) {
 	}
 }
 
+// Issue #143: an enable request the approver no longer holds (404) is closed
+// on the first look, not failed on again. A lapsed receipt is closed by the
+// approval sweep, which knows which request it belongs to.
+func TestAForgottenEnableIsClosedOnce(t *testing.T) {
+	r := newRig(t, true)
+	a := r.disabledAccount()
+	gone, err := r.svc.RequestEnable(ctx, a, a.Address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.ap.Forget(gone.RequestID)
+	if _, applied, err := r.svc.ApplyEnable(ctx, a); applied || err != nil {
+		t.Fatalf("forgotten request: applied=%v err=%v, want a quiet skip", applied, err)
+	}
+	if ap, _ := r.st.GetApproval(ctx, gone.RequestID); ap.Status != store.ApprovalExpired {
+		t.Errorf("forgotten request: status %s, want expired", ap.Status)
+	}
+	if r.account().InviteEnabled {
+		t.Error("a lapsed enable turned invites on")
+	}
+}
+
 func TestEnableRequestRefusals(t *testing.T) {
 	r := newRig(t, true)
 	a := r.disabledAccount()
