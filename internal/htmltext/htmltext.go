@@ -50,11 +50,17 @@ type writer struct {
 	depthPre int
 	// showHidden keeps elements that hidden() would drop.
 	showHidden bool
+	// zeroFont is set inside an element styled font-size:0 until a
+	// descendant sets a size again; text there is not shown.
+	zeroFont bool
 }
 
 func (w *writer) String() string { return strings.TrimSpace(w.b.String()) }
 
 func (w *writer) text(s string) {
+	if w.zeroFont && !w.showHidden {
+		return // zero-size text, link targets and alt text alike
+	}
 	if w.depthPre > 0 {
 		w.b.WriteString(s)
 		w.breaks = 0
@@ -108,6 +114,13 @@ func (w *writer) walk(n *html.Node) {
 	case html.ElementNode:
 		if skipped[n.DataAtom] || (!w.showHidden && hidden(n)) {
 			return
+		}
+		// font-size:0 hides an element's own text, but mail templates set it
+		// on column wrappers and size each child again, so it holds only
+		// until a descendant sets a size.
+		if zero, set := fontSize(n); set {
+			defer func(was bool) { w.zeroFont = was }(w.zeroFont)
+			w.zeroFont = zero
 		}
 		switch n.DataAtom {
 		case atom.Br:
@@ -171,7 +184,38 @@ func hidden(n *html.Node) bool {
 	return hiddenStyle.MatchString(style)
 }
 
-var hiddenStyle = regexp.MustCompile(`(^|;)(display:none|visibility:hidden|opacity:0(\.0+)?|max-height:0(px)?|font-size:0(px|pt|em|rem|%)?)(;|!|$)`)
+var hiddenStyle = regexp.MustCompile(`(^|;)(display:none|visibility:hidden|opacity:0(\.0+)?|max-height:0(px)?)(;|!|$)`)
+
+// fontSizeStyle finds each font-size in a style attribute and its
+// !important flag.
+var fontSizeStyle = regexp.MustCompile(`(?:^|;)font-size:([^;!]*)(!important)?`)
+
+// fontSize reports whether n's style sets an absolute font size, and
+// whether that size is zero. A relative size (em, %, inherit and the like)
+// scales the parent's, so it is not a size of its own: zero stays zero.
+func fontSize(n *html.Node) (zero, set bool) {
+	style := strings.ToLower(strings.Join(strings.Fields(attr(n, "style")), ""))
+	m := fontSizeStyle.FindAllStringSubmatch(style, -1)
+	if len(m) == 0 {
+		return false, false
+	}
+	// The last declaration wins, unless an earlier one is !important.
+	v := m[len(m)-1][1]
+	for _, d := range m {
+		if d[2] != "" {
+			v = d[1]
+		}
+	}
+	num := strings.TrimLeft(v, "0123456789.+-")
+	if strings.Trim(v[:len(v)-len(num)], "0.+-") == "" && num != v {
+		return true, true // 0, 0px, 0.0em, 0%
+	}
+	switch num {
+	case "em", "%", "ex", "ch", "inherit", "unset", "revert", "revert-layer", "smaller", "larger", "":
+		return false, false
+	}
+	return false, true
+}
 
 // invisible reports zero-width and byte-order characters: they carry no
 // reading value and are a way to hide or split words.

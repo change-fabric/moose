@@ -74,3 +74,40 @@ func TestConvertShowingHiddenKeepsHiddenElements(t *testing.T) {
 		t.Errorf("ConvertShowingHidden = %q", got)
 	}
 }
+
+// TestZeroFontWrapperKeepsResizedChildren covers responsive mail templates
+// (MJML and others) that set font-size:0 on a column wrapper to close
+// inline-block gaps and give each child its own size again.
+func TestZeroFontWrapperKeepsResizedChildren(t *testing.T) {
+	in := `<div style="font-size:0px;text-align:left;">` +
+		`<div class="col" style="font-size:13px;display:inline-block;"><table><tr><td>` +
+		`<div style="font-family:Arial;font-size:16px;">Your Morning Brief</div></td></tr></table></div>` +
+		`<span>gap secret</span></div>`
+	got := htmltext.Convert(in)
+	if !strings.Contains(got, "Your Morning Brief") {
+		t.Fatalf("resized child lost: %q", got)
+	}
+	if strings.Contains(got, "gap secret") {
+		t.Fatalf("zero-size text survived: %q", got)
+	}
+	if got := htmltext.Convert(`<p style="font-size:0">a<b style="font-size:0px">b</b></p><p>c</p>`); got != "c" {
+		t.Fatalf("zero-size text survived: %q", got)
+	}
+	for _, rel := range []string{"100%", "1.5em", "inherit", "larger"} {
+		in := `<div style="font-size:0"><span style="font-size:` + rel + `">secret</span></div><p>c</p>`
+		if got := htmltext.Convert(in); got != "c" {
+			t.Errorf("relative size %s under zero: %q", rel, got)
+		}
+	}
+	for _, st := range []string{"font-size:0!important;font-size:14px", "font-size:0px !important; font-size:14px"} {
+		if got := htmltext.Convert(`<div style="` + st + `">secret</div><p>c</p>`); got != "c" {
+			t.Errorf("important zero %q: %q", st, got)
+		}
+	}
+	if got := htmltext.Convert(`<a style="font-size:0" href="https://x.test/h">hidden</a><p>c</p>`); got != "c" {
+		t.Errorf("zero-size link target survived: %q", got)
+	}
+	if got := htmltext.ConvertShowingHidden(`<p style="font-size:0">tiny</p>`); got != "tiny" {
+		t.Fatalf("ConvertShowingHidden = %q", got)
+	}
+}
