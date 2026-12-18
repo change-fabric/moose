@@ -111,6 +111,31 @@ func TestAForgottenEnableIsClosedOnce(t *testing.T) {
 	}
 }
 
+// A locally approved enable whose approver record is gone at consume time is
+// closed with a receipt error, not retried on every look.
+func TestAnApprovedEnableLapsingBeforeConsumeIsClosed(t *testing.T) {
+	r := newRig(t, true)
+	a := r.disabledAccount()
+	res, err := r.svc.RequestEnable(ctx, a, a.Address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.ap.Approve(res.RequestID)
+	if _, err := r.st.TransitionApproval(ctx, res.RequestID, []string{store.ApprovalPending}, store.ApprovalApproved, false); err != nil {
+		t.Fatal(err)
+	}
+	r.ap.Forget(res.RequestID)
+	if _, applied, err := r.svc.ApplyEnable(ctx, a); applied || err == nil {
+		t.Fatalf("lapsed consume: applied=%v err=%v, want an error", applied, err)
+	}
+	if ap, _ := r.st.GetApproval(ctx, res.RequestID); ap.Status != store.ApprovalExpired {
+		t.Errorf("status %s, want expired", ap.Status)
+	}
+	if r.account().InviteEnabled {
+		t.Error("a lapsed enable turned invites on")
+	}
+}
+
 func TestEnableRequestRefusals(t *testing.T) {
 	r := newRig(t, true)
 	a := r.disabledAccount()
