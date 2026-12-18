@@ -529,7 +529,7 @@ export function Approvals() {
       </footer>
 
       <div className="toast" role="status" aria-live="polite">
-        {notice && <><CheckIcon /> {notice}</>}
+        {notice && <span className="toast-msg"><CheckIcon /> {notice}</span>}
       </div>
 
       {filterOpen && (
