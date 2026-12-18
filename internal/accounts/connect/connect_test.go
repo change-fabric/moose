@@ -198,6 +198,26 @@ func (r *rig) login(who string) {
 	r.client.Jar.SetCookies(u, []*http.Cookie{{Name: connect.SessionCookie, Value: v, Path: "/"}})
 }
 
+// The Google-era address and /connect/ redirect permanently to /connect,
+// keeping the query so ?connected= still reaches the page.
+func TestLegacyPathsRedirectToPage(t *testing.T) {
+	r := newRig(t)
+	for _, tc := range []struct{ path, want string }{
+		{connect.LegacyPagePath, connect.PagePath},
+		{connect.LegacyPagePath + "?connected=a%40x.example", connect.PagePath + "?connected=a%40x.example"},
+		{connect.Prefix, connect.PagePath},
+	} {
+		res, err := r.client.Get(r.app.URL + tc.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusMovedPermanently || res.Header.Get("Location") != tc.want {
+			t.Errorf("GET %s = %d %q, want 301 %q", tc.path, res.StatusCode, res.Header.Get("Location"), tc.want)
+		}
+	}
+}
+
 func (r *rig) logout() {
 	u, _ := url.Parse(r.app.URL)
 	r.client.Jar.SetCookies(u, []*http.Cookie{{Name: connect.SessionCookie, Value: "", Path: "/", MaxAge: -1}})
