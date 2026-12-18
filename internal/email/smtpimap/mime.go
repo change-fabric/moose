@@ -51,7 +51,8 @@ func parseAddresses(h mail.Header, key string) []provider.Address {
 
 // bodies returns the first text/plain and text/html parts of raw that are not
 // attachments, decoded to UTF-8. raw may be a truncated prefix of a message.
-// A message with HTML and no text/plain part gets its text from the HTML.
+// A message with HTML and no text/plain part, or a blank one, gets its text
+// from the HTML.
 func bodies(raw []byte) (text, html string) {
 	e, err := message.Read(bytes.NewReader(raw))
 	if e == nil || (err != nil && !message.IsUnknownCharset(err) && !message.IsUnknownEncoding(err)) {
@@ -89,7 +90,7 @@ func bodies(raw []byte) (text, html string) {
 		}
 	}
 	walk(e)
-	if text == "" && html != "" {
+	if strings.TrimSpace(text) == "" && html != "" {
 		text = htmlToText(html)
 	}
 	return text, html

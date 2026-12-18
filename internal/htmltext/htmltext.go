@@ -50,6 +50,9 @@ type writer struct {
 	depthPre int
 	// showHidden keeps elements that hidden() would drop.
 	showHidden bool
+	// zeroFont is set inside an element styled font-size:0 until a
+	// descendant sets a size again; text there is not shown.
+	zeroFont bool
 }
 
 func (w *writer) String() string { return strings.TrimSpace(w.b.String()) }
@@ -103,11 +106,20 @@ var blocks = map[atom.Atom]bool{
 func (w *writer) walk(n *html.Node) {
 	switch n.Type {
 	case html.TextNode:
-		w.text(n.Data)
+		if !w.zeroFont || w.showHidden {
+			w.text(n.Data)
+		}
 		return
 	case html.ElementNode:
 		if skipped[n.DataAtom] || (!w.showHidden && hidden(n)) {
 			return
+		}
+		// font-size:0 hides an element's own text, but mail templates set it
+		// on column wrappers and size each child again, so it holds only
+		// until a descendant sets a size.
+		if zero, set := fontSize(n); set {
+			defer func(was bool) { w.zeroFont = was }(w.zeroFont)
+			w.zeroFont = zero
 		}
 		switch n.DataAtom {
 		case atom.Br:
@@ -171,7 +183,22 @@ func hidden(n *html.Node) bool {
 	return hiddenStyle.MatchString(style)
 }
 
-var hiddenStyle = regexp.MustCompile(`(^|;)(display:none|visibility:hidden|opacity:0(\.0+)?|max-height:0(px)?|font-size:0(px|pt|em|rem|%)?)(;|!|$)`)
+var hiddenStyle = regexp.MustCompile(`(^|;)(display:none|visibility:hidden|opacity:0(\.0+)?|max-height:0(px)?)(;|!|$)`)
+
+// fontSizeStyle finds the last font-size in a style attribute.
+var fontSizeStyle = regexp.MustCompile(`(?:^|;)font-size:([^;!]*)`)
+
+// fontSize reports whether n's style sets a font size, and whether that size
+// is zero.
+func fontSize(n *html.Node) (zero, set bool) {
+	style := strings.ToLower(strings.Join(strings.Fields(attr(n, "style")), ""))
+	m := fontSizeStyle.FindAllStringSubmatch(style, -1)
+	if len(m) == 0 {
+		return false, false
+	}
+	v := strings.TrimLeft(m[len(m)-1][1], "0.")
+	return v == "" || v == "px" || v == "pt" || v == "em" || v == "rem" || v == "%", true
+}
 
 // invisible reports zero-width and byte-order characters: they carry no
 // reading value and are a way to hide or split words.
