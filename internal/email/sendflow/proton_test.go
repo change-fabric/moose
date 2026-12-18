@@ -216,7 +216,7 @@ func TestRequestSendNoDraftBuildsAndSealsSnapshot(t *testing.T) {
 	}
 	head, rest, _ := bytes.Cut(raw, []byte("\r\n"))
 	domain := r.acct.Address[strings.LastIndex(r.acct.Address, "@")+1:]
-	if !regexp.MustCompile(`^Message-ID: <[0-9a-f]{32}@`+regexp.QuoteMeta(domain)+`>$`).Match(head) || !bytes.Equal(rest, want) {
+	if !regexp.MustCompile(`^Message-ID: <[0-9a-f]{32}@` + regexp.QuoteMeta(domain) + `>$`).Match(head) || !bytes.Equal(rest, want) {
 		t.Fatalf("snapshot is not a Message-ID line plus the mailmsg.Build bytes:\n%s", raw)
 	}
 	if ap.DraftID != "" || ap.RFC822SHA256 != sha(raw) || ap.Kind != store.KindEmailSend {
