@@ -115,7 +115,7 @@ variable "api_throttle_burst" {
 }
 
 variable "microsoft_client_id" {
-  description = "Application (client) id of the Microsoft Entra app registration. Not a secret. Empty until the app is registered; it is passed to moose-email as MOOSE_MICROSOFT_CLIENT_ID."
+  description = "Application (client) id of the Microsoft Entra app registration. Not a secret. Empty until the app is registered; it is passed to moose-email and moose-calendar as MOOSE_MICROSOFT_CLIENT_ID."
   type        = string
   default     = ""
 
@@ -137,7 +137,7 @@ variable "microsoft_client_secret_expires_on" {
 }
 
 variable "microsoft_enabled" {
-  description = "Mirror of email.microsoft.enabled in the bundled moose-email.yaml. True schedules moose-email's staged-send sweep every 15 minutes and adds its alarm. False (the default) adds nothing."
+  description = "Turns Microsoft on for this tenant: sets MOOSE_EMAIL_MICROSOFT_ENABLED on the email and calendar functions, which overrides email.microsoft.enabled in the bundled yaml. True needs microsoft_client_id and a stored client secret, or neither function starts. It also schedules moose-email's staged-send sweep every 15 minutes and adds its alarms. False (the default) keeps Microsoft off and schedules nothing."
   type        = bool
   default     = false
 }
