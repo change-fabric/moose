@@ -409,6 +409,38 @@ func TestSearchFiltersAndPaging(t *testing.T) {
 	}
 }
 
+// A search with no mailbox reads the all-mail mailbox when there is one, so
+// a message the account sent (filed in Sent and All Mail, as Proton Mail
+// Bridge files it) is found, not only INBOX mail.
+func TestSearchWithoutMailboxFindsSentMail(t *testing.T) {
+	f := newFixture(t)
+	if err := f.user.Create("All Mail", nil); err != nil {
+		t.Fatal(err)
+	}
+	p := f.provider()
+	at := time.Date(2026, 3, 2, 12, 0, 0, 0, time.UTC)
+	seedPlain(f, "INBOX", "received note", at)
+	seedPlain(f, "All Mail", "received note", at)
+	seedPlain(f, "Sent", "outgoing note", at.Add(time.Hour), imap.FlagSeen)
+	seedPlain(f, "All Mail", "outgoing note", at.Add(time.Hour), imap.FlagSeen)
+	res, err := p.Search(ctx, provider.Query{Subject: "note"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, m := range res.Messages {
+		got = append(got, m.Subject)
+	}
+	if strings.Join(got, "|") != "outgoing note|received note" {
+		t.Fatalf("search with no mailbox = %v, want the sent and the received note", got)
+	}
+	// A named mailbox still reads only that mailbox.
+	res, err = p.Search(ctx, provider.Query{Mailbox: provider.MailboxInbox, Subject: "note"})
+	if err != nil || len(res.Messages) != 1 || res.Messages[0].Subject != "received note" {
+		t.Fatalf("INBOX search = %+v, %v", res, err)
+	}
+}
+
 func TestSearchHasAttachment(t *testing.T) {
 	f := newFixture(t)
 	p := f.provider()
