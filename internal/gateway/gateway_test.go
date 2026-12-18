@@ -207,9 +207,10 @@ func TestGatewayCapsConnections(t *testing.T) {
 }
 
 func TestGatewayMapsBridgeDownAndSyncing(t *testing.T) {
-	ln, _ := net.Listen("tcp", "127.0.0.1:0")
-	dead := ln.Addr().(*net.TCPAddr).Port
-	ln.Close()
+	// A freed ephemeral port can be rebound by another package's test running
+	// in parallel, which made this case flaky in CI. Port 1 (tcpmux) is
+	// reserved and has no listener.
+	dead := 1
 	cases := []struct {
 		name   string
 		banner string
