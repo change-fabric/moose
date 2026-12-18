@@ -40,6 +40,9 @@ func TestEmailLambdaConfigAcceptsTheEnvironmentTerraformSets(t *testing.T) {
 		// What lambdas.tf sets where qa_mail_enabled is false.
 		"MOOSE_EMAIL_SMTPIMAP_ENABLED":       "false",
 		"MOOSE_EMAIL_SMTPIMAP_ALLOWED_HOSTS": "",
+		// What lambdas.tf sets where microsoft_enabled and proton_bridge_enabled are false.
+		"MOOSE_EMAIL_MICROSOFT_ENABLED": "false",
+		"MOOSE_EMAIL_PROTON_ENABLED":    "false",
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -49,6 +52,9 @@ func TestEmailLambdaConfigAcceptsTheEnvironmentTerraformSets(t *testing.T) {
 	}
 	if cfg.Email.SMTPIMAPEnabled() {
 		t.Fatal("the SMTP and IMAP provider must be off in prod")
+	}
+	if cfg.Email.MicrosoftEnabled() || cfg.Email.ProtonEnabled() {
+		t.Fatal("Microsoft and Proton must be off for a tenant that configures neither")
 	}
 	// Live sending was turned on deliberately after the end-to-end approval
 	// check; every send still needs a passkey receipt and fits the hourly cap.

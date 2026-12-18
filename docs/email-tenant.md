@@ -10,7 +10,8 @@ A second tenant repeats every step in its own AWS account with its own domain,
 OAuth clients, state key and passkey; nothing is shared.
 
 Prerequisites: an existing state bucket, a Route53 hosted zone for the domain
-(moose writes records, never the zone), the account's GitHub OIDC provider,
+(moose writes records, never the zone) or access to the domain's DNS host
+("External DNS" below), the account's GitHub OIDC provider,
 Docker, Terraform 1.11 or later, and a phone with a passkey authenticator.
 
 ## 1. Google OAuth client
@@ -27,11 +28,18 @@ Docker, Terraform 1.11 or later, and a phone with a passkey authenticator.
 
 ## 2. Microsoft Entra app (optional)
 
-Microsoft stays off (`email.microsoft.enabled: false` in
-`deploy/lambda/moose-email.yaml`) until `docs/acceptance/microsoft-mail.md`
-passes. Registering the app does not turn it on. When you turn it on, also set
-`microsoft_enabled = true` in your tfvars: that schedules moose-email's
-staged-send sweep every 15 minutes and adds the `staged-sends-account-unavailable` and `staged-sends-errors` alarms.
+Microsoft is off by default, and the committed yaml keeps it off until
+`docs/acceptance/microsoft-mail.md` passes. Registering the app does not turn it
+on. To turn it on for your tenant, set `microsoft_enabled = true` in your tfvars,
+then plan and apply; do not edit the yaml. Set `microsoft_client_id` and store
+the client secret first (section 5), or both MCP servers fail at startup.
+
+The variable sets `MOOSE_EMAIL_MICROSOFT_ENABLED` on moose-email and
+moose-calendar, which overrides `email.microsoft.enabled` in both directions: if
+you turned Microsoft on by editing the yaml, set the variable too or the next
+apply turns it off. True also schedules moose-email's staged-send sweep every 15
+minutes and adds the `staged-sends-account-unavailable`, `staged-sends-errors`
+and `staged-sweep-silent` alarms.
 
 1. App registrations, New registration, account types "any organizational
    directory and personal Microsoft accounts".
@@ -81,16 +89,46 @@ and `aws_profile`.
 
 `domain_name` has no default and nothing else in the repo names a domain, so
 every deployer picks their own. Any hostname in a Route53 zone you control
-works. The convention the examples follow is `moose.<your domain>` for
-production and `moose.staging.<your domain>` for a staging or QA stack, each
-under its own `env` and state key (for example `moose/email-qa`), so two stacks
-can share an account and a zone. A business on `acme.com` might use
-`moose.acme.com` and `moose.staging.acme.com`, or `agents.acme.com` and
+works, and so does a subdomain whose DNS is elsewhere ("External DNS" below).
+The convention the examples follow is `moose.<your domain>` for production and
+`moose.staging.<your domain>` for a staging or QA stack, each under its own
+`env` and state key (for example `moose/email-qa`), so two stacks can share an
+account and a zone. A business on `acme.com` might use `moose.acme.com` and
+`moose.staging.acme.com`, or `agents.acme.com` and
 `agents.staging.acme.com`; nothing needs the word moose.
 
 The QA mail host's name defaults to `qa-mail.<domain_name>`. Set
 `qa_mail_hostname` to use another name in the same zone. `domain_name` is the
 passkey rp id, so changing it later orphans enrolled passkeys.
+
+### External DNS
+
+When the domain's DNS is not in Route53, set `external_dns = true` and leave
+`route53_zone_id` out. Terraform then writes no DNS record, and you add two
+CNAMEs at the DNS host. `domain_name` must be a subdomain such as
+`moose.example.com`, because a CNAME cannot sit on the bare domain. If the
+domain has CAA records, one must allow `amazon.com`. The QA mail host needs
+Route53, so `qa_mail_enabled` must stay false.
+
+The full apply waits for the certificate, so create the certificate first:
+
+1. After the build and `init` in section 4, create only the certificate:
+
+   ```
+   terraform -chdir=deploy/terraform/email plan -var-file=env/prod.tfvars -target=aws_acm_certificate.this -out=tf.plan
+   terraform -chdir=deploy/terraform/email apply tf.plan
+   terraform -chdir=deploy/terraform/email output external_dns_validation_records
+   ```
+
+2. Add that CNAME at the DNS host. Many hosts append the domain to the name
+   field themselves: for `moose.example.com` enter `_<token>.moose`, not the
+   full name. Keep the record for good, because ACM renews the certificate
+   through it.
+3. Run the full plan and apply from section 4. It waits until ACM sees the
+   record and fails after 75 minutes if it does not; fix the record and apply
+   again.
+4. Run `terraform -chdir=deploy/terraform/email output external_dns_host_record`
+   and add that CNAME too. The site answers once it resolves.
 
 ## 4. Build, plan, apply
 
@@ -101,7 +139,8 @@ terraform -chdir=deploy/terraform/email plan -var-file=env/prod.tfvars -out=tf.p
 terraform -chdir=deploy/terraform/email apply tf.plan
 ```
 
-The first apply waits a few minutes on ACM DNS validation.
+The first apply waits a few minutes on ACM DNS validation. With `external_dns`,
+follow "External DNS" in section 3 first.
 
 Routes for the workspace UI: `GET /assets/{proxy+}` goes to moose-approver and
 serves the hashed, embedded web bundle (immutable cache). The JSON APIs need
@@ -179,10 +218,14 @@ SMTP/IMAP accounts dial as before.
    parameters, also set `proton_bridge_ssm_kms_key_arn`. The plan then adds
    `ssm:GetParameter` on those two parameters only and the
    `MOOSE_EMAIL_PROTON_*` variables to moose-email. With the flag false
-   (the default) the plan adds nothing.
-5. Switch. `email.proton.enabled` in `deploy/lambda/moose-email.yaml` is true in
-   prod. To turn it off, set it false and redeploy: existing requests stay, but
-   approved Proton sends are blocked.
+   (the default) the only variable is `MOOSE_EMAIL_PROTON_ENABLED=false`, which
+   keeps Proton off: moose-email does not start with Proton on and no gateway.
+   Prod keeps Proton on, so its tfvars must set `proton_bridge_enabled = true`;
+   leaving it unset turns Proton off at the next apply.
+5. Switch. With the gateway on, `email.proton.enabled` in
+   `deploy/lambda/moose-email.yaml` decides, and it is true. To turn Proton off,
+   set it false and redeploy: existing requests stay, but approved Proton sends
+   are blocked.
 
 Errors you may see: `tailnet_unavailable` (the Lambda could not join the
 tailnet or did not find the gateway in the peer list; check the OAuth

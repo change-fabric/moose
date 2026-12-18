@@ -1,15 +1,16 @@
 # Proton Mail through Bridge: moose-email (a Lambda with no VPC) reaches the
 # Bridge gateway on the owner's tailnet. Everything here is gated on
 # proton_bridge_enabled; with it false this file adds no resource, no IAM
-# statement and no environment variable, so a plan shows no change beyond the
-# code hash. It does not turn Proton on (email.proton.enabled does).
+# statement and no environment variable, and lambdas.tf sets
+# MOOSE_EMAIL_PROTON_ENABLED=false. With it true, email.proton.enabled in the
+# bundled yaml decides whether Proton is on.
 #
 # The tailnet OAuth client lives in two SSM SecureString parameters created by
 # hand, so the values never enter Terraform state. The function reads them once
 # per cold start.
 
 variable "proton_bridge_enabled" {
-  description = "Lets moose-email reach the Proton Bridge gateway over the tailnet (MOOSE_EMAIL_PROTON_TAILNET and the gateway endpoints) and grants it read access to the two tailnet OAuth SSM parameters. It does not turn Proton on: email.proton.enabled does that."
+  description = "Lets moose-email reach the Proton Bridge gateway over the tailnet (MOOSE_EMAIL_PROTON_TAILNET and the gateway endpoints) and grants it read access to the two tailnet OAuth SSM parameters. True leaves the on or off choice to email.proton.enabled in the bundled yaml. False (the default) turns Proton off with MOOSE_EMAIL_PROTON_ENABLED, because moose-email cannot start with Proton on and no gateway."
   type        = bool
   default     = false
   validation {

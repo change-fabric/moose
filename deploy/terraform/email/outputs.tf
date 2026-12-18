@@ -17,6 +17,26 @@ output "calendar_function_name" {
   value = module.calendar.function_name
 }
 
+output "external_dns_validation_records" {
+  description = "Certificate validation records to add at the DNS host and keep, since ACM renews through them (null unless external_dns)."
+  value = var.external_dns ? [
+    for o in aws_acm_certificate.this.domain_validation_options : {
+      name  = o.resource_record_name
+      type  = o.resource_record_type
+      value = o.resource_record_value
+    }
+  ] : null
+}
+
+output "external_dns_host_record" {
+  description = "Record that points domain_name at the API, to add at the DNS host (null unless external_dns)."
+  value = var.external_dns ? {
+    name  = var.domain_name
+    type  = "CNAME"
+    value = aws_apigatewayv2_domain_name.this.domain_name_configuration[0].target_domain_name
+  } : null
+}
+
 output "google_redirect_uri" {
   description = "Authorized redirect URI to register on the tenant's Google OAuth client."
   value       = "${local.origin}/connect/google/callback"
