@@ -21,8 +21,47 @@ still sends it) and logs no content.
    `/healthz` body says whether Bridge is reachable. Sign in to Bridge on the
    Mini first.
 
-`restart: unless-stopped` brings it back after a reboot once Docker starts; no
-launchd job is needed. No ports are published.
+`restart: unless-stopped` brings the gateway container back after a reboot once
+Docker starts, so the container needs no launchd job. Bridge itself does: see
+"Bridge launch agent" below. No ports are published.
+
+## Bridge launch agent (Mac Mini)
+
+Inventory of the working setup (names only, no secrets):
+
+- Binary: `/Applications/Proton Mail Bridge.app/Contents/MacOS/bridge`.
+- Launcher agent in `~/Library/LaunchAgents/`: ProgramArguments are the binary
+  and `--noninteractive`; `KeepAlive` true, `RunAtLoad` true,
+  `ThrottleInterval` 10; stdout and stderr to `/tmp/proton-bridge.out.log` and
+  `/tmp/proton-bridge.err.log`. The template matches it key for key; only the
+  label is a placeholder.
+- Bridge's own autostart agent, `Proton Mail Bridge.plist`, runs a different
+  binary name with `--no-window` and `RunAtLoad`. It must not coexist with the
+  launcher: two launchers race for Bridge's single instance lock.
+- Prerequisites by name: a Proton account signed in to Bridge (its credentials
+  live in the login keychain), and the gateway env names in
+  `proton.env.example` (Bridge login names stay with moose-email, not the
+  gateway).
+
+Install: `MOOSE_BRIDGE_LABEL=com.yourorg.proton-bridge deploy/proton-bridge/launchd/install.sh`.
+It renders `launchd/com.example.proton-bridge.plist.tmpl` into
+`~/Library/LaunchAgents/`, bootstraps it into `gui/$(id -u)`, and is safe to
+rerun. It warns if Bridge's own autostart plist is present; turn Bridge's
+autostart off and remove that plist.
+
+Operating notes:
+
+- A LaunchAgent starts only after a GUI login. The Mini needs auto-login for
+  its user and an unlocked login keychain, or Bridge cannot read its stored
+  login and stays signed out.
+- Logs are under `/tmp` and a reboot clears them.
+- The reaper keep-list, `~/.config/reaper/keep.txt`, must list the Bridge
+  entries (its bundle id or app name) so the reaper never quits Bridge.
+- The `mini-reaper` agent stays unloaded (`launchctl print` of it must fail).
+- Reboot test (owner follow-up): reboot the Mini, wait for auto-login, then
+  check `launchctl print gui/$(id -u)/<label>` shows `state = running`,
+  `/tmp/proton-bridge.err.log` has no keychain error, and the gateway
+  `/healthz` `bridge_state` is reachable.
 
 ## Owner runbook
 
