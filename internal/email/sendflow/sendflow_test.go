@@ -1329,7 +1329,7 @@ func TestSendStatusReportsBounce(t *testing.T) {
 				t.Fatalf("status %+v, want delivery %q", out, tc.delivery)
 			}
 			if tc.delivery == "bounced" {
-				if out.BounceStatus != "5.1.1" || out.BounceDiagnostic == "" {
+				if out.BounceStatus != "5.1.1" || !strings.Contains(out.BounceDiagnostic, "<untrusted") || strings.Contains(out.Note, "@") {
 					t.Errorf("bounce fields %+v", out)
 				}
 			} else if !strings.Contains(out.Note, "not confirmed") {

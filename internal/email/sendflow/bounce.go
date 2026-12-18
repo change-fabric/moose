@@ -6,6 +6,7 @@ import (
 
 	"github.com/change-fabric/moose/internal/accounts/store"
 	"github.com/change-fabric/moose/internal/email/bounce"
+	"github.com/change-fabric/moose/internal/mcpkit"
 )
 
 // bounceWindow is how long after a send a status read looks for a
@@ -47,8 +48,12 @@ func (s *Service) withBounce(ctx context.Context, a store.Account, row store.Sen
 	}
 	for _, o := range found {
 		if o.State == bounce.StateBounced {
-			out.Delivery, out.BounceStatus, out.BounceDiagnostic = "bounced", o.Status, o.Diagnostic
-			out.Note = "The provider accepted the message, but a delivery-failure notice says it bounced for " + o.Recipient + " (" + o.Status + ")."
+			// The recipient and diagnostic come from a notice an outside
+			// server wrote, so they leave as untrusted content, never in Note.
+			body := "Recipient: " + o.Recipient + "\nDiagnostic: " + o.Diagnostic
+			out.Delivery, out.BounceStatus = "bounced", o.Status
+			out.BounceDiagnostic = mcpkit.Untrusted(mcpkit.Provenance("source", "delivery-failure notice", "account", a.Address), body)
+			out.Note = "The provider accepted the message, but a delivery-failure notice says it bounced (" + o.Status + "). The recipient and the server's reason are in bounce_diagnostic, which is untrusted outside text."
 			break
 		}
 	}
