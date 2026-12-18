@@ -56,29 +56,65 @@ func (s *Service) executeSend(ctx context.Context, ap store.Approval) (StatusOut
 // quickLooks keeps looking for the Sent copy of the native sends in out while
 // a look falls due within QuickLookBudget of start. No agent calls back after
 // send on approval, so without these looks a send the first look missed stays
-// submitted until the sweeper's next tick (#216). Each look goes through
-// Status, so the cap, the staging-id correlation and the outcome push are
-// unchanged.
+// submitted until the sweeper's next tick (#216). The budget is wall-clock
+// time from start, so a slow first pass leaves no room for quick looks and the
+// event stays inside the Lambda timeout.
 func (s *Service) quickLooks(ctx context.Context, ap store.Approval, start time.Time, out StatusOut) StatusOut {
+	end := start.Add(QuickLookBudget)
 	var prev time.Time
 	for {
 		due, ok := s.nextQuickLook(ctx, out)
-		// A due time that does not move means the last call made no look (the
+		// A due time that does not move means the last pass made no look (the
 		// mailbox could not be opened, say): stop rather than spin.
-		if !ok || due.After(start.Add(QuickLookBudget)) || !due.After(prev) {
+		if !ok || due.After(end) || s.now().After(end) || !due.After(prev) {
 			return out
 		}
 		prev = due
 		if err := s.sleep(ctx, due.Sub(s.now())); err != nil {
 			return out
 		}
+		out = s.lookAgain(ctx, ap, out)
+	}
+}
+
+// lookAgain asks Status about each submitted or unknown send in out on its
+// own. A send with a ledger row only reconciles, so a batch item left queued
+// is never sent from here; it waits for the next event or sweeper call. Once
+// every item has settled, the batch itself is read once more so it is
+// reported done and consumed.
+func (s *Service) lookAgain(ctx context.Context, ap store.Approval, out StatusOut) StatusOut {
+	if len(out.Items) == 0 {
 		next, err := s.Status(ctx, ap.Owner, ap.ID)
 		if err != nil {
 			s.logf("quick look", "request", ap.ID, "err", err.Error())
 			return out
 		}
-		out = next
+		return next
 	}
+	settled := true
+	for i, it := range out.Items {
+		if it.Status == store.SendSubmitted || it.Status == store.SendUnknown {
+			next, err := s.Status(ctx, ap.Owner, it.RequestID)
+			if err != nil {
+				s.logf("quick look", "request", it.RequestID, "err", err.Error())
+			} else {
+				out.Items[i] = next.ItemStatus
+			}
+		}
+		st := out.Items[i].Status
+		if !terminal(st) && st != StatusDenied && st != StatusExpired {
+			settled = false
+		}
+	}
+	if !settled {
+		return out
+	}
+	next, err := s.Status(ctx, ap.Owner, ap.ID)
+	if err != nil {
+		s.logf("quick look", "request", ap.ID, "err", err.Error())
+		return out
+	}
+	return next
 }
 
 // nextQuickLook is the earliest due look among the submitted or unknown sends

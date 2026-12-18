@@ -2,6 +2,7 @@ package sendflow_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -109,5 +110,52 @@ func TestEventQuickLooksAreBounded(t *testing.T) {
 	}
 	if got := r.row(id).ReconcileAttempts; got != first+1 {
 		t.Fatalf("attempts = %d, want %d: one due look", got, first+1)
+	}
+}
+
+// A slow provider can use up the event's time on the first pass over a batch.
+// Quick looks must then stop by the clock, not by when a look is due, so the
+// invocation stays inside the Lambda timeout and sends no more than before.
+func TestEventQuickLooksStopByTheClock(t *testing.T) {
+	r, nat, _ := newNativeRig(t, true)
+	r.sleepOnClock()
+	nat.OnIssue = func(string) { r.clk.Advance(5 * time.Second) }
+	nat.HideNext = []int{1, 1, 1, 1, 1, 1}
+	var drafts []string
+	for i := range 6 {
+		drafts = append(drafts, r.draft(fmt.Sprintf("p%d@example.com", i), "s", "b"))
+	}
+	b := r.batch(drafts...)
+	r.ap.ApproveBatch(b.RequestID)
+	begin := r.clk.Now()
+	r.execute(b.RequestID)
+	if took := r.clk.Now().Sub(begin); took > 25*time.Second {
+		t.Fatalf("the event ran %s, past the 25 s duration alarm", took)
+	}
+	if _, issue := nat.counts(); issue != 4 {
+		t.Fatalf("issued %d, want the 4 the first pass had time for", issue)
+	}
+}
+
+// A quick look only looks: an item left queued by the batch budget waits for
+// the next call, it is never sent from the quick-look loop.
+func TestEventQuickLooksNeverDispatch(t *testing.T) {
+	r, nat, _ := newNativeRig(t, true)
+	r.sleepOnClock()
+	r.svc.BatchBudget = 4 * time.Second
+	nat.OnIssue = func(string) { r.clk.Advance(5 * time.Second) }
+	nat.HideNext = []int{1}
+	b := r.batch(r.draft("a@example.com", "one", "b"), r.draft("b@example.com", "two", "b"))
+	r.ap.ApproveBatch(b.RequestID)
+	out := r.execute(b.RequestID)
+	if _, issue := nat.counts(); issue != 1 {
+		t.Fatalf("issued %d, want 1: the queued item must wait", issue)
+	}
+	first := out.Items[0]
+	if first.Status != store.SendSent {
+		t.Fatalf("the quick look must still settle the first item: %+v", out)
+	}
+	if out.Items[1].Status != sendflow.StatusQueued {
+		t.Fatalf("the second item stays queued: %+v", out.Items[1])
 	}
 }

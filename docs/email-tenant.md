@@ -214,9 +214,11 @@ Send states: `unknown` is never retried; check Sent (Microsoft keeps looking
 for 24 hours, then reports `needs_operator`). `submitted` means Exchange
 accepted it and the Sent copy is not seen yet. moose looks for that copy by
 staging id straight away and again 3, 9 and 21 seconds after the send (the
-approval event itself makes the looks at 0, 3 and 9 seconds), then every 2
+approval event itself makes the looks that fall due in its first 15 seconds,
+usually those at 0, 3 and 9, fewer when the provider is slow), then every 2
 minutes, 8 looks in all over about 8 minutes; after that the staged-send sweep
-looks every 15 minutes. `sent_mismatch` logs `ALARM sent_mismatch` and turns the Microsoft kill switch on for the owner.
+looks every 15 minutes. `sent_mismatch` logs `ALARM sent_mismatch` and turns
+the Microsoft kill switch on for the owner.
 
 Approval history. The approver keeps the full content of each approval
 (body, recipients, calendar fields) KMS-sealed for `approver.history.content_days`
