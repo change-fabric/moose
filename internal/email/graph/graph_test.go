@@ -450,3 +450,36 @@ func TestRawMessageStreamsMIMEAndCapsSize(t *testing.T) {
 		t.Errorf("oversize err = %v, want ErrDraftTooLarge", err)
 	}
 }
+
+// Issue #143: a search hit for a message with an attachment says so, both in a
+// plain listing and under has_attachment.
+func TestSearchHitCarriesHasAttachments(t *testing.T) {
+	c, s := newGraph(t)
+	with := s.SeedMessage(t, providertest.SeedMessage{Mailbox: provider.MailboxInbox, From: provider.Address{Email: "bob@example.com"},
+		To: []provider.Address{{Email: "me@example.com"}}, Subject: "deck", Body: "attached", Date: time.Now(),
+		Attachment: &providertest.SeedAttachment{Filename: "plan.pdf", MIMEType: "application/pdf", Data: []byte("%PDF")}})
+	without := seed(t, s, provider.MailboxInbox, "lunch", "sandwich", time.Now(), false)
+	for _, q := range []provider.Query{{Mailbox: provider.MailboxInbox}, {Mailbox: provider.MailboxInbox, HasAttachment: true}} {
+		res, err := c.Search(context.Background(), q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen := false
+		for _, m := range res.Messages {
+			switch m.ID {
+			case with.ID:
+				seen = true
+				if !m.HasAttachments {
+					t.Errorf("query %+v: hit with an attachment has has_attachments false", q)
+				}
+			case without.ID:
+				if m.HasAttachments {
+					t.Errorf("query %+v: hit without an attachment has has_attachments true", q)
+				}
+			}
+		}
+		if !seen {
+			t.Errorf("query %+v: the message with an attachment was not returned", q)
+		}
+	}
+}

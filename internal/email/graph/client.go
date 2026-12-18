@@ -475,6 +475,7 @@ type message struct {
 	BodyPreview      string      `json:"bodyPreview"`
 	InternetMsgID    string      `json:"internetMessageId"`
 	IsRead           bool        `json:"isRead"`
+	HasAttachments   bool        `json:"hasAttachments"`
 	Body             *struct {
 		ContentType string `json:"contentType"`
 		Content     string `json:"content"`
@@ -514,7 +515,7 @@ func (m message) convert(sys map[string]string) provider.Message {
 		To: addrs(m.To), Cc: addrs(m.Cc),
 		Subject: m.Subject, Snippet: m.BodyPreview,
 		RFCMessageID: m.InternetMsgID, Unread: !m.IsRead,
-		Date: m.ReceivedDateTime,
+		Date: m.ReceivedDateTime, HasAttachments: m.HasAttachments,
 	}
 	if out.Date.IsZero() {
 		out.Date = m.SentDateTime
