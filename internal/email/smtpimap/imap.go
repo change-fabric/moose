@@ -369,6 +369,10 @@ func (p *Provider) Search(ctx context.Context, q provider.Query) (provider.Searc
 		// Server-side narrowing; the body structure confirms below.
 		addHeader("Content-Type", "multipart/mixed")
 	}
+	top := imap.UID(0) // 0: no UIDNEXT, search the whole mailbox at once
+	if sd.UIDNext > 1 {
+		top = sd.UIDNext - 1
+	}
 	if q.Cursor != "" {
 		v, last, err := parseCursor(q.Cursor)
 		if err != nil {
@@ -380,22 +384,23 @@ func (p *Provider) Search(ctx context.Context, q provider.Query) (provider.Searc
 		if last <= 1 {
 			return provider.SearchResult{}, nil
 		}
-		crit.UID = []imap.UIDSet{{imap.UIDRange{Start: 1, Stop: last - 1}}}
+		top = last - 1
 	}
-	data, err := s.c.UIDSearch(crit, nil).Wait()
-	if err != nil {
-		return provider.SearchResult{}, s.err(err)
-	}
-	uids := data.AllUIDs()
-	sort.Slice(uids, func(i, j int) bool { return uids[i] > uids[j] })
 	limit := q.Limit
 	if limit <= 0 || limit > provider.MaxFetch {
 		limit = provider.MaxFetch
 	}
+	uids, below, err := s.searchNewest(*crit, top, limit)
+	if err != nil {
+		return provider.SearchResult{}, err
+	}
+	sort.Slice(uids, func(i, j int) bool { return uids[i] > uids[j] })
 	var res provider.SearchResult
 	if len(uids) > limit {
 		uids = uids[:limit]
 		res.NextCursor = encodeCursor(sd.UIDValidity, uids[len(uids)-1])
+	} else if below > 1 {
+		res.NextCursor = encodeCursor(sd.UIDValidity, below)
 	}
 	msgs, err := s.fetchMessages(name, sd.UIDValidity, uids, snippetFetchCap, false, false)
 	if err != nil {
@@ -408,6 +413,53 @@ func (p *Provider) Search(ctx context.Context, q provider.Query) (provider.Searc
 		res.Messages = append(res.Messages, m)
 	}
 	return res, nil
+}
+
+// searchWindow is how many of the newest UIDs the first search step covers,
+// and searchReserve the time left for fetching headers after the last step.
+// Vars so tests can shrink them.
+var (
+	searchWindow  imap.UID = 2000
+	searchReserve          = 1500 * time.Millisecond
+)
+
+// searchNewest runs crit over the newest UIDs first, from top down, in steps
+// that grow fourfold. A cold Proton Bridge reads every message a search
+// covers, so one search over a 20,000 message mailbox can outlast the
+// deadline and return nothing. searchNewest stops once it has more than
+// limit hits, has reached UID 1, or the next step would not finish before
+// the deadline less searchReserve. below is the lowest UID searched when it
+// stopped early (the rest is below it), or 0. top 0 searches all at once.
+func (s *session) searchNewest(crit imap.SearchCriteria, top imap.UID, limit int) (uids []imap.UID, below imap.UID, err error) {
+	if top == 0 {
+		data, err := s.c.UIDSearch(&crit, nil).Wait()
+		if err != nil {
+			return nil, 0, s.err(err)
+		}
+		return data.AllUIDs(), 0, nil
+	}
+	deadline, hasDeadline := s.ctx.Deadline()
+	for hi, w := top, searchWindow; ; w *= 4 {
+		lo := imap.UID(1)
+		if hi > w {
+			lo = hi - w + 1
+		}
+		step := crit
+		step.UID = []imap.UIDSet{{imap.UIDRange{Start: lo, Stop: hi}}}
+		start := time.Now()
+		data, err := s.c.UIDSearch(&step, nil).Wait()
+		if err != nil {
+			return nil, 0, s.err(err)
+		}
+		uids = append(uids, data.AllUIDs()...)
+		if lo == 1 {
+			return uids, 0, nil
+		}
+		if len(uids) > limit || hasDeadline && time.Since(start)*4 > time.Until(deadline)-searchReserve {
+			return uids, lo, nil
+		}
+		hi = lo - 1
+	}
 }
 
 // fetchMessages reads uids from the selected mailbox, up to bodyCap bytes of
