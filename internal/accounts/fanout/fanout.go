@@ -54,6 +54,9 @@ const (
 	StatusError       = "error"
 	StatusNeedsReauth = "needs_reauth"
 	StatusSkipped     = "skipped"
+	// StatusPartial marks an account that ran out of time but returned the
+	// hits it had, with a cursor for the rest (reason still_indexing).
+	StatusPartial = "partial"
 	// StatusProviderDisabled marks an account whose provider is switched off in
 	// config; it is not called and its credentials are untouched.
 	StatusProviderDisabled = "provider_disabled"
@@ -76,6 +79,9 @@ type PerAccountResult[T any] struct {
 	Items []T
 	// Next is the provider cursor for the next page, empty when exhausted.
 	Next string
+	// Partial is set when the account stopped for want of time and Items are
+	// only what it found so far.
+	Partial bool
 }
 
 type outcome[T any] struct {
@@ -130,7 +136,7 @@ func Run[T any](ctx context.Context, lim Limits, accts []store.Account,
 			actx, acancel := context.WithTimeout(octx, lim.PerAccount)
 			defer acancel()
 			res, err := run(actx, a)
-			if err == nil && actx.Err() != nil {
+			if err == nil && actx.Err() != nil && !res.Partial {
 				err = actx.Err()
 			}
 			done <- outcome[T]{acct: a, res: res, err: err}
@@ -147,6 +153,14 @@ func Run[T any](ctx context.Context, lim Limits, accts []store.Account,
 		if o.err == nil {
 			results[o.acct.ID] = o.res
 			reports[i].Returned, reports[i].HasMore = len(o.res.Items), o.res.Next != ""
+			if o.res.Partial {
+				reports[i].Status, reports[i].Reason, reports[i].HasMore = StatusPartial, "still_indexing", o.res.Next != ""
+				if o.res.Next == "" {
+					// Out of time with no way to resume: the account ends here.
+					reports[i].Reason = "no_progress"
+				}
+				keep[o.acct.ID] = o.res.Next != ""
+			}
 			return
 		}
 		st, reason, retry := Classify(o.err)

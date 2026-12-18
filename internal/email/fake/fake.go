@@ -30,6 +30,9 @@ type Provider struct {
 	seq         int
 	// Err, when set, is returned by every call. Tests use it to simulate outages.
 	Err error
+	// PartialSearch makes Search stop for want of time: no hits, Partial set
+	// and a cursor, as a cold mailbox does.
+	PartialSearch bool
 	// SendErr, when set, is returned by SendDraft only (and nothing is delivered).
 	SendErr error
 	// SendHook, when set, runs inside SendDraft after the message is recorded
@@ -159,6 +162,9 @@ func (p *Provider) Search(ctx context.Context, q provider.Query) (provider.Searc
 	defer p.mu.Unlock()
 	if p.Err != nil {
 		return provider.SearchResult{}, p.Err
+	}
+	if p.PartialSearch {
+		return provider.SearchResult{Partial: true, NextCursor: "0"}, nil
 	}
 	offset := 0
 	if q.Cursor != "" {

@@ -12,6 +12,7 @@ import (
 	"net/mail"
 	"net/textproto"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -39,12 +40,9 @@ const (
 // base64 plus messageFetchCap for the rest. A var so tests can lower it.
 var rawFallbackCap int64 = provider.MaxAttachment*4/3 + messageFetchCap
 
-// mailboxInfo is one selectable mailbox. all marks the mailbox that holds
-// every message (special-use \All, or a folder named "All Mail" as Proton
-// Mail Bridge and Gmail name it).
+// mailboxInfo is one selectable mailbox.
 type mailboxInfo struct {
 	name, role string
-	all        bool
 }
 
 // session is one logged-in IMAPS connection.
@@ -204,41 +202,10 @@ func (s *session) load() error {
 				role = ""
 			}
 		}
-		s.boxes = append(s.boxes, mailboxInfo{name: ld.Mailbox, role: role, all: isAllMail(ld)})
+		s.boxes = append(s.boxes, mailboxInfo{name: ld.Mailbox, role: role})
 	}
 	s.loaded = true
 	return nil
-}
-
-// isAllMail reports the mailbox that holds every message, sent mail included.
-func isAllMail(ld *imap.ListData) bool {
-	for _, a := range ld.Attrs {
-		if a == imap.MailboxAttrAll {
-			return true
-		}
-	}
-	base := ld.Mailbox
-	if ld.Delim != 0 {
-		if i := strings.LastIndex(base, string(ld.Delim)); i >= 0 {
-			base = base[i+1:]
-		}
-	}
-	return strings.EqualFold(base, "All Mail")
-}
-
-// searchBox is the mailbox a search with no mailbox reads: the all-mail
-// mailbox when the server has one, so the account's own sent mail is found
-// too, else INBOX.
-func (s *session) searchBox() (string, error) {
-	if err := s.load(); err != nil {
-		return "", err
-	}
-	for _, b := range s.boxes {
-		if b.all {
-			return b.name, nil
-		}
-	}
-	return s.resolve(provider.MailboxInbox)
 }
 
 func isNeutral(id string) bool {
@@ -328,24 +295,27 @@ func (p *Provider) ListMailboxes(ctx context.Context) ([]provider.Mailbox, error
 	return out, nil
 }
 
-// Search translates q to IMAP SEARCH. Results are newest first by UID; the
-// cursor is the last UID returned. An empty Mailbox searches INBOX.
+// Search translates q to IMAP SEARCH. Results are newest first; the cursor
+// says where each searched mailbox resumes. With no Mailbox it searches INBOX
+// and Sent (or just INBOX on a server with no Sent) as separate bounded calls
+// and merges the hits by date. It never reads an all-mail mailbox unless the
+// caller names it: on a cold Proton Bridge that search outlasts any budget.
+// A search that cannot finish inside the deadline returns the hits it has
+// with Partial set and a cursor, never a bare timeout.
 func (p *Provider) Search(ctx context.Context, q provider.Query) (provider.SearchResult, error) {
 	s, err := p.open(ctx)
 	if err != nil {
 		return provider.SearchResult{}, err
 	}
 	defer s.close()
-	var name string
+	var names []string
 	if q.Mailbox == "" {
-		name, err = s.searchBox()
+		names, err = s.searchBoxes()
 	} else {
-		name, err = s.resolve(q.Mailbox)
+		var n string
+		n, err = s.resolve(q.Mailbox)
+		names = []string{n}
 	}
-	if err != nil {
-		return provider.SearchResult{}, err
-	}
-	sd, err := s.selectBox(name, true)
 	if err != nil {
 		return provider.SearchResult{}, err
 	}
@@ -369,77 +339,337 @@ func (p *Provider) Search(ctx context.Context, q provider.Query) (provider.Searc
 		// Server-side narrowing; the body structure confirms below.
 		addHeader("Content-Type", "multipart/mixed")
 	}
-	top := imap.UID(0) // 0: no UIDNEXT, search the whole mailbox at once
-	if sd.UIDNext > 1 {
-		top = sd.UIDNext - 1
-	}
-	if q.Cursor != "" {
-		v, last, err := parseCursor(q.Cursor)
-		if err != nil {
-			return provider.SearchResult{}, err
-		}
-		if v != sd.UIDValidity {
-			return provider.SearchResult{}, fmt.Errorf("%w: cursor is from an earlier state of the mailbox", provider.ErrInvalidQuery)
-		}
-		if last <= 1 {
-			return provider.SearchResult{}, nil
-		}
-		top = last - 1
-	}
 	limit := q.Limit
 	if limit <= 0 || limit > provider.MaxFetch {
 		limit = provider.MaxFetch
 	}
-	uids, below, err := s.searchNewest(*crit, top, limit)
+	pos, err := parseSearchCursor(q.Cursor, len(names))
 	if err != nil {
 		return provider.SearchResult{}, err
 	}
-	sort.Slice(uids, func(i, j int) bool { return uids[i] > uids[j] })
+
 	var res provider.SearchResult
-	if len(uids) > limit {
-		uids = uids[:limit]
-		res.NextCursor = encodeCursor(sd.UIDValidity, uids[len(uids)-1])
-	} else if below > 1 {
-		res.NextCursor = encodeCursor(sd.UIDValidity, below)
+	runs := make([]boxRun, len(names))
+	lost, progress := false, false
+	var final time.Time
+	if dl, ok := ctx.Deadline(); ok {
+		final = dl.Add(-searchReserve)
 	}
-	msgs, err := s.fetchMessages(name, sd.UIDValidity, uids, snippetFetchCap, false, false)
-	if err != nil {
-		return provider.SearchResult{}, err
-	}
-	for _, m := range msgs {
-		if q.HasAttachment && !m.HasAttachments {
+	for i, name := range names {
+		r := &runs[i]
+		r.name, r.pos = name, pos[i]
+		if r.pos.done {
 			continue
 		}
-		res.Messages = append(res.Messages, m)
+		var until time.Time
+		if !final.IsZero() || lost {
+			left := time.Until(final)
+			if left <= 0 || lost {
+				// No time left for this mailbox: keep its place.
+				res.Partial, r.skipped = true, true
+				continue
+			}
+			if i < len(names)-1 {
+				left = left * 2 / 3 // INBOX first: Sent keeps a third
+			}
+			until = time.Now().Add(left)
+		}
+		if r.sd, err = s.selectBox(name, true); err != nil {
+			return provider.SearchResult{}, err
+		}
+		top := imap.UID(0) // 0: no UIDNEXT, search the whole mailbox at once
+		if r.sd.UIDNext > 1 {
+			top = r.sd.UIDNext - 1
+		}
+		if r.sd.UIDNext == 1 {
+			r.pos.done = true // never held a message
+			continue
+		}
+		if r.pos.set {
+			if r.pos.validity != r.sd.UIDValidity {
+				return provider.SearchResult{}, fmt.Errorf("%w: cursor is from an earlier state of the mailbox", provider.ErrInvalidQuery)
+			}
+			if r.pos.last <= 1 {
+				r.pos.done = true
+				continue
+			}
+			top = r.pos.last - 1
+		}
+		if r.sr, err = s.searchNewest(name, *crit, top, limit, r.pos.window, until); err != nil {
+			return provider.SearchResult{}, err
+		}
+		sort.Slice(r.sr.uids, func(i, j int) bool { return r.sr.uids[i] > r.sr.uids[j] })
+		if len(r.sr.uids) > limit {
+			r.sr.uids, r.overflow = r.sr.uids[:limit], true
+		}
+		res.Partial, lost = res.Partial || r.sr.partial, lost || r.sr.lost
+		if r.sr.lost {
+			// The connection is gone, so this mailbox's hits cannot be read.
+			// Keep the hits of earlier mailboxes, and this mailbox's place.
+			r.skipped, r.sr = true, stagedSearch{}
+			continue
+		}
+		progress = progress || r.sr.progress
+		msgs, err := s.fetchMessages(name, r.sd.UIDValidity, r.sr.uids, snippetFetchCap, false, false)
+		if err != nil {
+			return provider.SearchResult{}, err
+		}
+		for _, m := range msgs {
+			if q.HasAttachment && !m.HasAttachments {
+				continue
+			}
+			r.msgs = append(r.msgs, m)
+		}
+	}
+
+	// Merge the mailboxes newest first, taking a prefix of each.
+	taken := make([]int, len(runs))
+	for len(res.Messages) < limit {
+		best := -1
+		for i, r := range runs {
+			if taken[i] < len(r.msgs) && (best < 0 || r.msgs[taken[i]].Date.After(runs[best].msgs[taken[best]].Date)) {
+				best = i
+			}
+		}
+		if best < 0 {
+			break
+		}
+		res.Messages = append(res.Messages, runs[best].msgs[taken[best]])
+		taken[best]++
+	}
+	// Each mailbox is newest first by UID, which need not be by Date, so
+	// order the merged page by Date explicitly.
+	sort.SliceStable(res.Messages, func(i, j int) bool { return res.Messages[i].Date.After(res.Messages[j].Date) })
+	next := make([]boxPos, len(runs))
+	more := false
+	for i, r := range runs {
+		var np boxPos
+		if r.sd != nil {
+			np = boxPos{set: true, validity: r.sd.UIDValidity, window: r.sr.window}
+		}
+		switch {
+		case r.pos.done:
+			np = boxPos{done: true}
+		case r.skipped || r.sd == nil:
+			np, more = r.pos, true
+		case taken[i] < len(r.msgs):
+			more = true
+			if taken[i] == 0 {
+				// Nothing of this mailbox fit: search it again from the same place.
+				np.last = r.sd.UIDNext
+				if r.pos.set {
+					np.last = r.pos.last
+				}
+			} else {
+				_, _, np.last, _ = parseMessageID(r.msgs[taken[i]-1].ID)
+			}
+		case r.overflow:
+			more, np.last = true, r.sr.uids[len(r.sr.uids)-1]
+		case r.sr.below > 1:
+			more, np.last = true, r.sr.below
+		default:
+			np = boxPos{done: true}
+		}
+		next[i] = np
+	}
+	if more && !progress {
+		// Every mailbox ran out of time before it finished even its smallest
+		// step, so a cursor would send the caller round again forever. End
+		// the paging here: the caller names a mailbox or retries later.
+		res.Partial = true
+	} else if more {
+		res.NextCursor = encodeSearchCursor(next)
 	}
 	return res, nil
+}
+
+// boxRun is one mailbox's share of a search.
+type boxRun struct {
+	name     string
+	pos      boxPos
+	sd       *imap.SelectData
+	sr       stagedSearch
+	msgs     []provider.Message
+	overflow bool // more hits than the page holds
+	skipped  bool // no time was left to search it
+}
+
+// boxPos is where one mailbox's search resumes: UIDs below last.
+type boxPos struct {
+	set      bool
+	done     bool
+	validity uint32
+	last     imap.UID
+	window   imap.UID // first stage size; shrinks after a stage ran out of time
+}
+
+// searchBoxes are the mailboxes a search with no mailbox reads: INBOX, and
+// the Sent mailbox when the server has one, so the account's own sent mail
+// is found too.
+func (s *session) searchBoxes() ([]string, error) {
+	inbox, err := s.resolve(provider.MailboxInbox)
+	if err != nil {
+		return nil, err
+	}
+	names := []string{inbox}
+	sent, err := s.resolve(provider.MailboxSent)
+	switch {
+	case err == nil && sent != inbox:
+		names = append(names, sent)
+	case err != nil && !errors.Is(err, provider.ErrNotFound):
+		return nil, err
+	}
+	return names, nil
+}
+
+// Search cursors. One mailbox: "v1.<uidvalidity>.<last uid>[.<window>]".
+// Several: "m1" and one "~"-led entry per mailbox, each "-" (exhausted),
+// "0" (not started) or "<uidvalidity>.<last uid>.<window>".
+func encodeSearchCursor(pos []boxPos) string {
+	if len(pos) == 1 && pos[0].set {
+		p := pos[0]
+		return fmt.Sprintf("v1.%d.%d.%d", p.validity, p.last, p.window)
+	}
+	out := "m1"
+	for _, p := range pos {
+		switch {
+		case p.done:
+			out += "~-"
+		case !p.set:
+			out += "~0"
+		default:
+			out += fmt.Sprintf("~%d.%d.%d", p.validity, p.last, p.window)
+		}
+	}
+	return out
+}
+
+func parseSearchCursor(c string, n int) ([]boxPos, error) {
+	pos := make([]boxPos, n)
+	if c == "" {
+		return pos, nil
+	}
+	bad := fmt.Errorf("%w: cursor", provider.ErrInvalidQuery)
+	entry := func(f []string) (boxPos, bool) {
+		if len(f) < 2 || len(f) > 3 {
+			return boxPos{}, false
+		}
+		v, err1 := strconv.ParseUint(f[0], 10, 32)
+		u, err2 := strconv.ParseUint(f[1], 10, 32)
+		var w uint64
+		var err3 error
+		if len(f) == 3 {
+			w, err3 = strconv.ParseUint(f[2], 10, 32)
+		}
+		if err1 != nil || err2 != nil || err3 != nil {
+			return boxPos{}, false
+		}
+		win := imap.UID(w)
+		if win != 0 {
+			// A cursor is client-held: keep its window in a sane range.
+			win = min(max(win, minSearchWindow), maxSearchWindow)
+		}
+		return boxPos{set: true, validity: uint32(v), last: imap.UID(u), window: win}, true
+	}
+	if strings.HasPrefix(c, "m1") {
+		parts := strings.Split(c, "~")[1:]
+		if len(parts) != n {
+			return nil, bad
+		}
+		for i, part := range parts {
+			switch part {
+			case "-":
+				pos[i].done = true
+			case "0":
+			default:
+				p, ok := entry(strings.Split(part, "."))
+				if !ok {
+					return nil, bad
+				}
+				pos[i] = p
+			}
+		}
+		return pos, nil
+	}
+	f := strings.Split(c, ".")
+	if len(f) < 3 || f[0] != "v1" {
+		return nil, bad
+	}
+	p, ok := entry(f[1:])
+	if !ok {
+		return nil, bad
+	}
+	// A one-mailbox cursor on a search of several comes from before the
+	// search read INBOX and Sent: it resumes INBOX and ends the rest.
+	for i := 1; i < n; i++ {
+		pos[i].done = true
+	}
+	pos[0] = p
+	return pos, nil
 }
 
 // searchWindow is how many of the newest UIDs the first search step covers,
 // and searchReserve the time left for fetching headers after the last step.
 // Vars so tests can shrink them.
 var (
-	searchWindow  imap.UID = 2000
+	searchWindow  imap.UID = 500
 	searchReserve          = 1500 * time.Millisecond
 )
 
+// minSearchWindow is the smallest first step a retry shrinks to.
+const minSearchWindow imap.UID = 25
+
+// maxSearchWindow bounds the first step a cursor can ask for.
+const maxSearchWindow imap.UID = 4096
+
+// stagedSearch is what searchNewest found.
+type stagedSearch struct {
+	uids []imap.UID
+	// below is the lowest UID searched when it stopped early (the rest is
+	// below it), or 0.
+	below imap.UID
+	// partial is set when the search stopped for want of time.
+	partial bool
+	// window is the first step size the next call should start with.
+	window imap.UID
+	// progress is set when a step finished or the next try starts smaller, so
+	// following the cursor gets further.
+	progress bool
+	// lost is set when the connection could not be reopened after a step was
+	// abandoned.
+	lost bool
+}
+
 // searchNewest runs crit over the newest UIDs first, from top down, in steps
-// that grow fourfold. A cold Proton Bridge reads every message a search
-// covers, so one search over a 20,000 message mailbox can outlast the
-// deadline and return nothing. searchNewest stops once it has more than
-// limit hits, has reached UID 1, or the next step would not finish before
-// the deadline less searchReserve. below is the lowest UID searched when it
-// stopped early (the rest is below it), or 0. top 0 searches all at once.
-func (s *session) searchNewest(crit imap.SearchCriteria, top imap.UID, limit int) (uids []imap.UID, below imap.UID, err error) {
+// that grow fourfold from window (searchWindow when 0). A cold Proton Bridge
+// reads every message a search covers, so one search over a 20,000 message
+// mailbox can outlast the deadline and return nothing. searchNewest stops once
+// it has more than limit hits, has reached UID 1, or the next step would not
+// finish before until. A step still running at until is abandoned (the
+// connection is closed and reopened) and the hits of earlier steps are
+// returned with partial set; the next call starts with a quarter of that
+// step, so repeated tries make progress instead of redoing the same cold
+// work. top 0 searches all at once. A zero until means no time limit.
+func (s *session) searchNewest(name string, crit imap.SearchCriteria, top imap.UID, limit int, window imap.UID, until time.Time) (sr stagedSearch, err error) {
 	if top == 0 {
-		data, err := s.c.UIDSearch(&crit, nil).Wait()
-		if err != nil {
-			return nil, 0, s.err(err)
+		d, timedOut, err := s.waitSearch(&crit, until)
+		switch {
+		case err != nil:
+			return sr, err
+		case timedOut:
+			// No UIDs to resume from: report the cut and keep nothing.
+			sr.lost = s.reconnect(name) != nil
+			sr.partial = true
+		default:
+			sr.uids = d.AllUIDs()
 		}
-		return data.AllUIDs(), 0, nil
+		return sr, nil
 	}
-	deadline, hasDeadline := s.ctx.Deadline()
-	for hi, w := top, searchWindow; ; w *= 4 {
+	if window == 0 {
+		window = searchWindow
+	}
+	sr.window = window
+	for hi, w := top, window; ; w *= 4 {
 		lo := imap.UID(1)
 		if hi > w {
 			lo = hi - w + 1
@@ -447,18 +677,62 @@ func (s *session) searchNewest(crit imap.SearchCriteria, top imap.UID, limit int
 		step := crit
 		step.UID = []imap.UIDSet{{imap.UIDRange{Start: lo, Stop: hi}}}
 		start := time.Now()
-		data, err := s.c.UIDSearch(&step, nil).Wait()
+		d, timedOut, err := s.waitSearch(&step, until)
 		if err != nil {
-			return nil, 0, s.err(err)
+			return stagedSearch{}, err
 		}
-		uids = append(uids, data.AllUIDs()...)
+		if timedOut {
+			// A failed reconnect keeps the hits found; later mailboxes are skipped.
+			sr.lost = s.reconnect(name) != nil
+			sr.partial, sr.below = true, hi+1
+			sr.window = max(w/4, minSearchWindow)
+			sr.progress = sr.progress || sr.window < w
+			return sr, nil
+		}
+		sr.uids = append(sr.uids, d.AllUIDs()...)
+		sr.progress = true
 		if lo == 1 {
-			return uids, 0, nil
+			return sr, nil
 		}
-		if len(uids) > limit || hasDeadline && time.Since(start)*4 > time.Until(deadline)-searchReserve {
-			return uids, lo, nil
+		if len(sr.uids) > limit {
+			sr.below = lo
+			return sr, nil
+		}
+		if !until.IsZero() && time.Since(start)*4 > time.Until(until) {
+			sr.below, sr.partial = lo, true
+			return sr, nil
 		}
 		hi = lo - 1
+	}
+}
+
+// waitSearch runs one UID SEARCH and waits for it until until (no limit when
+// zero). A search still running then is abandoned: the connection is closed,
+// timedOut is set, and the caller reopens it.
+func (s *session) waitSearch(crit *imap.SearchCriteria, until time.Time) (d *imap.SearchData, timedOut bool, err error) {
+	cmd := s.c.UIDSearch(crit, nil)
+	type waited struct {
+		d   *imap.SearchData
+		err error
+	}
+	ch := make(chan waited, 1)
+	go func() { d, e := cmd.Wait(); ch <- waited{d, e} }()
+	var timeout <-chan time.Time
+	if !until.IsZero() {
+		t := time.NewTimer(time.Until(until))
+		defer t.Stop()
+		timeout = t.C
+	}
+	select {
+	case r := <-ch:
+		if r.err != nil {
+			return nil, false, s.err(r.err)
+		}
+		return r.d, false, nil
+	case <-timeout:
+		_ = s.c.Close()
+		<-ch
+		return nil, true, nil
 	}
 }
 

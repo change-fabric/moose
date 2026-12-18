@@ -162,7 +162,7 @@ func (d Deps) registerSearch(s *sdk.Server) {
 	mcpkit.AddTool(s, &sdk.Tool{
 		Name: ToolSearch,
 		Description: "Search mail across accounts. With no account it searches every account that is ok and merges the hits newest first; " +
-			"`accounts` says how each account fared (ok, timeout, error, needs_reauth, skipped). If a page is partial or has more, " +
+			"`accounts` says how each account fared (ok, partial, timeout, error, needs_reauth, skipped). If a page is partial or has more, " +
 			"pass `cursor` back with the same fields to continue. Each hit's subject and snippet are inside an untrusted wrapper. " +
 			contentWrapperNote,
 		InputSchema: &jsonschema.Schema{
@@ -240,7 +240,7 @@ func (d Deps) search(ctx context.Context, req *sdk.CallToolRequest, in SearchIn)
 			return fanout.PerAccountResult[MessageSummary]{}, err
 		}
 		tr := d.newTrust(a, nil)
-		r := fanout.PerAccountResult[MessageSummary]{Next: res.NextCursor}
+		r := fanout.PerAccountResult[MessageSummary]{Next: res.NextCursor, Partial: res.Partial}
 		for _, m := range res.Messages {
 			d.recordSent(ctx, a, m)
 			r.Items = append(r.Items, summarize(a, m, tr.of(ctx, m.From.Email)))
@@ -249,6 +249,16 @@ func (d Deps) search(ctx context.Context, req *sdk.CallToolRequest, in SearchIn)
 	})
 
 	out := SearchOut{Results: []MessageSummary{}, Accounts: reports, Hint: narrowHint(len(picked))}
+	for _, r := range reports {
+		if r.Status == fanout.StatusPartial {
+			h := indexingHint
+			if r.Reason == "no_progress" {
+				h = noProgressHint
+			}
+			out.Hint = strings.TrimSpace(out.Hint + " " + h)
+			break
+		}
+	}
 	newPos := map[string]string{}
 	// With very many accounts even one hit each can pass the cap. Whole
 	// accounts, taken from the end, wait for the next page instead: their hits
@@ -290,6 +300,13 @@ func (d Deps) search(ctx context.Context, req *sdk.CallToolRequest, in SearchIn)
 	}
 	return nil, out, nil
 }
+
+// indexingHint tells the user why a page is partial.
+const indexingHint = "Some mail is still indexing, so this page holds only the newest hits found in time. Narrow the search or name a mailbox, or pass cursor to continue."
+
+// noProgressHint ends paging for an account that could not finish its
+// smallest step in time.
+const noProgressHint = "Some mail is still indexing and the search could not get further in time, so there is no cursor. Name a mailbox or retry later."
 
 func buildQuery(in SearchIn) (provider.Query, error) {
 	for name, v := range map[string]string{"from": in.From, "to": in.To, "subject": in.Subject, "text": in.Text, "mailbox": in.Mailbox} {
