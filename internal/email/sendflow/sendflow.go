@@ -440,7 +440,7 @@ func batchKey(ms []Compose) string {
 
 // sentInBatch counts the entries of a resubmitted list whose request, under
 // any attempt key (a denied or expired one is replaced by a later attempt),
-// already ended sent. They are in HourlyCount, so the cap check must not count
+// already ended sent, unknown or sent_mismatch (an ambiguous send keeps its cap slot and is never resent). They are in HourlyCount, so the cap check must not count
 // them again as new capacity needed.
 func (s *Service) sentInBatch(ctx context.Context, a store.Account, ms []Compose) int {
 	batch, n := batchKey(ms), 0
@@ -450,7 +450,7 @@ func (s *Service) sentInBatch(ctx context.Context, a store.Account, ms []Compose
 			if err != nil {
 				break
 			}
-			if row, err := s.Store.GetSend(ctx, prior.ID); err == nil && row.State == store.SendSent {
+			if row, err := s.Store.GetSend(ctx, prior.ID); err == nil && (row.State == store.SendSent || row.State == store.SendUnknown || row.State == store.SendSentMismatch) {
 				n++
 				break
 			}

@@ -881,6 +881,33 @@ func TestRequestMessagesRetryCountsSendsFromReplacementApprovals(t *testing.T) {
 	}
 }
 
+func TestRequestMessagesRetryDoesNotRecountUnknownOutcomes(t *testing.T) {
+	r, b := protonRig(t)
+	if err := r.st.UpdateAccount(ctx, r.acct.Owner, r.acct.ID, store.AccountPatch{HourlyCap: store.Ptr(3)}); err != nil {
+		t.Fatal(err)
+	}
+	a, err := r.st.GetAccount(ctx, r.acct.Owner, r.acct.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.acct = a
+	list := msgs(3)
+	first, err := r.requestMessages(list)
+	if err != nil || len(first.Items) != 3 {
+		t.Fatalf("first = %+v, %v", first, err)
+	}
+	b.setMode("lost")
+	r.ap.Approve(first.Items[0].RequestID)
+	if out, err := r.svc.Execute(ctx, first.Items[0].RequestID); err != nil || out.Status != store.SendUnknown {
+		t.Fatalf("Execute = %+v, %v; want unknown", out, err)
+	}
+	b.setMode("")
+	again, err := r.requestMessages(list)
+	if err != nil || len(again.Items) != 3 {
+		t.Fatalf("retry = %+v, %v; one unknown of three must not block the rest", again, err)
+	}
+}
+
 func TestRequestMessagesOverCapCreatesNone(t *testing.T) {
 	r, _ := protonRig(t)
 	if err := r.st.UpdateAccount(ctx, r.acct.Owner, r.acct.ID, store.AccountPatch{HourlyCap: store.Ptr(2)}); err != nil {
