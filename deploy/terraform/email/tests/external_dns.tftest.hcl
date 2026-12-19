@@ -101,6 +101,10 @@ run "route53_stays_the_default" {
     condition     = output.external_dns_validation_records == null && output.external_dns_host_record == null
     error_message = "a Route53 tenant gets no external DNS output"
   }
+  assert {
+    condition     = aws_acm_certificate_validation.this.validation_record_fqdns != null
+    error_message = "a Route53 tenant names its validation record, or every apply replaces the validation"
+  }
 }
 
 run "zone_id_is_required_without_external_dns" {

@@ -80,7 +80,8 @@ If accounts show `needs_reauth`, put the old value back while it exists.
 
 Copy `backend.tf.example` to `backend.tf` and `env/prod.tfvars.example` to
 `env/prod.tfvars` (both gitignored). Set `domain_name` (also the passkey rp id
-and OAuth issuer, fixed once passkeys exist), `route53_zone_id`, `owner`,
+and OAuth issuer, fixed once passkeys exist), `route53_zone_id` (unless
+`external_dns`, see below), `owner`,
 `github_repository_id` (`gh api repos/<owner>/<repo> --jq .id`),
 `budget_emails`, `budget_limit_usd`, optional `alarm_emails`, `env`, `region`
 and `aws_profile`.
