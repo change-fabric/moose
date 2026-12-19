@@ -150,6 +150,13 @@ func (d Deps) requestSend(ctx context.Context, req *sdk.CallToolRequest, in Requ
 		if !creating {
 			return d.bundleOnly(ctx, owner, in.BundleWith)
 		}
+		if len(in.Drafts) > 1 {
+			// A draft batch is one email-send-batch request; the bundle
+			// review and the bulk API both exclude batches, so it could not
+			// be approved from the link. Refuse before creating anything.
+			return mcpkit.ErrorResult(ctx, "bundle_invalid",
+				"bundle_with cannot include a drafts batch: the bundle link does not approve batches. Send the drafts without bundle_with, or one draft_id per call, or use messages."), RequestSendOut{}, nil
+		}
 		fresh := 1
 		if in.Messages != nil {
 			fresh = len(in.Messages)

@@ -177,3 +177,20 @@ func TestBundleItemExpiresBetweenLinkAndReview(t *testing.T) {
 		t.Errorf("after expiry: %+v", got)
 	}
 }
+
+func TestBundleWithRefusesDraftsBatchBeforeCreating(t *testing.T) {
+	e := newSendEnv(t, true)
+	e.sender("acc_a", "a@x.com")
+	good := e.ask("acc_a", "a@x.com", "good", nil)
+	d1 := e.draft("acc_a", "a@x.com", map[string]any{"subject": "one"})
+	d2 := e.draft("acc_a", "a@x.com", map[string]any{"subject": "two"})
+	creates := e.ap.Creates
+	res := e.call(tools.ToolRequestSend, map[string]any{"account_id": "acc_a", "from_address": "a@x.com",
+		"drafts": []string{d1.DraftID, d2.DraftID}, "bundle_with": []string{good.RequestID}}, nil)
+	if !res.IsError || !strings.HasPrefix(errText(res), "bundle_invalid:") {
+		t.Errorf("got %q, want bundle_invalid", errText(res))
+	}
+	if e.ap.Creates != creates {
+		t.Error("a refused batch bundle still created a request")
+	}
+}
