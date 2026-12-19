@@ -438,18 +438,22 @@ func batchKey(ms []Compose) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// sentInBatch counts the entries of a resubmitted list whose first request
+// sentInBatch counts the entries of a resubmitted list whose request, under
+// any attempt key (a denied or expired one is replaced by a later attempt),
 // already ended sent. They are in HourlyCount, so the cap check must not count
 // them again as new capacity needed.
 func (s *Service) sentInBatch(ctx context.Context, a store.Account, ms []Compose) int {
 	batch, n := batchKey(ms), 0
 	for i := range ms {
-		prior, err := s.Store.FindApprovalByKey(ctx, idemKey(a.ID, "", fmt.Sprintf("batch:%s:%d", batch, i), 0))
-		if err != nil {
-			continue
-		}
-		if row, err := s.Store.GetSend(ctx, prior.ID); err == nil && row.State == store.SendSent {
-			n++
+		for attempt := 0; attempt < maxRequestAttempts; attempt++ {
+			prior, err := s.Store.FindApprovalByKey(ctx, idemKey(a.ID, "", fmt.Sprintf("batch:%s:%d", batch, i), attempt))
+			if err != nil {
+				break
+			}
+			if row, err := s.Store.GetSend(ctx, prior.ID); err == nil && row.State == store.SendSent {
+				n++
+				break
+			}
 		}
 	}
 	return n

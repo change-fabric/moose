@@ -846,6 +846,41 @@ func TestRequestMessagesRetryAfterPartialSendIsNotCountedTwice(t *testing.T) {
 	}
 }
 
+func TestRequestMessagesRetryCountsSendsFromReplacementApprovals(t *testing.T) {
+	r, _ := protonRig(t)
+	if err := r.st.UpdateAccount(ctx, r.acct.Owner, r.acct.ID, store.AccountPatch{HourlyCap: store.Ptr(3)}); err != nil {
+		t.Fatal(err)
+	}
+	a, err := r.st.GetAccount(ctx, r.acct.Owner, r.acct.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.acct = a
+	list := msgs(3)
+	first, err := r.requestMessages(list)
+	if err != nil || len(first.Items) != 3 {
+		t.Fatalf("first = %+v, %v", first, err)
+	}
+	// Entries 0 and 1 are denied, replaced by a later attempt, and that sends.
+	for _, it := range first.Items[:2] {
+		r.ap.Deny(it.RequestID)
+	}
+	second, err := r.requestMessages(list)
+	if err != nil || len(second.Items) != 3 {
+		t.Fatalf("second = %+v, %v", second, err)
+	}
+	for _, it := range second.Items[:2] {
+		r.ap.Approve(it.RequestID)
+		if out, err := r.svc.Execute(ctx, it.RequestID); err != nil || out.Status != store.SendSent {
+			t.Fatalf("Execute = %+v, %v", out, err)
+		}
+	}
+	again, err := r.requestMessages(list)
+	if err != nil || len(again.Items) != 3 {
+		t.Fatalf("retry = %+v, %v; two replacement sends of three must not block the third", again, err)
+	}
+}
+
 func TestRequestMessagesOverCapCreatesNone(t *testing.T) {
 	r, _ := protonRig(t)
 	if err := r.st.UpdateAccount(ctx, r.acct.Owner, r.acct.ID, store.AccountPatch{HourlyCap: store.Ptr(2)}); err != nil {
