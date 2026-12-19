@@ -58,6 +58,8 @@ type RequestSendIn struct {
 	// Message is the draft-less request, for accounts whose provider keeps no
 	// drafts (Proton Mail). moose builds the message from it.
 	Message *sendflow.Compose `json:"message,omitempty"`
+	// Messages is up to 25 draft-less messages, each its own request.
+	Messages []sendflow.Compose `json:"messages,omitempty"`
 }
 
 // RequestSendOut is the email_request_send output.
@@ -78,7 +80,10 @@ type RequestSendOut struct {
 	Batch    bool            `json:"batch"`
 	Account  AccountRef      `json:"account"`
 	Items    []sendflow.Item `json:"items"`
-	Note     string          `json:"note"`
+	// Requests is set for `messages`: one entry per message, in order, each
+	// created (with its request_id and approval_url) or failed (with a code).
+	Requests []sendflow.MessageResult `json:"requests,omitempty"`
+	Note     string                   `json:"note"`
 }
 
 func (d Deps) registerRequestSend(s *sdk.Server) {
@@ -89,6 +94,7 @@ func (d Deps) registerRequestSend(s *sdk.Server) {
 			"and waits for a passkey approval; you get status pending and an approval_url to hand to the owner. The send is refused unless sending is enabled for the " +
 			"account: if it is off you get status needs_enable and an enable_approval_url (no send request exists yet); once the owner approves that, call this tool again. Pass one draft_id, or `drafts` to send several from the same account with one approval. " +
 			"Accounts whose provider keeps no drafts (Proton Mail; email_create_draft answers unsupported_for_provider) take `message` instead: {to, cc, bcc, subject, body, html}; plain text, or html with body as its required text alternative under the same strict allow-list as email_create_draft; From is the account. moose builds the bytes once and the owner approves exactly those; other providers refuse `message`. " +
+			"`messages` (up to 25 of the same objects) makes one independent request per message, each with its own approval_url: best effort and idempotent, every message comes back created or failed, and calling again with the same list creates only the missing ones. " +
 			"After the owner approves, call email_send_status to carry it out. " + WriteGuidance,
 		InputSchema: &jsonschema.Schema{
 			Type:     "object",
@@ -98,6 +104,15 @@ func (d Deps) registerRequestSend(s *sdk.Server) {
 				"from_address": str("The account's exact address, restated."),
 				"draft_id":     str("Composite draft id (acc_...:draft) from email_create_draft."),
 				"drafts":       strList("Several composite draft ids, all from this one account, approved together."),
+				"messages": {Type: "array", MaxItems: jsonschema.Ptr(25), Description: "Up to 25 draft-less messages (Proton Mail), each the same object as message and each its own independent send request with its own approval_url. Best effort and idempotent: the response lists every message as created or failed; call again with the same list to create only the missing ones. Not with message, draft_id or drafts.",
+					Items: &jsonschema.Schema{Type: "object", Properties: map[string]*jsonschema.Schema{
+						"to":      strList("Recipient addresses."),
+						"cc":      strList("Cc addresses."),
+						"bcc":     strList("Bcc addresses."),
+						"subject": str("Subject line."),
+						"body":    str("Plain-text body. Required when html is set: it is the text alternative."),
+						"html":    str(htmlHelp),
+					}}},
 				"message": {Type: "object", Description: "Draft-less send, only for providers that keep no drafts (Proton Mail). Not with draft_id or drafts.",
 					Properties: map[string]*jsonschema.Schema{
 						"to":      strList("Recipient addresses."),
@@ -123,6 +138,11 @@ func (d Deps) requestSend(ctx context.Context, req *sdk.CallToolRequest, in Requ
 	}
 	ids := in.Drafts
 	switch {
+	case in.Messages != nil && (in.Message != nil || in.DraftID != "" || len(in.Drafts) > 0):
+		return mcpkit.ErrorResult(ctx, "invalid_input", "pass messages, message or draft ids, not a mix"), RequestSendOut{}, nil
+	case in.Messages != nil && len(in.Messages) == 0:
+		return mcpkit.ErrorResult(ctx, "invalid_input", "messages is empty: list at least one message"), RequestSendOut{}, nil
+	case in.Messages != nil:
 	case in.Message != nil && (in.DraftID != "" || len(in.Drafts) > 0):
 		return mcpkit.ErrorResult(ctx, "invalid_input", "pass message or draft ids, not both"), RequestSendOut{}, nil
 	case in.Message != nil:
@@ -176,10 +196,10 @@ func (d Deps) requestSend(ctx context.Context, req *sdk.CallToolRequest, in Requ
 					mcpkit.WatchNote("email_request_send")}, nil
 		}
 	}
-	if in.Message != nil {
+	if in.Message != nil || in.Messages != nil {
 		raw = nil
 	}
-	out, err := d.Send.RequestSend(ctx, sendflow.RequestIn{Account: a, FromAddress: in.FromAddress, DraftIDs: raw, Message: in.Message})
+	out, err := d.Send.RequestSend(ctx, sendflow.RequestIn{Account: a, FromAddress: in.FromAddress, DraftIDs: raw, Message: in.Message, Messages: in.Messages})
 	if err != nil {
 		return sendError(ctx, err), RequestSendOut{}, nil
 	}
@@ -192,6 +212,12 @@ func (d Deps) requestSend(ctx context.Context, req *sdk.CallToolRequest, in Requ
 		mcpkit.WatchNote("email_send_status")
 	if out.Status != "pending" {
 		note = "These exact bytes were requested before; call email_send_status with the request_id for where it stands."
+	}
+	if in.Messages != nil {
+		note = "Each message is its own request: hand each created entry's approval_url to the owner and call email_send_status per request_id. " +
+			"A failed entry made no request; call again with the same messages to create only the missing ones (nothing is duplicated)." +
+			mcpkit.WatchNote("email_send_status")
+		return nil, RequestSendOut{Status: out.Status, Account: refOf(a), Items: out.Items, Requests: out.Results, Note: note}, nil
 	}
 	if len(out.Items) == 1 && out.Items[0].Note != "" {
 		note = out.Items[0].Note

@@ -216,7 +216,7 @@ func TestRequestSendNoDraftBuildsAndSealsSnapshot(t *testing.T) {
 	}
 	head, rest, _ := bytes.Cut(raw, []byte("\r\n"))
 	domain := r.acct.Address[strings.LastIndex(r.acct.Address, "@")+1:]
-	if !regexp.MustCompile(`^Message-ID: <[0-9a-f]{32}@` + regexp.QuoteMeta(domain) + `>$`).Match(head) || !bytes.Equal(rest, want) {
+	if !regexp.MustCompile(`^Message-ID: <[0-9a-f]{32}@`+regexp.QuoteMeta(domain)+`>$`).Match(head) || !bytes.Equal(rest, want) {
 		t.Fatalf("snapshot is not a Message-ID line plus the mailmsg.Build bytes:\n%s", raw)
 	}
 	if ap.DraftID != "" || ap.RFC822SHA256 != sha(raw) || ap.Kind != store.KindEmailSend {
@@ -757,5 +757,151 @@ func TestProtonHTMLSendDeliversApprovedBytes(t *testing.T) {
 	sent, err := mailmsg.ParseMultipart(got[0].data)
 	if err != nil || sent.HTML != helloHTML.HTML || strings.TrimRight(sent.Body, "\n") != helloHTML.Body {
 		t.Fatalf("sent parse = %+v, %v", sent, err)
+	}
+}
+
+// ---- messages: a list of draft-less requests ----
+
+func msgs(n int) []sendflow.Compose {
+	out := make([]sendflow.Compose, n)
+	for i := range out {
+		out[i] = sendflow.Compose{To: []string{"ann@example.com"}, Subject: "Plans " + string(rune('A'+i%26)) + strings.Repeat("x", i/26), Body: "body " + string(rune('A'+i%26))}
+	}
+	return out
+}
+
+func (r *rig) requestMessages(ms []sendflow.Compose) (sendflow.RequestOut, error) {
+	return r.svc.RequestSend(ctx, sendflow.RequestIn{Account: r.acct, FromAddress: r.acct.Address, Messages: ms})
+}
+
+func TestRequestMessagesCreatesIndependentRequests(t *testing.T) {
+	r, _ := protonRig(t)
+	out, err := r.requestMessages(msgs(3))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Batch || out.Status != "pending" || len(out.Results) != 3 || len(out.Items) != 3 || r.ap.Creates != 3 {
+		t.Fatalf("out = %+v, creates %d", out, r.ap.Creates)
+	}
+	ids := map[string]bool{}
+	for i, res := range out.Results {
+		if res.Index != i || res.Result != sendflow.ResultCreated || res.Item == nil || res.Item.ApprovalURL == "" {
+			t.Fatalf("result %d = %+v", i, res)
+		}
+		ap := r.approval(res.Item.RequestID)
+		if ap.Kind != store.KindEmailSend || ap.DraftID != "" || ap.PayloadSHA256 == "" {
+			t.Fatalf("approval %d = %+v", i, ap)
+		}
+		ids[res.Item.RequestID] = true
+	}
+	if len(ids) != 3 {
+		t.Fatalf("request ids not distinct: %v", ids)
+	}
+}
+
+func TestRequestMessagesRejectsMessageAndMessagesTogether(t *testing.T) {
+	r, _ := protonRig(t)
+	m := hello
+	_, err := r.svc.RequestSend(ctx, sendflow.RequestIn{Account: r.acct, FromAddress: r.acct.Address, Message: &m, Messages: msgs(1)})
+	if e := r.refusal(err); e.Code != sendflow.CodeInvalid {
+		t.Fatalf("refusal = %+v", e)
+	}
+	_, err = r.svc.RequestSend(ctx, sendflow.RequestIn{Account: r.acct, FromAddress: r.acct.Address, DraftIDs: []string{"d"}, Messages: msgs(1)})
+	if e := r.refusal(err); e.Code != sendflow.CodeInvalid {
+		t.Fatalf("with draft ids: %+v", e)
+	}
+	_, err = r.requestMessages([]sendflow.Compose{})
+	if e := r.refusal(err); e.Code != sendflow.CodeInvalid || !strings.Contains(e.Msg, "empty") {
+		t.Fatalf("empty list: %+v", e)
+	}
+	if r.ap.Creates != 0 {
+		t.Fatal("a refusal created a request")
+	}
+}
+
+func TestRequestMessagesOverCapCreatesNone(t *testing.T) {
+	r, _ := protonRig(t)
+	if err := r.st.UpdateAccount(ctx, r.acct.Owner, r.acct.ID, store.AccountPatch{HourlyCap: store.Ptr(2)}); err != nil {
+		t.Fatal(err)
+	}
+	a, err := r.st.GetAccount(ctx, r.acct.Owner, r.acct.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.acct = a
+	_, err = r.requestMessages(msgs(3))
+	if e := r.refusal(err); e.Code != sendflow.CodeRateLimited {
+		t.Fatalf("refusal = %+v", e)
+	}
+	if r.ap.Creates != 0 {
+		t.Fatalf("creates = %d, want 0", r.ap.Creates)
+	}
+}
+
+func TestRequestMessagesOverMaxBatchItems(t *testing.T) {
+	r, _ := protonRig(t)
+	_, err := r.requestMessages(msgs(api.MaxBatchItems + 1))
+	if e := r.refusal(err); e.Code != sendflow.CodeInvalid || !strings.Contains(e.Msg, "at most") {
+		t.Fatalf("refusal = %+v", e)
+	}
+	if r.ap.Creates != 0 {
+		t.Fatal("an over-limit list created a request")
+	}
+}
+
+// failNth fails the nth Create call (1-based) once, then passes through.
+type failNth struct {
+	*flowtest.Approver
+	n, calls int
+}
+
+func (f *failNth) Create(c context.Context, in api.CreateBody) (api.CreateResponse, bool, error) {
+	f.calls++
+	if f.calls == f.n {
+		return api.CreateResponse{}, false, &api.Error{Status: 502, Code: "down", Message: "approver unreachable"}
+	}
+	return f.Approver.Create(c, in)
+}
+
+func TestRequestMessagesMidBatchFailureReportsPerEntry(t *testing.T) {
+	r, _ := protonRig(t)
+	r.svc.Approver = &failNth{Approver: r.ap, n: 2}
+	out, err := r.requestMessages(msgs(3))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Status != sendflow.StatusPartial || len(out.Results) != 3 || len(out.Items) != 2 || r.ap.Creates != 2 {
+		t.Fatalf("out = %+v, creates %d", out, r.ap.Creates)
+	}
+	got := []string{out.Results[0].Result, out.Results[1].Result, out.Results[2].Result}
+	if strings.Join(got, ",") != "created,failed,created" || out.Results[1].Code != sendflow.CodeApprover || out.Results[1].Item != nil {
+		t.Fatalf("results = %+v", out.Results)
+	}
+}
+
+func TestRequestMessagesRetryResumesPartialBatchWithoutDuplicates(t *testing.T) {
+	r, _ := protonRig(t)
+	ms := msgs(3)
+	r.svc.Approver = &failNth{Approver: r.ap, n: 2}
+	first, err := r.requestMessages(ms)
+	if err != nil || first.Status != sendflow.StatusPartial {
+		t.Fatalf("first = %+v, %v", first, err)
+	}
+	r.clk.Advance(3 * time.Second)
+	second, err := r.requestMessages(ms)
+	if err != nil || second.Status != "pending" || len(second.Items) != 3 {
+		t.Fatalf("second = %+v, %v", second, err)
+	}
+	if r.ap.Creates != 3 {
+		t.Fatalf("creates = %d, want 3 (no duplicates)", r.ap.Creates)
+	}
+	for _, i := range []int{0, 2} {
+		if first.Results[i].Item.RequestID != second.Results[i].Item.RequestID {
+			t.Errorf("entry %d changed request: %s -> %s", i, first.Results[i].Item.RequestID, second.Results[i].Item.RequestID)
+		}
+	}
+	third, err := r.requestMessages(ms)
+	if err != nil || r.ap.Creates != 3 || len(third.Items) != 3 {
+		t.Fatalf("third = %+v, creates %d, %v", third, r.ap.Creates, err)
 	}
 }

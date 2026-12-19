@@ -249,6 +249,12 @@ type RequestIn struct {
 	FromAddress string
 	DraftIDs    []string
 	Message     *Compose
+	// Messages is the draft-less batch: up to api.MaxBatchItems messages, each
+	// its own independent email-send request (no batch kind). Creation is best
+	// effort and idempotent: each request's key derives from the batch and the
+	// message index, so a retry of the same list resumes a partial batch and
+	// never duplicates a request. Not with Message or DraftIDs.
+	Messages []Compose
 }
 
 // Compose is a message to request without a draft: plain text, or HTML with
@@ -272,6 +278,26 @@ type RequestOut struct {
 	ApprovalURL string `json:"approval_url,omitempty"`
 	Batch       bool   `json:"batch"`
 	Items       []Item `json:"items"`
+	// Results has one entry per message of RequestIn.Messages, in order.
+	Results []MessageResult `json:"results,omitempty"`
+}
+
+// Per-entry outcomes of a Messages request.
+const (
+	ResultCreated = "created"
+	ResultFailed  = "failed"
+	// StatusPartial is RequestOut.Status when some entries failed.
+	StatusPartial = "partial"
+)
+
+// MessageResult is one entry of a Messages request. A failed entry created
+// nothing; call again with the same list to retry only what is missing.
+type MessageResult struct {
+	Index  int    `json:"index"`
+	Result string `json:"result"`
+	Item   *Item  `json:"item,omitempty"`
+	Code   string `json:"code,omitempty"`
+	Error  string `json:"error,omitempty"`
 }
 
 // CheckSendable refuses a send for an account that is not ready: the from
@@ -338,6 +364,13 @@ func (s *Service) blocked(ctx context.Context, a store.Account) *Error {
 func (s *Service) RequestSend(ctx context.Context, in RequestIn) (RequestOut, error) {
 	a := in.Account
 	switch {
+	case in.Messages != nil && (in.Message != nil || len(in.DraftIDs) > 0):
+		return RequestOut{}, errf(CodeInvalid, "pass messages, or one message, or draft ids, not a mix")
+	case in.Messages != nil && len(in.Messages) == 0:
+		return RequestOut{}, errf(CodeInvalid, "messages is empty: list at least one message")
+	case len(in.Messages) > api.MaxBatchItems:
+		return RequestOut{}, errf(CodeInvalid, "messages holds at most %d messages", api.MaxBatchItems)
+	case in.Messages != nil:
 	case in.Message != nil && len(in.DraftIDs) > 0:
 		return RequestOut{}, errf(CodeInvalid, "pass draft ids or a message, not both")
 	case in.Message == nil && len(in.DraftIDs) == 0:
@@ -349,9 +382,11 @@ func (s *Service) RequestSend(ctx context.Context, in RequestIn) (RequestOut, er
 	if e := s.CheckSendable(ctx, a, in.FromAddress); e != nil {
 		return RequestOut{}, e
 	}
+	// Not a reservation: the cap is still claimed per request at dispatch. This
+	// only refuses a batch that could never all be sent this hour.
 	if n, err := s.Store.HourlyCount(ctx, a.ID, s.now()); err != nil {
 		return RequestOut{}, errf(CodeInternal, "could not read the send counter")
-	} else if n >= a.HourlyCap {
+	} else if n >= a.HourlyCap || (in.Messages != nil && n+len(in.Messages) > a.HourlyCap) {
 		return RequestOut{}, errf(CodeRateLimited, "%s has reached its hourly send cap of %d", a.Address, a.HourlyCap)
 	}
 	p, err := s.Providers.Provider(ctx, a)
@@ -360,6 +395,10 @@ func (s *Service) RequestSend(ctx context.Context, in RequestIn) (RequestOut, er
 	}
 	noDraft := p.Capabilities().NoDraft
 	switch {
+	case in.Messages != nil && !noDraft:
+		return RequestOut{}, errf(provider.CodeUnsupportedForProvider, "%s sends from drafts: create them with email_create_draft and pass draft ids instead of messages", a.Address)
+	case in.Messages != nil:
+		return s.requestMessages(ctx, a, p, in.Messages), nil
 	case in.Message != nil && !noDraft:
 		return RequestOut{}, errf(provider.CodeUnsupportedForProvider, "%s sends from drafts: create one with email_create_draft and pass its draft_id instead of message", a.Address)
 	case in.Message == nil && noDraft:
@@ -390,6 +429,41 @@ func (s *Service) RequestSend(ctx context.Context, in RequestIn) (RequestOut, er
 	return s.requestBatch(ctx, a, items)
 }
 
+// requestMessages creates one independent request per message, one at a time
+// (each goes through the separate approver service, so the batch is not one
+// transaction). Request i is keyed by the batch (a hash of every message) and
+// i, so retrying the same list finds the requests already made and creates only
+// the missing ones. A failed entry is reported, never fatal to the others; a
+// partial batch only shows fewer items to approve.
+func (s *Service) requestMessages(ctx context.Context, a store.Account, p provider.Provider, ms []Compose) RequestOut {
+	h := sha256.New()
+	for _, m := range ms {
+		h.Write([]byte(composeKey(m) + "\n"))
+	}
+	batch := hex.EncodeToString(h.Sum(nil))
+	out := RequestOut{Status: "pending"}
+	for i, m := range ms {
+		res := MessageResult{Index: i}
+		it, err := s.requestMessageKeyed(ctx, a, p, m, fmt.Sprintf("batch:%s:%d", batch, i))
+		if err != nil {
+			res.Result, res.Code, res.Error = ResultFailed, CodeInternal, "the request failed"
+			var e *Error
+			if errors.As(err, &e) {
+				res.Code, res.Error = e.Code, e.Msg
+			}
+			out.Status = StatusPartial
+		} else {
+			res.Result, res.Item = ResultCreated, &it
+			out.Items = append(out.Items, it)
+		}
+		out.Results = append(out.Results, res)
+	}
+	if len(out.Items) == 0 {
+		out.Status = ResultFailed
+	}
+	return out
+}
+
 // requestOne runs steps 1 to 8 of email_request_send for one draft.
 func (s *Service) requestOne(ctx context.Context, a store.Account, p provider.Provider, draftID string) (Item, error) {
 	raw, err := p.GetDraftRaw(ctx, draftID)
@@ -415,6 +489,11 @@ func (s *Service) requestOne(ctx context.Context, a store.Account, p provider.Pr
 // requestMessage builds the message once with mailmsg.Build (From is the
 // account's address) and requests those bytes with no draft behind them.
 func (s *Service) requestMessage(ctx context.Context, a store.Account, p provider.Provider, m Compose) (Item, error) {
+	return s.requestMessageKeyed(ctx, a, p, m, composeKey(m))
+}
+
+// requestMessageKeyed is requestMessage with the idempotence key given.
+func (s *Service) requestMessageKeyed(ctx context.Context, a store.Account, p provider.Provider, m Compose, key string) (Item, error) {
 	raw, err := mailmsg.Build(mailmsg.Message{From: a.Address, To: m.To, Cc: m.Cc, Bcc: m.Bcc, Subject: m.Subject, Body: m.Body, HTML: m.HTML}, s.now())
 	if err != nil {
 		var pr *mailmsg.Problem
@@ -430,7 +509,7 @@ func (s *Service) requestMessage(ctx context.Context, a store.Account, p provide
 	if len(raw) > mailmsg.MaxRaw {
 		return Item{}, errf(CodeDraftTooLarge, "the message is larger than %d KB; shorten it", mailmsg.MaxRaw>>10)
 	}
-	return s.requestRaw(ctx, a, p, "", raw, composeKey(m))
+	return s.requestRaw(ctx, a, p, "", raw, key)
 }
 
 // withMessageID puts a Message-ID header on raw, in the domain of from. A
