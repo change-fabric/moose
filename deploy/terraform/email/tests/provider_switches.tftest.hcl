@@ -43,7 +43,10 @@ run "defaults_turn_both_off" {
 
 run "microsoft_enabled_turns_it_on" {
   command = plan
-  variables { microsoft_enabled = true }
+  variables {
+    microsoft_enabled   = true
+    microsoft_client_id = "00000000-0000-0000-0000-000000000000"
+  }
   plan_options {
     target = [module.email, module.calendar]
   }
@@ -52,6 +55,18 @@ run "microsoft_enabled_turns_it_on" {
     condition     = local.microsoft_switch_env == { MOOSE_EMAIL_MICROSOFT_ENABLED = "true" }
     error_message = "microsoft_enabled=true must turn Microsoft on"
   }
+}
+
+# moose-email does not start with Microsoft on and no client id, and that would
+# take Gmail down with it, so the plan refuses it.
+run "microsoft_enabled_needs_a_client_id" {
+  command = plan
+  variables { microsoft_enabled = true }
+  plan_options {
+    target = [module.email, module.calendar]
+  }
+
+  expect_failures = [var.microsoft_enabled]
 }
 
 run "bridge_leaves_proton_to_the_yaml" {

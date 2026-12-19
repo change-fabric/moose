@@ -137,9 +137,14 @@ variable "microsoft_client_secret_expires_on" {
 }
 
 variable "microsoft_enabled" {
-  description = "Turns Microsoft on for this tenant: sets MOOSE_EMAIL_MICROSOFT_ENABLED on the email and calendar functions, which overrides email.microsoft.enabled in the bundled yaml. True needs microsoft_client_id and a stored client secret, or neither function starts. It also schedules moose-email's staged-send sweep every 15 minutes and adds its alarms. False (the default) keeps Microsoft off and schedules nothing."
+  description = "Turns Microsoft on for this tenant: sets MOOSE_EMAIL_MICROSOFT_ENABLED on the email and calendar functions, which overrides email.microsoft.enabled in the bundled yaml. True needs microsoft_client_id (the plan refuses it without one) and a stored client secret, or neither function starts. It also schedules moose-email's staged-send sweep every 15 minutes and adds its alarms. False (the default) keeps Microsoft off and schedules nothing."
   type        = bool
   default     = false
+
+  validation {
+    condition     = !var.microsoft_enabled || var.microsoft_client_id != ""
+    error_message = "microsoft_enabled = true needs microsoft_client_id, or moose-email does not start."
+  }
 }
 
 variable "github_oidc_enabled" {

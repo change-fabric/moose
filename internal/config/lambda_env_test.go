@@ -66,6 +66,67 @@ func TestEmailLambdaConfigAcceptsTheEnvironmentTerraformSets(t *testing.T) {
 	}
 }
 
+// The tenant shape the owner's stacks run: microsoft_enabled = true with a
+// client id, and no Proton Bridge. Both functions get the Microsoft switch from
+// lambdas.tf, so both must accept it, or one fails at cold start after apply.
+func TestLambdaConfigsAcceptMicrosoftOnWithoutABridge(t *testing.T) {
+	shared := map[string]string{
+		"MOOSE_ENV":                        "prod",
+		"MOOSE_DYNAMO_TABLE":               "moose-email-prod",
+		"MOOSE_EMAIL_BASE_URL":             "https://moose.example.org",
+		"MOOSE_EMAIL_KMS_KEY_ID":           "arn:aws:kms:us-east-1:111122223333:key/abc",
+		"MOOSE_GOOGLE_OAUTH_SECRET_ARN":    "arn:aws:secretsmanager:us-east-1:111122223333:secret:g",
+		"MOOSE_MICROSOFT_OAUTH_SECRET_ARN": "arn:aws:secretsmanager:us-east-1:111122223333:secret:m",
+		"MOOSE_EMAIL_OWNER":                "owner",
+		"MOOSE_EMAIL_RP_ID":                "moose.example.org",
+		"MOOSE_EMAIL_RECEIPT_PUBLIC_KEY":   testPublicKeyPEM(t),
+		"MOOSE_EMAIL_APPROVER_SECRET_ARN":  "arn:aws:secretsmanager:us-east-1:111122223333:secret:h",
+		"MOOSE_EMAIL_MICROSOFT_ENABLED":    "true",
+		"MOOSE_MICROSOFT_CLIENT_ID":        "00000000-0000-0000-0000-000000000000",
+	}
+	with := func(extra map[string]string) map[string]string {
+		m := map[string]string{}
+		for k, v := range shared {
+			m[k] = v
+		}
+		for k, v := range extra {
+			m[k] = v
+		}
+		return m
+	}
+
+	email, err := Load(env(with(map[string]string{
+		"MOOSE_CONFIG":                       "../../deploy/lambda/moose-email.yaml",
+		"MOOSE_EMAIL_SMTPIMAP_ENABLED":       "false",
+		"MOOSE_EMAIL_SMTPIMAP_ALLOWED_HOSTS": "",
+		"MOOSE_EMAIL_PROTON_ENABLED":         "false",
+	})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := email.ValidateEmail(); err != nil {
+		t.Fatalf("moose-email: %v", err)
+	}
+	if !email.Email.MicrosoftEnabled() || email.Email.ProtonEnabled() {
+		t.Fatal("moose-email: want Microsoft on and Proton off")
+	}
+
+	calendar, err := Load(env(with(map[string]string{
+		"MOOSE_CONFIG":               "../../deploy/lambda/moose-calendar.yaml",
+		"MOOSE_EMAIL_SEND_LIVE":      "true",
+		"MOOSE_CALENDAR_INVITE_LIVE": "false",
+	})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := calendar.ValidateCalendar(); err != nil {
+		t.Fatalf("moose-calendar: %v", err)
+	}
+	if !calendar.Email.MicrosoftEnabled() {
+		t.Fatal("moose-calendar: want Microsoft on, matching moose-email")
+	}
+}
+
 func TestApproverLambdaConfigAcceptsTheEnvironmentTerraformSets(t *testing.T) {
 	cfg, err := Load(env(map[string]string{
 		"MOOSE_CONFIG":                    "../../deploy/lambda/moose-approver.yaml",
