@@ -32,7 +32,8 @@ github.com/change-fabric/moose/internal/accounts/store/sqlite 81.9
 github.com/change-fabric/moose/internal/approvalevent 100.0
 github.com/change-fabric/moose/internal/approvalsweep 77.6
 github.com/change-fabric/moose/internal/approver/api 38.2
-github.com/change-fabric/moose/internal/approver/pages 48.0
+github.com/change-fabric/moose/internal/approver/pages 49.0
+github.com/change-fabric/moose/internal/approver/selectlink 100.0
 github.com/change-fabric/moose/internal/approver/receipt 80.9
 github.com/change-fabric/moose/internal/approver/store 80.7
 github.com/change-fabric/moose/internal/approver/view 79.3

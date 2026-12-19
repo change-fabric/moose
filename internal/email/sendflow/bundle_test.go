@@ -50,3 +50,17 @@ func TestBundleRejectsAnExistingBatchID(t *testing.T) {
 		t.Fatalf("batch id bundled: %+v", got)
 	}
 }
+
+// A message that belongs to a pending batch is decided with its batch, so a
+// bundle link must not promise to select it.
+func TestBundleRejectsAPendingBatchChild(t *testing.T) {
+	r := newRig(t, true)
+	batch := r.batch(r.draft("a@example.com", "one", "b"), r.draft("b@example.com", "two", "b"))
+	if len(batch.Items) != 2 {
+		t.Fatalf("batch = %+v", batch)
+	}
+	got := r.svc.Bundle(ctx, "pat", []string{batch.Items[0].RequestID})
+	if got.URL != "" || len(got.Entries) != 1 || got.Entries[0].Selection != sendflow.SelectionNotPending {
+		t.Fatalf("batch child bundled: %+v", got)
+	}
+}
