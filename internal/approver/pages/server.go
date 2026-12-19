@@ -725,6 +725,9 @@ func (s *Server) signIn(w http.ResponseWriter, r *http.Request) {
 
 // queue lists pending approvals grouped by account (R8). It needs a passkey
 // sign-in first, because the list links to every pending approval.
+// /approve/queue?select=a,b (a bundle link) serves the same page: the
+// workspace passes select to the queue API, which answers per id and approves
+// nothing.
 func (s *Server) queue(w http.ResponseWriter, r *http.Request) {
 	if !s.queueAuthed(w, r) {
 		s.signIn(w, r)

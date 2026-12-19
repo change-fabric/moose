@@ -13,6 +13,7 @@ import (
 	estore "github.com/change-fabric/moose/internal/accounts/store"
 	"github.com/change-fabric/moose/internal/approver/api"
 	"github.com/change-fabric/moose/internal/approver/receipt"
+	"github.com/change-fabric/moose/internal/approver/selectlink"
 	"github.com/change-fabric/moose/internal/approver/store"
 	"github.com/change-fabric/moose/internal/approver/view"
 	"github.com/change-fabric/moose/internal/approver/webauthn"
@@ -143,9 +144,42 @@ func (s *Server) apiQueue(w http.ResponseWriter, r *http.Request) {
 		}
 		items = append(items, queueItem{ApprovalView: v, Created: q.Created.UTC(), BatchChildOf: kids[q.ID]})
 	}
-	jsonOut(w, http.StatusOK, map[string]any{
+	resp := map[string]any{
 		"version": ver, "now": now.UTC(), "csrf": s.csrfToken(w, r), "max_bulk": store.MaxBulk, "items": items,
-	})
+	}
+	if raw := r.URL.Query().Get("select"); raw != "" {
+		resp["selection"] = s.selection(r, selectlink.Parse(raw), items)
+	}
+	jsonOut(w, http.StatusOK, resp)
+}
+
+// selectionEntry is what a one-link bundle (/approve/queue?select=a,b) finds
+// for one id. The link only pre-selects: it approves nothing.
+type selectionEntry struct {
+	ID     string `json:"id"`
+	Status string `json:"status"` // selected, not_pending or unknown
+}
+
+// selection reports each id of a bundle link: selected when it is one of the
+// owner's pending items, not_pending when it is the owner's but no longer
+// pending, unknown for everything else (another owner's id is not told apart
+// from one that never existed).
+func (s *Server) selection(r *http.Request, ids []string, items []queueItem) []selectionEntry {
+	pending := map[string]bool{}
+	for _, it := range items {
+		pending[it.ID] = true
+	}
+	out := make([]selectionEntry, 0, len(ids))
+	for _, id := range ids {
+		st := "unknown"
+		if pending[id] {
+			st = "selected"
+		} else if q, err := s.Store.GetRequest(r.Context(), id); err == nil && q.Owner == s.Owner {
+			st = "not_pending"
+		}
+		out = append(out, selectionEntry{ID: id, Status: st})
+	}
+	return out
 }
 
 // apiVersion is one read of the owner's change counter and nothing else.

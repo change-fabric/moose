@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getQueue, getVersion } from "./api";
-import type { QueueItem } from "./types";
+import type { QueueItem, QueueResponse } from "./types";
 
 // A7: adaptive short polling of the owner's version counter. 15 s with jitter
 // for two minutes after the last change or interaction, then 60 s while the
@@ -39,6 +39,8 @@ export interface QueueState {
   stale: boolean;
   lastOk: number;
   skewMs: number; // server clock minus this browser's clock
+  // What a bundle link found, kept from the load that carried it.
+  selection?: NonNullable<QueueResponse["selection"]>;
 }
 
 const EMPTY: QueueState = { items: [], waiting: [], csrf: "", maxBulk: 25, loaded: false, error: "", stale: false, lastOk: 0, skewMs: 0 };
@@ -79,6 +81,7 @@ export function useQueue(random: () => number = Math.random) {
       return {
         items: m.items, waiting, csrf: q.csrf, maxBulk: q.max_bulk, loaded: true, error: "", stale: false,
         lastOk: Date.now(), skewMs: Date.parse(q.now) - Date.now(),
+        selection: q.selection ?? s.selection,
       };
     });
   }, []);

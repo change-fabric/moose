@@ -21,10 +21,11 @@ export interface Server {
   // answer overrides a route: "METHOD /path" with :id for the request id.
   routes: Record<string, (c: Call) => { status?: number; body: unknown }>;
   fail: boolean; // every request fails to connect
+  gone: string[]; // ids the server knows but are no longer pending
 }
 
 export function makeServer(items: QueueItem[], history: HistoryEntry[] = []): Server {
-  return { items, history, version: 1, now: new Date(T0 + 5 * 60000).toISOString(), pageSize: 2, calls: [], routes: {}, fail: false };
+  return { items, history, version: 1, now: new Date(T0 + 5 * 60000).toISOString(), pageSize: 2, calls: [], routes: {}, fail: false, gone: [] };
 }
 
 const Q = "/approve/queue/api/";
@@ -43,7 +44,13 @@ export function install(srv: Server) {
     const r = srv.routes[key]?.(call);
     const ok = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
     if (r) return ok(r.body, r.status ?? 200);
-    if (method === "GET" && url === Q + "queue") return ok({ version: srv.version, now: srv.now, csrf: "tok-1", max_bulk: 25, items: srv.items });
+    if (method === "GET" && (url === Q + "queue" || url.startsWith(Q + "queue?"))) {
+      const sel = new URL(url, "https://x.test").searchParams.get("select");
+      const selection = sel
+        ? sel.split(",").slice(0, 25).map((id) => ({ id, status: srv.items.some((i) => i.id === id) ? "selected" : srv.gone.includes(id) ? "not_pending" : "unknown" }))
+        : undefined;
+      return ok({ version: srv.version, now: srv.now, csrf: "tok-1", max_bulk: 25, items: srv.items, selection });
+    }
     if (method === "GET" && url === Q + "version") return ok({ version: srv.version });
     if (method === "GET" && url.startsWith(Q + "history")) {
       const at = Number(new URL(url, "https://x.test").searchParams.get("cursor") || 0);

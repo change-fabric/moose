@@ -71,6 +71,9 @@ export function Approvals() {
   // The messages left out of each batch, kept only while the batch is unchanged.
   const [leftOut, setLeftOut] = useState<Record<string, { sha: string; ids: string[] }>>({});
   const [signOutErr, setSignOutErr] = useState("");
+  // Linked requests a bundle link named that are no longer pending.
+  const [gone, setGone] = useState<string[]>([]);
+  const linked = useRef(false);
   const [tick, setTick] = useState(() => Date.now());
 
   const listRef = useRef<HTMLUListElement>(null);
@@ -185,6 +188,22 @@ export function Approvals() {
       setNotice(`${picked.length - keep.length} selected ${picked.length - keep.length === 1 ? "request changed or left" : "requests changed or left"} the queue and ${picked.length - keep.length === 1 ? "was" : "were"} removed from your selection.`);
     }
   }, [queue.state.items]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A bundle link pre-selects the owner's pending items once, opens the
+  // review, and leaves the rest as "no longer pending". It approves nothing:
+  // the passkey tap in the review still signs the items left selected.
+  useEffect(() => {
+    const sel = queue.state.selection;
+    if (linked.current || !queue.state.loaded || !sel) return;
+    linked.current = true;
+    window.history.replaceState(null, "", window.location.pathname);
+    const take = sel.filter((s) => s.status === "selected").map((s) => itemById(s.id)).filter((x): x is QueueItem => !!x && bulkable(x)).slice(0, queue.state.maxBulk);
+    setGone(sel.filter((s) => s.status === "not_pending").map((s) => s.id));
+    if (!take.length) return;
+    setSelectMode(true);
+    setPicked(take.map((x) => ({ id: x.id ?? "", sha: x.payload_sha256 ?? "" })));
+    setReview(take);
+  }, [queue.state.selection, queue.state.loaded, queue.state.items]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { setErr(""); setAsking(false); }, [currentId]);
 
@@ -527,6 +546,13 @@ export function Approvals() {
         <button type="button" className="btn quiet" onClick={() => void doSignOut()}>Sign out</button>
         {signOutErr && <p className="field-error" role="alert"><WarningIcon /> {signOutErr}</p>}
       </footer>
+
+      {gone.length > 0 && (
+        <p className="field-error" role="status">
+          <WarningIcon /> {gone.length} linked {gone.length === 1 ? "request is" : "requests are"} no longer pending and {gone.length === 1 ? "was" : "were"} not selected: {gone.join(", ")}.{" "}
+          <button type="button" className="btn quiet" onClick={() => setGone([])}>Dismiss</button>
+        </p>
+      )}
 
       <div className="toast" role="status" aria-live="polite">
         {notice && <span className="toast-msg"><CheckIcon /> {notice}</span>}
