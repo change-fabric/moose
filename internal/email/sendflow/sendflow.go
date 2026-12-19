@@ -386,7 +386,7 @@ func (s *Service) RequestSend(ctx context.Context, in RequestIn) (RequestOut, er
 	// only refuses a batch that could never all be sent this hour.
 	if n, err := s.Store.HourlyCount(ctx, a.ID, s.now()); err != nil {
 		return RequestOut{}, errf(CodeInternal, "could not read the send counter")
-	} else if n >= a.HourlyCap || (in.Messages != nil && n+len(in.Messages) > a.HourlyCap) {
+	} else if n >= a.HourlyCap || (in.Messages != nil && n+len(in.Messages)-s.sentInBatch(ctx, a, in.Messages) > a.HourlyCap) {
 		return RequestOut{}, errf(CodeRateLimited, "%s has reached its hourly send cap of %d", a.Address, a.HourlyCap)
 	}
 	p, err := s.Providers.Provider(ctx, a)
@@ -429,6 +429,32 @@ func (s *Service) RequestSend(ctx context.Context, in RequestIn) (RequestOut, er
 	return s.requestBatch(ctx, a, items)
 }
 
+// batchKey is a hash of every message in the list, in order.
+func batchKey(ms []Compose) string {
+	h := sha256.New()
+	for _, m := range ms {
+		h.Write([]byte(composeKey(m) + "\n"))
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// sentInBatch counts the entries of a resubmitted list whose first request
+// already ended sent. They are in HourlyCount, so the cap check must not count
+// them again as new capacity needed.
+func (s *Service) sentInBatch(ctx context.Context, a store.Account, ms []Compose) int {
+	batch, n := batchKey(ms), 0
+	for i := range ms {
+		prior, err := s.Store.FindApprovalByKey(ctx, idemKey(a.ID, "", fmt.Sprintf("batch:%s:%d", batch, i), 0))
+		if err != nil {
+			continue
+		}
+		if row, err := s.Store.GetSend(ctx, prior.ID); err == nil && row.State == store.SendSent {
+			n++
+		}
+	}
+	return n
+}
+
 // requestMessages creates one independent request per message, one at a time
 // (each goes through the separate approver service, so the batch is not one
 // transaction). Request i is keyed by the batch (a hash of every message) and
@@ -436,11 +462,7 @@ func (s *Service) RequestSend(ctx context.Context, in RequestIn) (RequestOut, er
 // the missing ones. A failed entry is reported, never fatal to the others; a
 // partial batch only shows fewer items to approve.
 func (s *Service) requestMessages(ctx context.Context, a store.Account, p provider.Provider, ms []Compose) RequestOut {
-	h := sha256.New()
-	for _, m := range ms {
-		h.Write([]byte(composeKey(m) + "\n"))
-	}
-	batch := hex.EncodeToString(h.Sum(nil))
+	batch := batchKey(ms)
 	out := RequestOut{Status: "pending"}
 	for i, m := range ms {
 		res := MessageResult{Index: i}
