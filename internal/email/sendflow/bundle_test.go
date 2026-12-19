@@ -38,3 +38,15 @@ func TestBundleStatusesAndLink(t *testing.T) {
 		t.Errorf("after expiry: %+v", late)
 	}
 }
+
+func TestBundleRejectsAnExistingBatchID(t *testing.T) {
+	r := newRig(t, true)
+	batch := r.batch(r.draft("a@example.com", "one", "b"), r.draft("b@example.com", "two", "b"))
+	if batch.RequestID == "" {
+		t.Fatalf("batch has no request id: %+v", batch)
+	}
+	got := r.svc.Bundle(ctx, "pat", []string{batch.RequestID})
+	if got.URL != "" || len(got.Entries) != 1 || got.Entries[0].Selection != sendflow.SelectionNotPending {
+		t.Fatalf("batch id bundled: %+v", got)
+	}
+}

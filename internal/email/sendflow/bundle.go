@@ -73,7 +73,7 @@ func (s *Service) Bundle(ctx context.Context, owner string, ids []string) Bundle
 }
 
 func (s *Service) selectable(ctx context.Context, ap store.Approval) string {
-	if ap.Status != store.ApprovalPending || !s.now().Before(ap.Expires) {
+	if ap.Kind != store.KindEmailSend || ap.Status != store.ApprovalPending || !s.now().Before(ap.Expires) {
 		return SelectionNotPending
 	}
 	if st, err := s.Approver.Status(ctx, ap.ID); err == nil && st.Status != "pending" {
