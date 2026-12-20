@@ -60,6 +60,9 @@ type RequestSendIn struct {
 	Message *sendflow.Compose `json:"message,omitempty"`
 	// Messages is up to 25 draft-less messages, each its own request.
 	Messages []sendflow.Compose `json:"messages,omitempty"`
+	// BundleWith holds request ids from earlier calls (any account or
+	// provider) to put on one approval link with the ones this call creates.
+	BundleWith []string `json:"bundle_with,omitempty"`
 }
 
 // RequestSendOut is the email_request_send output.
@@ -84,6 +87,11 @@ type RequestSendOut struct {
 	// created (with its request_id and approval_url) or failed (with a code).
 	Requests []sendflow.MessageResult `json:"requests,omitempty"`
 	Note     string                   `json:"note"`
+	// BundleURL opens the owner's queue with every id in Bundle pre-selected
+	// for one passkey tap. It only selects; the tap signs the items left
+	// selected. Set only when every id is selected.
+	BundleURL string                `json:"bundle_url,omitempty"`
+	Bundle    []sendflow.BundleEntry `json:"bundle,omitempty"`
 }
 
 func (d Deps) registerRequestSend(s *sdk.Server) {
@@ -98,10 +106,11 @@ func (d Deps) registerRequestSend(s *sdk.Server) {
 			"After the owner approves, call email_send_status to carry it out. " + WriteGuidance,
 		InputSchema: &jsonschema.Schema{
 			Type:     "object",
-			Required: []string{"account_id", "from_address"},
 			Properties: map[string]*jsonschema.Schema{
-				"account_id":   str("The sending account: its id or exact address."),
-				"from_address": str("The account's exact address, restated."),
+				"bundle_with": {Type: "array", Items: &jsonschema.Schema{Type: "string"},
+					Description: "Request ids from earlier calls (any account, Gmail or Proton) to put on ONE approval link with the requests this call creates; the output's bundle_url opens the owner's queue with them all pre-selected, and bundle lists each id as selected, unknown, not_pending or foreign. Every id must exist, be pending and be the owner's, at most 25 in all, else bundle_invalid and no link. Alone (no draft or message), it only builds the link and account_id and from_address are not needed. The link approves nothing: the owner's passkey tap does."},
+				"account_id":   str("The sending account: its id or exact address. Required unless only bundle_with is given."),
+				"from_address": str("The account's exact address, restated. Required unless only bundle_with is given."),
 				"draft_id":     str("Composite draft id (acc_...:draft) from email_create_draft."),
 				"drafts":       strList("Several composite draft ids, all from this one account, approved together."),
 				"messages": {Type: "array", MaxItems: jsonschema.Ptr(25), Description: "Up to 25 draft-less messages (Proton Mail), each the same object as message and each its own independent send request with its own approval_url. Best effort and idempotent: the response lists every message as created or failed; call again with the same list to create only the missing ones. Not with message, draft_id or drafts.",
@@ -135,6 +144,26 @@ func (d Deps) requestSend(ctx context.Context, req *sdk.CallToolRequest, in Requ
 	}
 	if bad := d.needSend(ctx); bad != nil {
 		return bad, RequestSendOut{}, nil
+	}
+	if len(in.BundleWith) > 0 {
+		creating := in.Message != nil || in.Messages != nil || in.DraftID != "" || len(in.Drafts) > 0
+		if !creating {
+			return d.bundleOnly(ctx, owner, in.BundleWith)
+		}
+		if len(in.Drafts) > 1 {
+			// A draft batch is one email-send-batch request; the bundle
+			// review and the bulk API both exclude batches, so it could not
+			// be approved from the link. Refuse before creating anything.
+			return mcpkit.ErrorResult(ctx, "bundle_invalid",
+				"bundle_with cannot include a drafts batch: the bundle link does not approve batches. Send the drafts without bundle_with, or one draft_id per call, or use messages."), RequestSendOut{}, nil
+		}
+		fresh := 1
+		if in.Messages != nil {
+			fresh = len(in.Messages)
+		}
+		if bad := d.checkBundle(ctx, owner, in.BundleWith, fresh); bad != nil {
+			return bad, RequestSendOut{}, nil
+		}
 	}
 	ids := in.Drafts
 	switch {
@@ -217,13 +246,76 @@ func (d Deps) requestSend(ctx context.Context, req *sdk.CallToolRequest, in Requ
 		note = "Each message is its own request: hand each created entry's approval_url to the owner and call email_send_status per request_id. " +
 			"A failed entry made no request; call again with the same messages to create only the missing ones (nothing is duplicated)." +
 			mcpkit.WatchNote("email_send_status")
-		return nil, RequestSendOut{Status: out.Status, Account: refOf(a), Items: out.Items, Requests: out.Results, Note: note}, nil
+		res := RequestSendOut{Status: out.Status, Account: refOf(a), Items: out.Items, Requests: out.Results, Note: note}
+		d.addBundle(ctx, owner, in.BundleWith, &res)
+		return nil, res, nil
 	}
 	if len(out.Items) == 1 && out.Items[0].Note != "" {
 		note = out.Items[0].Note
 	}
-	return nil, RequestSendOut{Status: out.Status, RequestID: out.RequestID, ApprovalURL: out.ApprovalURL, WatchURL: mcpkit.WatchURL(out.ApprovalURL), Batch: out.Batch,
-		Account: refOf(a), Items: out.Items, Note: note}, nil
+	res := RequestSendOut{Status: out.Status, RequestID: out.RequestID, ApprovalURL: out.ApprovalURL, WatchURL: mcpkit.WatchURL(out.ApprovalURL), Batch: out.Batch,
+		Account: refOf(a), Items: out.Items, Note: note}
+	d.addBundle(ctx, owner, in.BundleWith, &res)
+	return nil, res, nil
+}
+
+// maxBundle is how many requests one bundle link may select (the bulk cap).
+const maxBundle = 25
+
+// checkBundle refuses bundle_with before anything is created: every id must
+// exist, be pending and be the owner's, and with fresh new requests the total
+// must stay within the bulk cap. It names every bad id.
+func (d Deps) checkBundle(ctx context.Context, owner string, with []string, fresh int) *sdk.CallToolResult {
+	b := d.Send.Bundle(ctx, owner, with)
+	if len(b.Bad) > 0 {
+		parts := make([]string, 0, len(b.Bad))
+		for _, e := range b.Entries {
+			if e.Selection != sendflow.SelectionSelected {
+				parts = append(parts, e.RequestID+" ("+e.Selection+")")
+			}
+		}
+		return mcpkit.ErrorResult(ctx, "bundle_invalid", "no link was built; these ids cannot be bundled: "+strings.Join(parts, ", "))
+	}
+	if len(b.Entries)+fresh > maxBundle {
+		return mcpkit.ErrorResult(ctx, "bundle_invalid", fmt.Sprintf("no link was built; a bundle holds at most %d requests, this one would hold %d", maxBundle, len(b.Entries)+fresh))
+	}
+	return nil
+}
+
+// bundleOnly builds the link for ids from earlier calls and creates nothing.
+func (d Deps) bundleOnly(ctx context.Context, owner string, with []string) (*sdk.CallToolResult, RequestSendOut, error) {
+	if bad := d.checkBundle(ctx, owner, with, 0); bad != nil {
+		return bad, RequestSendOut{}, nil
+	}
+	res := RequestSendOut{Status: "bundle"}
+	d.addBundle(ctx, owner, with, &res)
+	return nil, res, nil
+}
+
+// addBundle puts the link and the per-id status on res: the requests this call
+// created plus bundle_with. A bad id leaves no link.
+func (d Deps) addBundle(ctx context.Context, owner string, with []string, res *RequestSendOut) {
+	if len(with) == 0 {
+		return
+	}
+	var ids []string
+	if res.Batch {
+		ids = append(ids, res.RequestID)
+	} else {
+		for _, it := range res.Items {
+			if it.RequestID != "" {
+				ids = append(ids, it.RequestID)
+			}
+		}
+	}
+	ids = append(ids, with...)
+	b := d.Send.Bundle(ctx, owner, ids)
+	res.Bundle, res.BundleURL = b.Entries, b.URL
+	if b.URL != "" {
+		res.Note += " bundle_url opens the owner's queue with all " + fmt.Sprint(len(b.Entries)) + " requests selected; the owner still taps their passkey once to approve."
+	} else {
+		res.Note += " No bundle_url: not every id could be selected; see bundle."
+	}
 }
 
 // ---- email_send_status ----

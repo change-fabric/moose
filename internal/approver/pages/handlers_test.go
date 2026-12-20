@@ -436,6 +436,22 @@ func TestQueueSignedIn(t *testing.T) {
 	}
 }
 
+// A bundle link's select reaches the queue API: the owner's pending id is
+// selected, the rest unknown, and nothing is decided.
+func TestQueueAPISelectionReportsEachID(t *testing.T) {
+	r := newRig(t)
+	r.enroll()
+	id := r.enableRequest("ks")
+	r.login()
+	rec := r.do(http.MethodGet, apiPrefix+"queue?select="+id+",nope", "", nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"id":"`+id+`","status":"selected"`) || !strings.Contains(rec.Body.String(), `"id":"nope","status":"unknown"`) {
+		t.Fatalf("queue?select = %d %s", rec.Code, rec.Body)
+	}
+	if rec := r.do(http.MethodGet, apiPrefix+"queue", "", nil); strings.Contains(rec.Body.String(), `"selection"`) {
+		t.Errorf("a plain queue read carries a selection: %s", rec.Body)
+	}
+}
+
 // The state of an approved send carries what became of it, so the approved
 // page can follow it; any other request carries none.
 func TestStateReportsExecution(t *testing.T) {

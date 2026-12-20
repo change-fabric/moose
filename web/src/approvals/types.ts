@@ -167,6 +167,8 @@ export interface QueueResponse {
   csrf: string;
   max_bulk: number;
   items: QueueItem[];
+  // Present only for a bundle link: what the server found for each id.
+  selection?: { id: string; status: "selected" | "not_pending" | "unknown" }[];
 }
 
 export interface HistoryEntry {

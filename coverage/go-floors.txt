@@ -32,7 +32,8 @@ github.com/change-fabric/moose/internal/accounts/store/sqlite 81.9
 github.com/change-fabric/moose/internal/approvalevent 100.0
 github.com/change-fabric/moose/internal/approvalsweep 77.6
 github.com/change-fabric/moose/internal/approver/api 38.2
-github.com/change-fabric/moose/internal/approver/pages 48.0
+github.com/change-fabric/moose/internal/approver/pages 49.0
+github.com/change-fabric/moose/internal/approver/selectlink 100.0
 github.com/change-fabric/moose/internal/approver/receipt 80.9
 github.com/change-fabric/moose/internal/approver/store 80.7
 github.com/change-fabric/moose/internal/approver/view 79.3
@@ -65,7 +66,7 @@ github.com/change-fabric/moose/internal/email/mailmsg 86.0
 github.com/change-fabric/moose/internal/email/outbox 81.3
 github.com/change-fabric/moose/internal/email/proton 90.8
 github.com/change-fabric/moose/internal/email/provider 85.7
-github.com/change-fabric/moose/internal/email/sendflow 82.6
+github.com/change-fabric/moose/internal/email/sendflow 82.7
 github.com/change-fabric/moose/internal/email/smtpimap 86.3
 github.com/change-fabric/moose/internal/email/tools 88.9
 github.com/change-fabric/moose/internal/gateway 91.5

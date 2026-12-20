@@ -109,7 +109,12 @@ export function fixView<V extends ApprovalView>(v: V): V {
   return out;
 }
 
-export const getQueue = () => call<QueueResponse>("GET", API + "queue").then((q) => ({ ...q, items: (q.items ?? []).map(fixView) }));
+// A bundle link (/approve/queue?select=a,b) is passed through so the server
+// can say, per id, what it found. It selects rows; it approves nothing.
+export const getQueue = () => {
+  const sel = new URLSearchParams(window.location.search).get("select");
+  return call<QueueResponse>("GET", API + "queue" + (sel ? "?select=" + encodeURIComponent(sel) : "")).then((q) => ({ ...q, items: (q.items ?? []).map(fixView) }));
+};
 export const getVersion = () => call<{ version: number }>("GET", API + "version");
 export const getHistoryPage = (cursor: string) =>
   call<HistoryPage>("GET", API + "history" + (cursor ? "?cursor=" + encodeURIComponent(cursor) : "")).then((p) => ({
