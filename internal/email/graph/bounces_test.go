@@ -83,3 +83,43 @@ func TestGraphFindBounces(t *testing.T) {
 		t.Fatalf("no ids = %+v, %v", got, err)
 	}
 }
+
+// TestGraphFindBouncesSearchShape pins the candidate searches: sender searches
+// carry no required text term, and the window opens SendSkew before the send.
+func TestGraphFindBouncesSearchShape(t *testing.T) {
+	var searches, filters []string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		switch {
+		case strings.HasSuffix(p, "/mailFolders/inbox"):
+			writeJSON(w, map[string]any{"id": "inboxid"})
+		case strings.HasSuffix(p, "/inbox/messages"):
+			if s := r.URL.Query().Get("$search"); s != "" {
+				searches = append(searches, s)
+			} else {
+				filters = append(filters, r.URL.Query().Get("$filter"))
+			}
+			writeJSON(w, map[string]any{"value": []map[string]any{}})
+		default:
+			writeJSON(w, map[string]any{"id": "other"})
+		}
+	}))
+	defer ts.Close()
+	g := graphapi.New(nil)
+	g.BaseURL = ts.URL + "/v1.0"
+	sent := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
+	if _, err := graph.New(g).FindBounces(context.Background(), sent, []string{"<a@example.com>"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(searches) != 2 {
+		t.Fatalf("searches = %q, want two sender searches", searches)
+	}
+	for _, s := range searches {
+		if strings.Contains(s, "delivery") || !strings.Contains(s, "from:") {
+			t.Errorf("search %q must be sender-only", s)
+		}
+	}
+	if len(filters) != 1 || !strings.Contains(filters[0], "2026-11-25T11:58:00Z") {
+		t.Errorf("filters = %q, want window from 11:58:00Z", filters)
+	}
+}

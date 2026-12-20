@@ -48,7 +48,10 @@ type Compiled struct {
 // with a receivedDateTime bound, the real After when given or the epoch.
 func CompileQuery(q provider.Query) (Compiled, error) {
 	text, to := clean(q.Text), clean(q.To)
-	if text != "" || to != "" {
+	// A bare sender name (no "@") can never equal an address in $filter, so it
+	// takes the KQL path, where from: matches display name and address.
+	bareFrom := clean(q.From) != "" && !strings.Contains(q.From, "@")
+	if text != "" || to != "" || bareFrom {
 		if q.Unread {
 			return Compiled{}, fmt.Errorf("%w: unread cannot be combined with a text or to search on Microsoft accounts", provider.ErrInvalidQuery)
 		}

@@ -31,10 +31,12 @@ func (c *Client) FindBounces(ctx context.Context, since time.Time, messageIDs []
 	seen := map[string]bool{}
 	for _, q := range []provider.Query{
 		{Subject: "Undeliverable"},
-		{From: "postmaster", Text: "delivery"},
-		{From: "mailer-daemon", Text: "delivery"},
+		{From: "postmaster"},
+		{From: "mailer-daemon"},
 	} {
-		q.Mailbox, q.After, q.Limit = provider.MailboxInbox, since, maxBounceNotices
+		// Search from SendSkew early: an immediate NDR can carry a Date just
+		// before the ledger's send time, and Evaluate applies the allowance.
+		q.Mailbox, q.After, q.Limit = provider.MailboxInbox, since.Add(-bounce.SendSkew), maxBounceNotices
 		res, err := c.Search(ctx, q)
 		if err != nil {
 			return nil, err
