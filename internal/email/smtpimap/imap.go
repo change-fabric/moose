@@ -55,8 +55,34 @@ type session struct {
 	loaded  bool
 }
 
-// open dials IMAP (implicit TLS or STARTTLS, verified TLS 1.2+) and logs in.
+// loginRetryDelays are the waits before the second and third login attempt
+// when the server says "no such user": Proton Bridge answers so for a few
+// seconds after a restart, while it loads the user. A var so tests can shrink it.
+var loginRetryDelays = []time.Duration{5 * time.Second, 10 * time.Second}
+
+// errNoSuchUser marks a login the server refused because it has not loaded the
+// user yet. It wraps provider.ErrAuth, so a refusal that outlasts the retries
+// is still an authentication failure.
+var errNoSuchUser = errors.New("no such user")
+
+// open dials IMAP and logs in, retrying a "no such user" refusal with a short
+// bounded backoff before it reports the failure as authentication.
 func (p *Provider) open(ctx context.Context) (*session, error) {
+	for i := 0; ; i++ {
+		s, err := p.openOnce(ctx)
+		if !errors.Is(err, errNoSuchUser) || i >= len(loginRetryDelays) {
+			return s, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("smtpimap: imap: %w", ctx.Err())
+		case <-time.After(loginRetryDelays[i]):
+		}
+	}
+}
+
+// openOnce dials IMAP (implicit TLS or STARTTLS, verified TLS 1.2+) and logs in.
+func (p *Provider) openOnce(ctx context.Context) (*session, error) {
 	conn, release, err := p.dial(ctx, p.cfg.IMAPHost, p.cfg.IMAPPort)
 	if err != nil {
 		return nil, err
@@ -87,6 +113,9 @@ func (p *Provider) open(ctx context.Context) (*session, error) {
 		s.close()
 		var ie *imap.Error
 		if errors.As(err, &ie) && ie.Type == imap.StatusResponseTypeNo && ie.Code != imap.ResponseCodeLimit {
+			if strings.Contains(strings.ToLower(ie.Text), "no such user") {
+				return nil, fmt.Errorf("%w: imap login: %s: %w", provider.ErrAuth, ie.Text, errNoSuchUser)
+			}
 			return nil, fmt.Errorf("%w: imap login: %s", provider.ErrAuth, ie.Text)
 		}
 		return nil, mapIMAP(ctx, err)
