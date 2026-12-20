@@ -818,3 +818,55 @@ func TestCreateDraftRefusesHostileHTMLAndHTMLWithoutText(t *testing.T) {
 		t.Errorf("html without text: %q", errText(res))
 	}
 }
+
+// TestRequestSendMessagesInput: `messages` reaches the engine, cannot be mixed
+// with message or drafts, cannot be empty, and is listed in the schema.
+func TestRequestSendMessagesInput(t *testing.T) {
+	e := newSendEnv(t, true)
+	e.sender("acc_a", "a@x.com")
+	msg := map[string]any{"to": []string{"b@y.com"}, "subject": "s", "body": "b"}
+	base := func(extra map[string]any) map[string]any {
+		args := map[string]any{"account_id": "acc_a", "from_address": "a@x.com"}
+		for k, v := range extra {
+			args[k] = v
+		}
+		return args
+	}
+	if res := e.call(tools.ToolRequestSend, base(map[string]any{"messages": []any{msg}, "message": msg}), nil); !strings.HasPrefix(errText(res), "invalid_input:") {
+		t.Errorf("messages with message: %q", errText(res))
+	}
+	if res := e.call(tools.ToolRequestSend, base(map[string]any{"messages": []any{}}), nil); !strings.HasPrefix(errText(res), "invalid_input:") {
+		t.Errorf("empty messages: %q", errText(res))
+	}
+	if res := e.call(tools.ToolRequestSend, base(map[string]any{"messages": []any{msg}}), nil); !strings.HasPrefix(errText(res), "unsupported_for_provider:") {
+		t.Errorf("messages on a drafts provider: %q", errText(res))
+	}
+	if e.ap.Creates != 0 {
+		t.Fatal("a refusal created an approval request")
+	}
+	b, _ := json.Marshal(e.listTools()[tools.ToolRequestSend].InputSchema)
+	if !strings.Contains(string(b), `"messages"`) {
+		t.Errorf("schema lacks messages: %s", b)
+	}
+}
+
+// TestRequestSendMessagesReturnsOneEntryPerRequest: on a provider without
+// drafts, each message is its own request, reported created or failed.
+func TestRequestSendMessagesReturnsOneEntryPerRequest(t *testing.T) {
+	e := newSendEnv(t, true)
+	p := e.sender("acc_a", "a@x.com")
+	p.SetCapabilities(provider.Capabilities{NoDraft: true})
+	ok := map[string]any{"to": []string{"b@y.com"}, "subject": "s", "body": "b"}
+	bad := map[string]any{"to": []string{"b@y.com"}, "subject": "t", "html": "<p>x</p>"} // html needs a text body
+	var out tools.RequestSendOut
+	res := e.call(tools.ToolRequestSend, map[string]any{"account_id": "acc_a", "from_address": "a@x.com", "messages": []any{ok, bad}}, &out)
+	if res.IsError {
+		t.Fatalf("error: %s", errText(res))
+	}
+	if out.Status != sendflow.StatusPartial || len(out.Requests) != 2 || len(out.Items) != 1 || e.ap.Creates != 1 {
+		t.Fatalf("out = %+v, creates %d", out, e.ap.Creates)
+	}
+	if out.Requests[0].Result != sendflow.ResultCreated || out.Requests[0].Item.ApprovalURL == "" || out.Requests[1].Result != sendflow.ResultFailed || out.Requests[1].Code == "" {
+		t.Fatalf("requests = %+v", out.Requests)
+	}
+}
