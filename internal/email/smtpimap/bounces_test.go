@@ -45,7 +45,7 @@ func TestSmtpImapFindBounces(t *testing.T) {
 	if out, err := p.FindBounces(ctx, later, []string{sentID}); err != nil || len(out) != 0 {
 		t.Fatalf("notice before the send = %+v, %v", out, err)
 	}
-	// Reading notices leaves them unread.
+	// The mailbox still holds all three messages.
 	if n := f.count("INBOX"); n != 3 {
 		t.Fatalf("inbox = %d messages", n)
 	}
