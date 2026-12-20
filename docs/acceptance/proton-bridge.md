@@ -90,45 +90,48 @@ First run against prod: claude.ai, the moose-email MCP, the Lambda, the tailnet,
 5. The first search, about 10 minutes after Bridge restarted, timed out (`reason: deadline`); the next one an hour later returned in time.
 6. `email_request_send` with `message` was plain text only, so an HTML send from Proton was not possible. Fixed: `message` takes an optional `html`, held to the same allow-list as `email_create_draft` and needing `body` as its text alternative; moose builds multipart/alternative bytes once and the owner approves exactly those, with the text-and-HTML check on the approval page. Not yet run against Bridge.
 
-### Finding status after the close-out run
+### Finding status after the second close-out run (2026-12-19)
 
-Nothing below is resolved. A finding resolves only when its prod check is verified; a fixing PR alone never does. Phase 1 (deploy #235 and the unscoped search check) parked at the owner phone approval for request a01f541a-59a0-445c-af33-fd820927772a, and Phases 2 and 3 were skipped behind it, so no prod check ran in this run.
+A finding resolves only when its prod check is verified in this run; a fixing PR alone never does. Checks ran 2026-12-19 around 20:33Z against prod (#235 deployed: the email Lambda changed 2026-12-18T23:22Z).
 
 | Finding | Prod check | Status | Evidence | Gate |
 | --- | --- | --- | --- | --- |
-| 1. Reaper kills Bridge | Cold-Bridge restart, then connect | not-run | Mini runbook and installer in #236 (open); the Mini reaper keep-list has no Bridge entry yet | Phase 1 deploy window; owner edits the keep-list on the Mini |
-| 2. Empty search snippets | Unscoped `email_search` on Proton shows snippets | not-run | Fix #224 merged; no prod search ran | Phase 1 approval |
-| 3. HTML-only reads as `(no text body)` | `email_get_message` on an HTML-only Proton message | not-run | Fix #229 merged | Phase 1 approval |
-| 4. Sent copy not searched | Search a unique Sent subject | not-run | Fix #235 merged, not deployed | Phase 1 approval (deploy, about 0 add, 4 change, 0 destroy) |
-| 5. Cold-Bridge search timeout | Timed unscoped search under about 10 s | not-run | Fixes #231 and #235 merged, not deployed | Phase 1 approval |
-| 6. No HTML send from Proton | HTML send over Bridge | not-run | Fix #233 merged; Google-to-Proton HTML send passed on 2026-12-18 but the Proton INBOX copy was not confirmed | Phase 7 test-matrix run, parked behind the Phase 4 owner decision |
+| 1. Reaper kills Bridge | Cold-Bridge restart, then search at 0, 5 and 10 min | failed | After `launchctl kickstart -k` the IMAP port answered, but all three searches returned `needs_reauth`, 0 results. Bridge logged `no such user` for LOGIN: the restart left it with no signed-in user. Mini runbook is #236 (open) | owner-decision: sign Bridge in (`bridge --cli`, then `login`), decide on a restart fix |
+| 2. Empty search snippets | Unscoped `email_search` shows snippets | not-run | Fix #224 landed; the unscoped page returned no hits to inspect | owner-decision: rerun after Bridge sign-in |
+| 3. HTML-only reads as `(no text body)` | `email_get_message` on a Checkr HTML-only message | verified | Readable body ("it's time to complete your background check") with links | none |
+| 4. Sent copy not searched | Search a unique Sent subject | verified | Hits include `moose Proton Bridge test send 2026-12-18` (SENT) | none |
+| 5. Cold-Bridge search timeout | Unscoped search, then cold restart | failed | First page empty, `partial`, `still_indexing`, `has_more`; cursor page gave 10 SENT hits only. Latency not measurable from MCP. After restart: `needs_reauth` | owner-decision: is an empty first partial page acceptable |
+| 6. No HTML send from Proton | HTML send over Bridge | not-run | Fix #233 landed; Proton INBOX copy unconfirmed; the test-matrix run found no valid autopilot window | owner-decision: renew the window, rerun |
 
 ### Per-PR status
 
-Status `not-run` means the PR is merged but its prod check did not run.
+Every PR below was confirmed closed-as-landed with `gh pr view` (the open ones are marked open). `verified` means a prod behavior check ran.
 
 | PR | Behavior | Check | Status | Evidence or gate |
 | --- | --- | --- | --- | --- |
-| #222 | Records the first prod Proton run | docs-check | verified | merged |
-| #215 | Connect picker calendar-only label | Connect page | not-run | Phase 2/3 gate |
-| #219 | Microsoft Sent copy found sooner | Microsoft send | not-run | Microsoft off in prod; owner decision |
-| #221 | Logo beside same-name accounts | Accounts page | not-run | Phase 2/3 gate |
-| #220 | Leave a message out of a batch | Approvals queue | not-run | Phase 7 gate |
+| #222 | Records the first prod Proton run | docs-check | verified | landed |
+| #215 | Connect picker calendar-only label | Connect page | not-run | owner-decision: needs signed-in view |
+| #219 | Microsoft Sent copy found sooner | Microsoft send | not-run | Microsoft off in prod; owner-decision |
+| #221 | Logo beside same-name accounts | Accounts page | not-run | owner-decision: signed-in view |
+| #220 | Leave a message out of a batch | Approvals queue | not-run | test-matrix run parked; renew window |
 | #191 | Outlook replies keep thread | Microsoft | not-run | Microsoft off in prod |
 | #192 | Stable Outlook search id | Microsoft | not-run | Microsoft off in prod |
 | #193 | Outlook recipient search | Microsoft | not-run | Microsoft off in prod |
-| #223 | IMAP search covers All Mail | Unscoped search | not-run | Phase 1 approval |
-| #224 | Snippets on Proton and IMAP | Search hit snippet | not-run | Phase 1 approval |
-| #229 | Text under font-size:0 wrappers | Read HTML message | not-run | Phase 1 approval |
-| #231 | Newest-first search | Cold search | not-run | Phase 1 approval |
-| #233 | Proton HTML send | HTML send | not-run | Phase 7 gate |
-| #226 | Sent means accepted, not delivered | `email_send_status` | not-run | Phase 3 skipped |
+| #223 | IMAP search covers All Mail | Unscoped search | failed | partial first page empty; see finding 5 |
+| #224 | Snippets on Proton and IMAP | Search hit snippet | not-run | no unscoped hits to inspect |
+| #229 | Text under font-size:0 wrappers | Read HTML message | verified | finding 3 |
+| #231 | Newest-first search | Cold search | failed | see finding 5 |
+| #233 | Proton HTML send | HTML send | not-run | test-matrix run parked |
+| #226 | Sent means accepted, not delivered | `email_send_status` | not-run | needs a live send; window closed |
 | #227 | `has_attachments` on Outlook hits | Microsoft | not-run | Microsoft off in prod |
-| #228 | Long provider ids whole | Provenance view | not-run | Phase 3 skipped |
-| #230 | Toast clear of decision bar | Approval page | not-run | Phase 3 skipped |
-| #232 | Lapsed enable closes once | Enable approval | not-run | Phase 3 skipped |
-| #234 | Graph coverage floor 90.8% | CI | verified | merged on green CI |
-| #235 | INBOX and Sent search, partial pages | Unscoped and Sent search | not-run | Phase 1 approval; deploy parked |
-| #225 | `/connect` serves accounts page | Signed-in `/connect` | not-run | Phase 2 skipped behind Phase 1 |
+| #228 | Long provider ids whole | Provenance view | not-run | owner-decision: approval page view |
+| #230 | Toast clear of decision bar | Approval page | not-run | owner-decision: passkey page |
+| #232 | Lapsed enable closes once | Enable approval | not-run | owner-decision: passkey |
+| #234 | Graph coverage floor 90.8% | CI | verified | landed on green CI |
+| #235 | INBOX and Sent search, partial pages | Unscoped and Sent search | verified (Sent), failed (unscoped) | findings 4 and 5 |
+| #225 | `/connect` serves accounts page | Redirects, then signed-in list | verified (redirects), not-run (list) | `/connect/google?x=1` 301 keeps the query, `/connect` 303 to `/connect/login` 200; list needs passkey sign-in |
 | #236 | Mini Bridge launchd runbook | `install_test.sh`, docs-check | open | merge bar not met after 4 rounds |
 | #237 | Gmail bounces in `email_send_status` | Bounce tests | open | merge bar not met after 4 rounds |
+| #239 | `messages` list in `email_request_send` | `TestRequestMessagesRetryResumesPartialBatchWithoutDuplicates` | open | merge bar not met after 4 rounds |
+| #240 | One-link bundle approval | `bundle.select-link.test.tsx` | open | stacked on #239; merge bar not met |
+| #241 | Microsoft bounce detection | `TestGraphFindBounces` | open | stacked on bounce-detection-proton; floor raise needs owner-decision |
