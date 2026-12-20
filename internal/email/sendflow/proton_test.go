@@ -994,3 +994,33 @@ func TestRequestMessagesRetryResumesPartialBatchWithoutDuplicates(t *testing.T) 
 		t.Fatalf("third = %+v, creates %d, %v", third, r.ap.Creates, err)
 	}
 }
+
+// A claimed (in-flight) request already holds its cap slot and a retry reuses
+// it, so it must not count as new capacity needed.
+func TestRequestMessagesRetryDoesNotRecountClaimedRequests(t *testing.T) {
+	r, _ := protonRig(t)
+	if err := r.st.UpdateAccount(ctx, r.acct.Owner, r.acct.ID, store.AccountPatch{HourlyCap: store.Ptr(3)}); err != nil {
+		t.Fatal(err)
+	}
+	a, err := r.st.GetAccount(ctx, r.acct.Owner, r.acct.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.acct = a
+	list := msgs(3)
+	r.svc.Approver = &failNth{Approver: r.ap, n: 3}
+	first, err := r.requestMessages(list)
+	if err != nil || first.Status != sendflow.StatusPartial || len(first.Items) != 2 {
+		t.Fatalf("first = %+v, %v", first, err)
+	}
+	for _, it := range first.Items {
+		row := store.SendRow{RequestID: it.RequestID, Owner: r.acct.Owner, AccountID: r.acct.ID, Created: r.clk.Now()}
+		if err := r.st.ClaimSend(ctx, row, 3); err != nil {
+			t.Fatal(err)
+		}
+	}
+	again, err := r.requestMessages(list)
+	if err != nil || len(again.Items) != 3 {
+		t.Fatalf("retry = %+v, %v; two claimed of three must not block the missing one", again, err)
+	}
+}
