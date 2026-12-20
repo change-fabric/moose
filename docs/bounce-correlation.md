@@ -22,12 +22,11 @@ when all of these hold:
 
 ## Gmail
 
-- Where the id lives: not on the send row. The row holds `provider_message_id`
-  (the Gmail message id of the Sent copy). The RFC Message-ID is the `Message-ID`
-  header of that Sent copy, read with `GetMessage` (`RFCMessageID`). A send of
-  an approved draft sends the snapshot bytes as is, so the header is the one
-  Gmail delivered. moose stamps its own id on a draft-less send
-  (`withMessageID`).
+- Where the id lives: on the send row. For Proton `provider_message_id` is the
+  RFC Message-ID the SMTP submit carried (not an IMAP id), so the status read
+  hands it to `FindBounces` as is. Gmail and Graph store their own ids and the
+  status read first gets the Message-ID from the Sent copy (`RFCMessageID`).
+  Nothing new is stored.
 - How the notice refers back: Gmail's Mail Delivery Subsystem
   (`mailer-daemon@googlemail.com`) sends a `multipart/report` whose
   `message/rfc822` (or `text/rfc822-headers`) part quotes the original headers,
@@ -43,4 +42,23 @@ when all of these hold:
   written to the formats Gmail, Postfix and Exchange document; they are not
   captured from a live account.
 
-Proton and Microsoft get their own sections in the phases that add their finders.
+## Proton
+
+- Where the id lives: not on the send row. The row holds `provider_message_id`
+  (the Bridge IMAP id of the Sent copy, `box.validity.uid`). The RFC Message-ID
+  is the `Message-ID` header of that copy, read with `GetMessage`
+  (`RFCMessageID`). Bridge keeps the header the SMTP submit carried, so it is
+  recoverable and nothing new is stored.
+- How the notice refers back: the receiving server's notice (mailer-daemon or
+  postmaster) lands in INBOX as a `multipart/report` quoting the original
+  headers, judged by the same `bounce.Evaluate` rules as Gmail.
+- Search: `FindBounces` in `internal/email/smtpimap` runs IMAP SEARCH on
+  `FROM mailer-daemon` OR `FROM postmaster` with `SINCE` over INBOX, newest
+  first, at most 50 notices, each read whole with `BODY.PEEK[]` so `\Seen`
+  is untouched. Read-only.
+- Window: the same 7 days as Gmail.
+- Fixtures: the shared `internal/email/bounce/testdata/` files, appended to the
+  fake IMAP server. No live bounce was provoked; a bad address is never mailed
+  to produce one.
+
+Microsoft gets its own section in the phase that adds its finder.

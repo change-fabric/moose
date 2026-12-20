@@ -13,6 +13,7 @@ import (
 	"math/big"
 	"net"
 	"net/mail"
+	"os"
 	"regexp"
 	"sort"
 	"strings"
@@ -27,6 +28,7 @@ import (
 	"github.com/change-fabric/moose/internal/accounts/envelope"
 	"github.com/change-fabric/moose/internal/accounts/store"
 	"github.com/change-fabric/moose/internal/approver/api"
+	"github.com/change-fabric/moose/internal/email/bounce"
 	"github.com/change-fabric/moose/internal/email/mailmsg"
 	"github.com/change-fabric/moose/internal/email/proton"
 	"github.com/change-fabric/moose/internal/email/provider"
@@ -1022,5 +1024,56 @@ func TestRequestMessagesRetryDoesNotRecountClaimedRequests(t *testing.T) {
 	again, err := r.requestMessages(list)
 	if err != nil || len(again.Items) != 3 {
 		t.Fatalf("retry = %+v, %v; two claimed of three must not block the missing one", again, err)
+	}
+}
+
+// protonBouncer is the Proton provider that can also look for notices. It
+// records the id it was asked about and judges a real notice with the real
+// parser.
+type protonBouncer struct {
+	provider.Provider
+	notice []byte
+	asked  []string
+}
+
+func (p *protonBouncer) FindBounces(_ context.Context, since time.Time, ids []string) ([]bounce.Outcome, error) {
+	p.asked = append(p.asked, ids...)
+	var out []bounce.Outcome
+	for _, id := range ids {
+		if o := bounce.Evaluate(p.notice, id, since); o.State != bounce.StateNone {
+			out = append(out, o)
+		}
+	}
+	return out, nil
+}
+
+// Proton stores the RFC Message-ID itself as the provider id, so the status
+// read must hand that to the finder rather than try to read a Sent copy.
+func TestProtonSendStatusReportsBounce(t *testing.T) {
+	notice, err := os.ReadFile("../bounce/testdata/gmail_dsn.eml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, b := protonRig(t)
+	it := r.requestMessage(hello)
+	hdr, err := mail.ReadMessage(bytes.NewReader(r.snapshot(it.RequestID)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := strings.TrimSpace(hdr.Header.Get("Message-Id"))
+	pb := &protonBouncer{Provider: b.provider(t), notice: bytes.ReplaceAll(notice, []byte("<7f3a9c21d04e4b58a1c2@example.com>"), []byte(id))}
+	r.ap.Approve(it.RequestID)
+	if out, err := r.svc.Execute(ctx, it.RequestID); err != nil || out.Status != store.SendSent {
+		t.Fatalf("Execute = %+v, %v", out, err)
+	}
+	// Swap in the finder only for the status read: the send needs the real provider.
+	r.svc.Providers.(providers)[r.acct.ID] = pb
+	r.clk.Advance(time.Minute)
+	out := r.status(it.RequestID)
+	if out.Delivery != "bounced" || out.BounceStatus != "5.1.1" {
+		t.Fatalf("status = %+v, want bounced 5.1.1", out)
+	}
+	if len(pb.asked) != 1 || pb.asked[0] != id {
+		t.Errorf("finder asked %v, want [%s]", pb.asked, id)
 	}
 }
