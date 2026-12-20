@@ -93,6 +93,11 @@ func (s *Service) inPendingBatch(ctx context.Context, kids map[string]map[string
 			if b.Status != store.ApprovalPending || !s.now().Before(b.Expires) {
 				continue
 			}
+			// Denying a batch is recorded only by the approver: its children
+			// then stand alone and can be selected again.
+			if st, err := s.Approver.Status(ctx, b.ID); err == nil && st.Status != "pending" {
+				continue
+			}
 			p, err := api.ParsePayload(b.Kind, b.Payload)
 			if err != nil || p.Batch == nil {
 				continue

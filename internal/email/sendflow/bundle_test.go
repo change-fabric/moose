@@ -64,3 +64,14 @@ func TestBundleRejectsAPendingBatchChild(t *testing.T) {
 		t.Fatalf("batch child bundled: %+v", got)
 	}
 }
+
+// Once the owner denies the batch, its children stand alone again.
+func TestBundleAcceptsChildrenOfADeniedBatch(t *testing.T) {
+	r := newRig(t, true)
+	batch := r.batch(r.draft("a@example.com", "one", "b"), r.draft("b@example.com", "two", "b"))
+	r.ap.Deny(batch.RequestID)
+	got := r.svc.Bundle(ctx, "pat", []string{batch.Items[0].RequestID})
+	if got.URL == "" || got.Entries[0].Selection != sendflow.SelectionSelected {
+		t.Fatalf("child of a denied batch: %+v", got)
+	}
+}
