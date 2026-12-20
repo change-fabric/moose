@@ -14,6 +14,9 @@ import (
 func TestSmtpImapFindBounces(t *testing.T) {
 	f := newFixture(t)
 	p := f.provider()
+	// email_send_status finds bounces through this interface, so the Proton
+	// provider must satisfy it.
+	var _ bounce.Finder = p
 	notice := func(name string) []byte {
 		t.Helper()
 		b, err := os.ReadFile(filepath.Join("..", "bounce", "testdata", name))
