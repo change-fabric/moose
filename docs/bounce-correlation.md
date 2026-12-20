@@ -61,4 +61,23 @@ when all of these hold:
   fake IMAP server. No live bounce was provoked; a bad address is never mailed
   to produce one.
 
-Microsoft gets its own section in the phase that adds its finder.
+## Microsoft
+
+- Where the id lives: not on the send row. The row holds `provider_message_id`
+  (the Graph ImmutableId of the Sent Items copy). The RFC Message-ID is that
+  copy's `internetMessageId`, read with `GetMessage` (`RFCMessageID`). The send
+  moves the staging draft to Sent Items, so the copy keeps the id the draft had
+  (spike row `send-correlation`). Recoverable, nothing new is stored.
+- How the notice refers back: Exchange sends an NDR from postmaster (or a
+  remote server sends a mailer-daemon notice) to the Inbox, as a
+  `multipart/report` quoting the original headers, judged by the same
+  `bounce.Evaluate` rules.
+- Search: `FindBounces` in `internal/email/graph` runs three read-only searches
+  over the Inbox since the send: subject `Undeliverable` (a `$filter`), and
+  sender `postmaster` or `mailer-daemon` (KQL). Hits are de-duplicated, capped at
+  50, and each is read whole with `/$value`. Read-only.
+- Window: the same 7 days as Gmail.
+- Fixtures: the shared `internal/email/bounce/testdata/` files (`exchange_ndr.eml`
+  among them), served by a fake Graph in `TestGraphFindBounces`. They are not
+  captured from a live account. `email.microsoft.enabled` stays off, so the live
+  behavior is UNVERIFIED (`docs/microsoft-graph-spike.md`, row `bounce-ndr`).

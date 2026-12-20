@@ -459,16 +459,21 @@ func (c *capped) Close() error { return c.rc.Close() }
 // X-MS-* and Thread-Index noise, so callers parse it, they do not compare it
 // byte for byte. A message over provider.MaxDraftRaw is ErrDraftTooLarge.
 func (c *Client) RawMessage(ctx context.Context, id string) ([]byte, error) {
+	return c.rawMessage(ctx, id, provider.MaxDraftRaw)
+}
+
+// rawMessage reads /$value up to limit bytes; more is ErrDraftTooLarge.
+func (c *Client) rawMessage(ctx context.Context, id string, limit int) ([]byte, error) {
 	resp, err := c.g.Do(ctx, graphapi.Request{Path: "/me/messages/" + graphapi.Segment(id) + "/$value", Header: http.Header{"Accept": {"*/*"}}})
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, provider.MaxDraftRaw+1))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
 	if err != nil {
 		return nil, fmt.Errorf("graph: read message: %w", err)
 	}
-	if len(raw) > provider.MaxDraftRaw {
+	if len(raw) > limit {
 		return nil, provider.ErrDraftTooLarge
 	}
 	return raw, nil

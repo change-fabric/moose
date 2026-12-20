@@ -122,7 +122,11 @@ func Evaluate(raw []byte, messageID string, sentAt time.Time) Outcome {
 	return fromText(out, msg, want)
 }
 
-const maxRaw = 4 << 20
+// MaxNotice is the largest delivery-failure notice read or judged. A notice
+// can carry the whole original message, so it is far larger than a draft.
+const MaxNotice = 4 << 20
+
+const maxRaw = MaxNotice
 
 // SendSkew is how far before the recorded send time a notice's Date may fall
 // and still count. Date headers have whole-second precision and the ledger
