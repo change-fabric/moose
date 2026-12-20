@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -21,6 +22,7 @@ import (
 	"github.com/change-fabric/moose/internal/accounts/store/sqlite"
 	"github.com/change-fabric/moose/internal/approver/api"
 	"github.com/change-fabric/moose/internal/approver/receipt"
+	"github.com/change-fabric/moose/internal/email/bounce"
 	"github.com/change-fabric/moose/internal/email/fake"
 	"github.com/change-fabric/moose/internal/email/mailmsg"
 	"github.com/change-fabric/moose/internal/email/provider"
@@ -1280,5 +1282,59 @@ func TestSendPreviewComparesLogosByPicture(t *testing.T) {
 	}
 	if len(want) != 0 {
 		t.Errorf("siblings missing: %v", want)
+	}
+}
+
+// bouncer is a mailbox that can look for delivery-failure notices. It reads
+// the real fixture through the real parser.
+type bouncer struct {
+	*fake.Provider
+	notice []byte
+	msgID  string
+}
+
+func (b *bouncer) GetMessage(_ context.Context, id string) (provider.Message, error) {
+	return provider.Message{ID: id, RFCMessageID: b.msgID}, nil
+}
+
+func (b *bouncer) FindBounces(_ context.Context, since time.Time, ids []string) ([]bounce.Outcome, error) {
+	var out []bounce.Outcome
+	for _, id := range ids {
+		if o := bounce.Evaluate(b.notice, id, since); o.State != bounce.StateNone {
+			out = append(out, o)
+		}
+	}
+	return out, nil
+}
+
+func TestSendStatusReportsBounce(t *testing.T) {
+	notice, err := os.ReadFile("../bounce/testdata/gmail_dsn.eml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, msgID, delivery string
+	}{
+		{"matching notice", "<7f3a9c21d04e4b58a1c2@example.com>", "bounced"},
+		{"notice for another message", "<other@example.com>", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, true)
+			r.svc.Providers.(providers)[r.acct.ID] = &bouncer{Provider: r.prov, notice: notice, msgID: tc.msgID}
+			id := r.approved(r.draft("a@example.com", "s", "b"))
+			r.status(id) // dispatches
+			r.clk.Advance(time.Minute)
+			out := r.status(id)
+			if out.Status != store.SendSent || out.Delivery != tc.delivery {
+				t.Fatalf("status %+v, want delivery %q", out, tc.delivery)
+			}
+			if tc.delivery == "bounced" {
+				if out.BounceStatus != "5.1.1" || !strings.Contains(out.BounceDiagnostic, "<untrusted") || strings.Contains(out.Note, "@") {
+					t.Errorf("bounce fields %+v", out)
+				}
+			} else if !strings.Contains(out.Note, "not confirmed") {
+				t.Errorf("note = %q", out.Note)
+			}
+		})
 	}
 }

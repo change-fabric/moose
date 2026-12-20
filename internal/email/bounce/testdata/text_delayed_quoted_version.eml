@@ -1,0 +1,18 @@
+From: Mail Delivery System <MAILER-DAEMON@old.example.net>
+To: me@example.com
+Subject: Undelivered Mail Returned to Sender
+Date: Wed, 25 Nov 2026 12:05:00 +0000
+Message-ID: <text1@old.example.net>
+Content-Type: text/plain
+
+This is the mail system. I'm sorry to have to inform you that your message
+could not be delivered.
+
+<nobody@dest.example>: host mx.dest.example said: 451 4.4.1 Connection timed out, will retry
+
+--- Original message follows ---
+
+Message-ID: <7f3a9c21d04e4b58a1c2@example.com>
+From: me@example.com
+To: nobody@dest.example
+Subject: Release 5.1.1

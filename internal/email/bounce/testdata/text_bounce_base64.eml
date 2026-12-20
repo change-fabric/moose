@@ -1,0 +1,14 @@
+From: Mail Delivery System <MAILER-DAEMON@old.example.net>
+To: me@example.com
+Subject: Undelivered Mail Returned to Sender
+Date: Wed, 25 Nov 2026 12:05:00 +0000
+Message-ID: <text1@old.example.net>
+Content-Type: text/plain
+Content-Transfer-Encoding: base64
+
+VGhpcyBpcyB0aGUgbWFpbCBzeXN0ZW0uIEknbSBzb3JyeSB0byBoYXZlIHRvIGluZm9ybSB5b3Ug
+dGhhdCB5b3VyIG1lc3NhZ2UKY291bGQgbm90IGJlIGRlbGl2ZXJlZC4KCjxub2JvZHlAZGVzdC5l
+eGFtcGxlPjogaG9zdCBteC5kZXN0LmV4YW1wbGUgc2FpZDogNTUwIDUuMS4xIFVzZXIgdW5rbm93
+bgoKLS0tIE9yaWdpbmFsIG1lc3NhZ2UgZm9sbG93cyAtLS0KCk1lc3NhZ2UtSUQ6IDw3ZjNhOWMy
+MWQwNGU0YjU4YTFjMkBleGFtcGxlLmNvbT4KRnJvbTogbWVAZXhhbXBsZS5jb20KVG86IG5vYm9k
+eUBkZXN0LmV4YW1wbGUKU3ViamVjdDogaGVsbG8K
