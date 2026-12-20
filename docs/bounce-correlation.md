@@ -22,12 +22,11 @@ when all of these hold:
 
 ## Gmail
 
-- Where the id lives: not on the send row. The row holds `provider_message_id`
-  (the Gmail message id of the Sent copy). The RFC Message-ID is the `Message-ID`
-  header of that Sent copy, read with `GetMessage` (`RFCMessageID`). A send of
-  an approved draft sends the snapshot bytes as is, so the header is the one
-  Gmail delivered. moose stamps its own id on a draft-less send
-  (`withMessageID`).
+- Where the id lives: on the send row. For Proton `provider_message_id` is the
+  RFC Message-ID the SMTP submit carried (not an IMAP id), so the status read
+  hands it to `FindBounces` as is. Gmail and Graph store their own ids and the
+  status read first gets the Message-ID from the Sent copy (`RFCMessageID`).
+  Nothing new is stored.
 - How the notice refers back: Gmail's Mail Delivery Subsystem
   (`mailer-daemon@googlemail.com`) sends a `multipart/report` whose
   `message/rfc822` (or `text/rfc822-headers`) part quotes the original headers,

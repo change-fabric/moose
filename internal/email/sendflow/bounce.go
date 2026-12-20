@@ -2,6 +2,7 @@ package sendflow
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/change-fabric/moose/internal/accounts/store"
@@ -37,11 +38,17 @@ func (s *Service) withBounce(ctx context.Context, a store.Account, row store.Sen
 	if !ok {
 		return out
 	}
-	m, err := p.GetMessage(ctx, row.ProviderMessageID)
-	if err != nil || m.RFCMessageID == "" {
-		return out
+	rfcID := row.ProviderMessageID
+	if !strings.HasPrefix(rfcID, "<") || !strings.HasSuffix(rfcID, ">") {
+		// Gmail and Graph store their own id: read the Sent copy for the header.
+		// Proton stores the RFC Message-ID itself, so it needs no read.
+		m, err := p.GetMessage(ctx, row.ProviderMessageID)
+		if err != nil || m.RFCMessageID == "" {
+			return out
+		}
+		rfcID = m.RFCMessageID
 	}
-	found, err := f.FindBounces(ctx, since, []string{m.RFCMessageID})
+	found, err := f.FindBounces(ctx, since, []string{rfcID})
 	if err != nil {
 		s.logf("find bounces", "request", row.RequestID, "err", err.Error())
 		return out
