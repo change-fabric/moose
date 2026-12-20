@@ -43,4 +43,23 @@ when all of these hold:
   written to the formats Gmail, Postfix and Exchange document; they are not
   captured from a live account.
 
-Proton and Microsoft get their own sections in the phases that add their finders.
+## Proton
+
+- Where the id lives: not on the send row. The row holds `provider_message_id`
+  (the Bridge IMAP id of the Sent copy, `box.validity.uid`). The RFC Message-ID
+  is the `Message-ID` header of that copy, read with `GetMessage`
+  (`RFCMessageID`). Bridge keeps the header the SMTP submit carried, so it is
+  recoverable and nothing new is stored.
+- How the notice refers back: the receiving server's notice (mailer-daemon or
+  postmaster) lands in INBOX as a `multipart/report` quoting the original
+  headers, judged by the same `bounce.Evaluate` rules as Gmail.
+- Search: `FindBounces` in `internal/email/smtpimap` runs IMAP SEARCH on
+  `FROM mailer-daemon` OR `FROM postmaster` with `SINCE` over INBOX, newest
+  first, at most 50 notices, each read whole with `BODY.PEEK[]` so `\Seen`
+  is untouched. Read-only.
+- Window: the same 7 days as Gmail.
+- Fixtures: the shared `internal/email/bounce/testdata/` files, appended to the
+  fake IMAP server. No live bounce was provoked; a bad address is never mailed
+  to produce one.
+
+Microsoft gets its own section in the phase that adds its finder.
