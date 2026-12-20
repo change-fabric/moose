@@ -11,6 +11,7 @@ import (
 
 	"github.com/change-fabric/moose/internal/email/bounce"
 	"github.com/change-fabric/moose/internal/email/graph"
+	"github.com/change-fabric/moose/internal/email/provider"
 	"github.com/change-fabric/moose/internal/graphapi"
 )
 
@@ -166,5 +167,41 @@ func TestGraphFindBouncesFollowsSenderSearchCursor(t *testing.T) {
 	}
 	if pages == 0 {
 		t.Error("the first sender-search page was never requested")
+	}
+}
+
+// A notice that quotes a whole original is far larger than a draft may be; it
+// must still be read and judged.
+func TestGraphFindBouncesReadsNoticeLargerThanADraft(t *testing.T) {
+	notice, err := os.ReadFile("../bounce/testdata/exchange_ndr.eml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Pad the notice's text part so it passes the draft limit but stays a notice.
+	notice = append(notice, []byte("\r\n"+strings.Repeat("x", provider.MaxDraftRaw+1024))...)
+	const sentID = "<7f3a9c21d04e4b58a1c2@example.com>"
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		switch {
+		case strings.HasSuffix(p, "/mailFolders/inbox"):
+			writeJSON(w, map[string]any{"id": "inboxid"})
+		case strings.HasSuffix(p, "/mailFolders/inbox/messages"):
+			if r.URL.Query().Get("$search") != "" {
+				writeJSON(w, map[string]any{"value": []map[string]any{}})
+				return
+			}
+			writeJSON(w, map[string]any{"value": []map[string]any{{"id": "ndr1", "parentFolderId": "inboxid", "subject": "Undeliverable: hi", "receivedDateTime": "2026-11-25T12:05:00Z"}}})
+		case strings.HasSuffix(p, "/$value"):
+			_, _ = w.Write(notice)
+		default:
+			writeJSON(w, map[string]any{"id": "other"})
+		}
+	}))
+	defer ts.Close()
+	g := graphapi.New(nil)
+	g.BaseURL = ts.URL + "/v1.0"
+	got, err := graph.New(g).FindBounces(context.Background(), time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC), []string{sentID})
+	if err != nil || len(got) != 1 || got[0].State != bounce.StateBounced {
+		t.Fatalf("got %+v, %v; a %d byte notice must be judged", got, err, len(notice))
 	}
 }

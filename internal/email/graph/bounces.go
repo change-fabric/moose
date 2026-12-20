@@ -62,7 +62,7 @@ func (c *Client) FindBounces(ctx context.Context, since time.Time, messageIDs []
 	best := map[string]bounce.Outcome{}
 	var order []string
 	for _, nid := range ids {
-		raw, err := c.RawMessage(ctx, nid)
+		raw, err := c.rawMessage(ctx, nid, bounce.MaxNotice)
 		if err != nil {
 			continue // one unreadable notice does not hide the others
 		}
