@@ -57,7 +57,7 @@ github.com/change-fabric/moose/internal/drive/core 91.7
 github.com/change-fabric/moose/internal/drive/mcp 84.7
 github.com/change-fabric/moose/internal/drive/wiring 0.0
 github.com/change-fabric/moose/internal/email/attach 94.3
-github.com/change-fabric/moose/internal/email/bounce 85.7
+github.com/change-fabric/moose/internal/email/bounce 86.9
 github.com/change-fabric/moose/internal/email/fake 83.6
 github.com/change-fabric/moose/internal/email/gmail 91.9
 github.com/change-fabric/moose/internal/email/graph 90.8
