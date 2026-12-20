@@ -12,7 +12,7 @@ const (
 	maxBounceNotices = 50
 	// maxBouncePages caps how many pages of notices one lookup follows.
 	maxBouncePages = 6
-	day              = 24 * time.Hour
+	day            = 24 * time.Hour
 )
 
 var _ bounce.Finder = (*Client)(nil)
@@ -70,21 +70,33 @@ func (c *Client) FindBounces(ctx context.Context, since time.Time, messageIDs []
 					best[id] = o
 				}
 			}
-		}
-		done := true
-		for _, id := range messageIDs {
-			if best[id].State != bounce.StateBounced {
-				done = false
+			// Stop as soon as every id is proven bounced, so a later unrelated
+			// read failure cannot erase a completed lookup.
+			if allBounced(best, messageIDs) {
+				return collect(best, order), nil
 			}
 		}
 		token = res.NextPageToken
-		if done || token == "" {
+		if token == "" {
 			break
 		}
 	}
+	return collect(best, order), nil
+}
+
+func allBounced(best map[string]bounce.Outcome, ids []string) bool {
+	for _, id := range ids {
+		if best[id].State != bounce.StateBounced {
+			return false
+		}
+	}
+	return true
+}
+
+func collect(best map[string]bounce.Outcome, order []string) []bounce.Outcome {
 	var out []bounce.Outcome
 	for _, id := range order {
 		out = append(out, best[id])
 	}
-	return out, nil
+	return out
 }

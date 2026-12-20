@@ -572,3 +572,28 @@ func TestFindBouncesFollowsPages(t *testing.T) {
 		t.Fatalf("got %+v, %v", got, err)
 	}
 }
+
+// Once every id is proven bounced, a later unrelated notice that fails to read
+// must not erase the verdict.
+func TestFindBouncesStopsOnceAllFound(t *testing.T) {
+	notice, err := os.ReadFile("../bounce/testdata/gmail_dsn.eml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/gmail/v1/users/me/messages":
+			writeJSON(w, map[string]any{"messages": []map[string]string{{"id": "n1"}, {"id": "n2"}}})
+		case strings.HasSuffix(r.URL.Path, "/n1"):
+			writeJSON(w, map[string]any{"id": "n1", "raw": b64(string(notice))})
+		default:
+			t.Errorf("fetched %s after every id was proven", r.URL.Path)
+			http.Error(w, "gone", http.StatusNotFound)
+		}
+	}))
+	got, err := c.FindBounces(context.Background(), time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC),
+		[]string{"<7f3a9c21d04e4b58a1c2@example.com>"})
+	if err != nil || len(got) != 1 || got[0].State != bounce.StateBounced {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+}

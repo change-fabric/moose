@@ -37,7 +37,7 @@ func TestParseGmailDSN(t *testing.T) {
 }
 
 func TestFailed5xxIsBounce(t *testing.T) {
-	for _, f := range []string{"gmail_dsn.eml", "postfix_dsn.eml", "exchange_ndr.eml", "text_bounce.eml"} {
+	for _, f := range []string{"gmail_dsn.eml", "postfix_dsn.eml", "exchange_ndr.eml", "text_bounce.eml", "text_bounce_base64.eml"} {
 		if o := eval(t, f, sentID, sentAt); o.State != bounce.StateBounced || o.Status == "" {
 			t.Errorf("%s: %+v", f, o)
 		}

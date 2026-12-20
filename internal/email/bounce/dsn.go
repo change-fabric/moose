@@ -292,6 +292,11 @@ func fromText(out Outcome, msg *mail.Message, want string) Outcome {
 			body = b
 		}
 	}
+	if strings.EqualFold(strings.TrimSpace(msg.Header.Get("Content-Transfer-Encoding")), "base64") {
+		if b, err := io.ReadAll(base64.NewDecoder(base64.StdEncoding, newlineStripper{bytes.NewReader(body)})); err == nil {
+			body = b
+		}
+	}
 	found := false
 	for _, m := range textIDRE.FindAllSubmatch(body, -1) {
 		if NormalizeID(string(m[1])) == want {
@@ -314,4 +319,19 @@ func firstLineWith(body, code []byte) string {
 		}
 	}
 	return ""
+}
+
+// newlineStripper drops CR and LF so the base64 decoder accepts wrapped lines.
+type newlineStripper struct{ r io.Reader }
+
+func (n newlineStripper) Read(p []byte) (int, error) {
+	c, err := n.r.Read(p)
+	j := 0
+	for i := 0; i < c; i++ {
+		if p[i] != '\r' && p[i] != '\n' {
+			p[j] = p[i]
+			j++
+		}
+	}
+	return j, err
 }
