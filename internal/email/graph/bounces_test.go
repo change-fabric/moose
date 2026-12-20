@@ -123,3 +123,48 @@ func TestGraphFindBouncesSearchShape(t *testing.T) {
 		t.Errorf("filters = %q, want window from 11:58:00Z", filters)
 	}
 }
+
+// A sender search whose first page has no usable hit, but a next page, must
+// still be followed: the notice on page two is found.
+func TestGraphFindBouncesFollowsSenderSearchCursor(t *testing.T) {
+	notice, err := os.ReadFile("../bounce/testdata/exchange_ndr.eml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const sentID = "<7f3a9c21d04e4b58a1c2@example.com>"
+	var pages int
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		switch {
+		case strings.HasSuffix(p, "/mailFolders/inbox"):
+			writeJSON(w, map[string]any{"id": "inboxid"})
+		case strings.HasSuffix(p, "/mailFolders/inbox/messages"):
+			if r.URL.Query().Get("$search") == "" {
+				writeJSON(w, map[string]any{"value": []map[string]any{}})
+				return
+			}
+			if r.URL.Query().Get("$skiptoken") == "" {
+				pages++
+				writeJSON(w, map[string]any{"value": []map[string]any{}, "@odata.nextLink": "http://x/v1.0/me/mailFolders/inbox/messages?$skiptoken=p2"})
+				return
+			}
+			writeJSON(w, map[string]any{"value": []map[string]any{{"id": "ndr1", "parentFolderId": "inboxid", "subject": "notice", "receivedDateTime": "2026-11-25T12:05:00Z"}}})
+		case strings.HasSuffix(p, "/translateExchangeIds"):
+			writeJSON(w, map[string]any{"value": []map[string]any{{"sourceId": "ndr1", "targetId": "ndr1"}}})
+		case strings.HasSuffix(p, "/$value"):
+			_, _ = w.Write(notice)
+		default:
+			writeJSON(w, map[string]any{"id": "other"})
+		}
+	}))
+	defer ts.Close()
+	g := graphapi.New(nil)
+	g.BaseURL = ts.URL + "/v1.0"
+	got, err := graph.New(g).FindBounces(context.Background(), time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC), []string{sentID})
+	if err != nil || len(got) != 1 || got[0].State != bounce.StateBounced {
+		t.Fatalf("got %+v, %v; the notice on the second page must be found", got, err)
+	}
+	if pages == 0 {
+		t.Error("the first sender-search page was never requested")
+	}
+}
