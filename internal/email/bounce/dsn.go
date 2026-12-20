@@ -61,6 +61,9 @@ var (
 	// header line, not inside prose.
 	textIDRE   = regexp.MustCompile(`(?im)^Message-ID:[ \t]*(<[^>\r\n]+>)[ \t]*\r?$`)
 	textCodeRE = regexp.MustCompile(`\b5\.\d{1,3}\.\d{1,3}\b`)
+	// quotedStartRE marks where a text notice starts quoting the original: a
+	// marker line or the first original header. Codes before it are the notice's.
+	quotedStartRE = regexp.MustCompile(`(?im)^(?:-+.*(?:original|forwarded).*|.*message follows.*|(?:From|To|Cc|Subject|Date|Message-ID):.*)$`)
 )
 
 // NormalizeID strips whitespace and one pair of angle brackets.
@@ -303,12 +306,16 @@ func fromText(out Outcome, msg *mail.Message, want string) Outcome {
 			found = true
 		}
 	}
-	code := textCodeRE.Find(body)
+	notice := body
+	if loc := quotedStartRE.FindIndex(body); loc != nil {
+		notice = body[:loc[0]]
+	}
+	code := textCodeRE.Find(notice)
 	if !found || code == nil {
 		return out
 	}
 	out.State, out.Action, out.Status = StateBounced, "failed", string(code)
-	out.Diagnostic = clean(firstLineWith(body, code), maxDiagnostic)
+	out.Diagnostic = clean(firstLineWith(notice, code), maxDiagnostic)
 	return out
 }
 

@@ -91,3 +91,8 @@ func TestDSNWithinSendSkewCounts(t *testing.T) {
 		t.Fatalf("within skew: %+v", o)
 	}
 }
+
+// A version number in the quoted original's subject is not a failure code.
+func TestQuotedVersionNumberIsNotPermanentFailure(t *testing.T) {
+	notBounce(t, "text_delayed_quoted_version.eml")
+}
