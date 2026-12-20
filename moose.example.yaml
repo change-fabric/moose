@@ -32,7 +32,7 @@ drive:
 #   provider: gmail
 #   providers: [google]      # google and/or microsoft, at least one (default [google])
 #   microsoft:
-#     enabled: false         # off in prod until Graph drafts and send land and the acceptance run is recorded
+#     enabled: false         # off in committed config until the acceptance run is recorded (MOOSE_EMAIL_MICROSOFT_ENABLED)
 #     client_id: ""           # Entra app (client) id (MOOSE_MICROSOFT_CLIENT_ID)
 #     client_secret_ref: ""   # Secrets Manager secret, JSON {client_secret} or bare (MOOSE_MICROSOFT_OAUTH_SECRET_ARN)
 #                            # in dev: MOOSE_MICROSOFT_CLIENT_SECRET

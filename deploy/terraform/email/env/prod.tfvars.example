@@ -21,12 +21,14 @@ calendar_invite_live = false
 # Microsoft (leave unset until the Entra app is registered; see docs/email-tenant.md).
 # microsoft_client_id                = "00000000-0000-0000-0000-000000000000"
 # microsoft_client_secret_expires_on = "2028-11-27" # reminder fires 30 days before
-# Set true only with email.microsoft.enabled: true in deploy/lambda/moose-email.yaml.
+# Turns Microsoft on for this tenant (no yaml edit). Store the client secret first.
 # microsoft_enabled                  = true
 
 # Proton Mail through Bridge (docs/email-tenant.md, "Proton Mail through
 # Bridge"). Leave unset until the gateway runs and the two SSM parameters exist.
-# This does not turn Proton on; email.proton.enabled does.
+# While unset, Proton is off. Once set, email.proton.enabled in the yaml decides.
+# Prod runs Proton: its tfvars MUST set proton_bridge_enabled = true, or the
+# next apply turns Proton off.
 # proton_bridge_enabled       = true
 # proton_bridge_imap_host     = "bridge-gateway" # tailnet peer name
 # proton_bridge_imap_port     = 1143

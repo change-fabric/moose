@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -73,4 +74,46 @@ func TestProtonConnectEndpointsFromConfig(t *testing.T) {
 	} else {
 		w.store.Close()
 	}
+}
+
+// TestShippedConfigStartsWithoutABridge: the shipped yaml turns Proton on, so a
+// tenant with no Bridge gateway starts only with the variable Terraform sets for
+// it. Config validation passes either way; the failure is at wiring.
+func TestShippedConfigStartsWithoutABridge(t *testing.T) {
+	build := func(protonEnabled string) (*wiring, error) {
+		t.Helper()
+		dev := devConfig(t)
+		env := map[string]string{
+			"MOOSE_CONFIG":               "../../deploy/lambda/moose-email.yaml",
+			"MOOSE_ENV":                  config.EnvDev,
+			"MOOSE_DYNAMO_TABLE":         "t",
+			"MOOSE_EMAIL_BASE_URL":       dev.Email.BaseURL,
+			"MOOSE_EMAIL_DEV_KEY":        dev.Email.DevKey,
+			"MOOSE_GOOGLE_CLIENT_ID":     dev.Email.GoogleClientID,
+			"MOOSE_GOOGLE_CLIENT_SECRET": dev.Email.GoogleClientSecret,
+			"MOOSE_EMAIL_PROTON_ENABLED": protonEnabled,
+		}
+		cfg, err := config.Load(func(k string) string { return env[k] })
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.Store = dev.Store // sqlite: the test reaches no AWS
+		if err := cfg.ValidateEmail(); err != nil {
+			t.Fatal(err)
+		}
+		return buildConnect(context.Background(), cfg, quiet, noAWS)
+	}
+
+	if w, err := build(""); err == nil {
+		_ = w.store.Close()
+		t.Error("proton on with no gateway ports started")
+	} else if !strings.Contains(err.Error(), "email.proton.imap_port") {
+		t.Errorf("err = %v, want the missing Proton port", err)
+	}
+
+	w, err := build("false")
+	if err != nil {
+		t.Fatalf("with proton turned off: %v", err)
+	}
+	_ = w.store.Close()
 }
