@@ -93,9 +93,11 @@ export function AccountRow({ account, entry, presets, csrf, primary = false, onC
   // provider's connect form for this address.
   const startForm = (action: { id: string; label: string; form?: boolean }, quiet = false) =>
     action.form && entry ? (
-      <button key={action.id} type="button" className={primary ? "btn primary" : "btn"} aria-haspopup="dialog" onClick={() => setReconnecting(true)}>
-        {action.label}
-      </button>
+      <div key={action.id} className="inline-form">
+        <button type="button" className={primary ? "btn primary" : "btn"} aria-haspopup="dialog" onClick={() => setReconnecting(true)}>
+          {action.label}
+        </button>
+      </div>
     ) : (
     <form key={action.id} method="post" action={`/connect/${encodeURIComponent(account.provider)}/start`} className="inline-form">
       <input type="hidden" name="csrf" value={csrf} />

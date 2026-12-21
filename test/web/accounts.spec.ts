@@ -25,6 +25,23 @@ for (const [name, width] of [["desktop", WIDE], ["phone", NARROW]] as const) {
       await expect(panel).toBeHidden();
     });
 
+    test(`${name}: chevrons share one column, and the space around each one expands its row`, async ({ page }) => {
+      await openAccounts(page);
+      const xs: number[] = [];
+      for (const addr of ["bookings@whitfield.example", "dana@gmail.example"]) {
+        const box = await page.locator("li.acct", { hasText: addr }).locator(".chevron").boundingBox();
+        expect(box).toBeTruthy();
+        xs.push(Math.round(box!.x));
+      }
+      // A row with Reconnect keeps its chevron in the same column as one without.
+      expect(xs[0]).toBe(xs[1]);
+      // A click 12px above the chevron, in the slot but off the icon, expands the row.
+      const toggle = page.getByRole("button", { name: /dana@gmail\.example/ });
+      const chev = (await page.locator("li.acct", { hasText: "dana@gmail.example" }).locator(".chevron").boundingBox())!;
+      await page.mouse.click(chev.x + chev.width / 2, chev.y - 12);
+      await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    });
+
     test(`${name}: Reconnect never squeezes the address`, async ({ page }) => {
       await openAccounts(page);
       const row = page.locator("li.acct", { hasText: "bookings@whitfield.example" });
