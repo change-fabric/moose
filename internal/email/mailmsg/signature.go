@@ -17,6 +17,12 @@ func WithSignature(m Message, sig string) Message {
 	if strings.TrimSpace(sig) == "" {
 		return m
 	}
+	// An HTML body needs the caller's own text alternative. Leave such a
+	// message alone so Build refuses it, rather than letting the signature
+	// stand in for the missing text.
+	if m.HTML != "" && strings.TrimSpace(m.Body) == "" {
+		return m
+	}
 	m.Body = AppendTextSignature(m.Body, sig)
 	if m.HTML != "" {
 		m.HTML = AppendHTMLSignature(m.HTML, sig)
@@ -46,8 +52,7 @@ func AppendTextSignature(body, sig string) string {
 // one, else at the end. It does nothing when the block is already there.
 func AppendHTMLSignature(body, sig string) string {
 	block := htmlBlock(sig)
-	lower := strings.ToLower(body)
-	at := strings.LastIndex(lower, "</body>")
+	at := lastIndexFoldASCII(body, "</body>")
 	if at < 0 {
 		if strings.HasSuffix(strings.TrimRight(body, " \t\r\n"), block) {
 			return body
@@ -59,4 +64,32 @@ func AppendHTMLSignature(body, sig string) string {
 		return body
 	}
 	return head + block + body[at:]
+}
+
+// lastIndexFoldASCII is strings.LastIndex with ASCII case folded. It works on
+// the original bytes, so the index is valid in s even when s holds characters
+// whose Unicode lowercase has another UTF-8 length.
+func lastIndexFoldASCII(s, sub string) int {
+	for i := len(s) - len(sub); i >= 0; i-- {
+		if asciiEqualFold(s[i:i+len(sub)], sub) {
+			return i
+		}
+	}
+	return -1
+}
+
+func asciiEqualFold(a, b string) bool {
+	for i := 0; i < len(a); i++ {
+		x, y := a[i], b[i]
+		if 'A' <= x && x <= 'Z' {
+			x += 'a' - 'A'
+		}
+		if 'A' <= y && y <= 'Z' {
+			y += 'a' - 'A'
+		}
+		if x != y {
+			return false
+		}
+	}
+	return true
 }

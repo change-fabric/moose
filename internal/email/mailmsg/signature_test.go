@@ -3,6 +3,7 @@ package mailmsg
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestAppendTextSignature(t *testing.T) {
@@ -54,5 +55,26 @@ func TestWithSignatureEmptyLeavesMessageAlone(t *testing.T) {
 	got = WithSignature(m, "Pat")
 	if !strings.HasSuffix(got.HTML, "-- <br>Pat") || !strings.HasSuffix(got.Body, "-- \nPat") {
 		t.Errorf("both parts: %+v", got)
+	}
+}
+
+func TestAppendHTMLSignatureKeepsByteOffsets(t *testing.T) {
+	// "İ" lowercases to a string of another byte length; the insert point
+	// must still be the real </BODY>.
+	got := AppendHTMLSignature("<html><BODY>İ</BODY></html>", "Pat")
+	if want := "<html><BODY>İ<br><br>-- <br>Pat</BODY></html>"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestSignatureDoesNotStandInForAMissingTextAlternative(t *testing.T) {
+	for _, body := range []string{"", "  \n"} {
+		m := WithSignature(Message{From: "a@x.com", To: []string{"b@x.com"}, Subject: "s", Body: body, HTML: "<p>hi</p>"}, "Pat")
+		if m.Body != body {
+			t.Errorf("body %q became %q", body, m.Body)
+		}
+		if _, err := Build(m, time.Unix(0, 0)); err == nil {
+			t.Errorf("body %q: an HTML-only message with a signature was built", body)
+		}
 	}
 }

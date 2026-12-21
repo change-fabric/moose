@@ -74,9 +74,13 @@ export function SignatureEditor({ account, csrf, onChange }: Props) {
           {busy ? "Saving" : "Save signature"}
         </button>
       </form>
-      <p className="muted" role="status">
-        {status}
-      </p>
+      {/* Only while there is something to say, so the row's other status
+          line (the logo's) stays the one status region when this is quiet. */}
+      {(busy || status) && (
+        <p className="muted" role="status" aria-label="Signature status">
+          {busy ? "Saving" : status}
+        </p>
+      )}
       {error && (
         <p id={`${id}-e`} className="field-error" role="alert">
           <WarningIcon /> {error}

@@ -65,3 +65,17 @@ func TestDraftWithoutSignatureIsUnchanged(t *testing.T) {
 		t.Fatalf("unsigned draft has a signature:\n%s", raw)
 	}
 }
+
+// TestSignedHTMLDraftStillNeedsATextBody pins that the signature cannot
+// satisfy the plain-text alternative an HTML draft requires.
+func TestSignedHTMLDraftStillNeedsATextBody(t *testing.T) {
+	e := newSendEnv(t, true)
+	p := e.sender("acc_a", "a@x.com")
+	if err := e.st.UpdateAccount(context.Background(), "pat", "acc_a", store.AccountPatch{Signature: store.Ptr("Pat")}); err != nil {
+		t.Fatal(err)
+	}
+	res := e.call(tools.ToolCreateDraft, map[string]any{"account_id": "acc_a", "from_address": "a@x.com", "to": []string{"c@x.com"}, "subject": "s", "body": "", "html": "<p>hi</p>"}, nil)
+	if !res.IsError || !strings.HasPrefix(errText(res), "invalid_input:") || p.DraftCount() != 0 {
+		t.Fatalf("html without text: %q, drafts %d", errText(res), p.DraftCount())
+	}
+}

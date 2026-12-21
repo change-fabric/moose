@@ -8,6 +8,7 @@ import (
 	"github.com/change-fabric/moose/internal/accounts/store"
 	"github.com/change-fabric/moose/internal/approver/api"
 	"github.com/change-fabric/moose/internal/email/mailmsg"
+	"github.com/change-fabric/moose/internal/email/sendflow"
 )
 
 // TestDraftlessSendCarriesTheAccountSignature proves a draft-less (Proton)
@@ -61,5 +62,23 @@ func TestDraftlessSendWithoutSignatureIsUnchanged(t *testing.T) {
 	}
 	if _, rest, _ := bytes.Cut(raw, crlf); !bytes.Equal(rest, want) {
 		t.Fatalf("unsigned snapshot changed:\n%s", raw)
+	}
+}
+
+// TestDraftlessSignedHTMLStillNeedsATextBody pins the same for a draft-less send.
+func TestDraftlessSignedHTMLStillNeedsATextBody(t *testing.T) {
+	r, b := protonRig(t)
+	if err := r.st.UpdateAccount(ctx, r.acct.Owner, r.acct.ID, store.AccountPatch{Signature: store.Ptr("Pat")}); err != nil {
+		t.Fatal(err)
+	}
+	a, err := r.st.GetAccount(ctx, r.acct.Owner, r.acct.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := hello
+	m.Body, m.HTML = "", "<p>hi</p>"
+	_, err = r.svc.RequestSend(ctx, sendflow.RequestIn{Account: a, FromAddress: a.Address, Message: &m})
+	if e := r.refusal(err); e.Code != sendflow.CodeNotSendable || len(b.deliveries()) != 0 {
+		t.Fatalf("refusal = %+v", e)
 	}
 }
