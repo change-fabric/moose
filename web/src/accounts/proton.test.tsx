@@ -99,10 +99,23 @@ describe("Proton connect form", () => {
     expect(Object.fromEntries(new FormData(form).entries())).toEqual({
       csrf: GOOGLE_ONLY.csrf, username: "alice@proton.example", password: "bridge-pw", pin: FP,
     });
-    expect(within(dialog).getByRole("button", { name: "Trust this certificate and connect" })).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Trust this Bridge and connect" })).toBeTruthy();
     // Cancelling drops the pin and the password and goes back to the fields.
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(field(dialog, "Bridge password").value).toBe("");
+  });
+
+  it("says at once that it is connecting when the owner trusts the Bridge, and blocks a second tap", async () => {
+    const { dialog } = await openForm();
+    type(field(dialog, "Bridge username"), "alice@proton.example");
+    type(field(dialog, "Bridge password"), "bridge-pw");
+    fireEvent.submit(dialog.querySelector("form") as HTMLFormElement);
+    await screen.findByTestId("fingerprint");
+    fireEvent.submit(dialog.querySelector("form") as HTMLFormElement);
+    const busy = within(dialog).getByRole("button", { name: "Connecting" }) as HTMLButtonElement;
+    expect(busy.disabled).toBe(true);
+    expect((within(dialog).getByRole("button", { name: "Cancel" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(dialog).getByRole("status").textContent).toContain("Checking that moose can log in to Bridge");
   });
 
   it("shows the server's words when Bridge cannot be reached and offers no pin", async () => {

@@ -37,6 +37,9 @@ export function ProtonForm({ entry, csrf, prefill = "", onBack }: { entry: Catal
   const [fingerprint, setFingerprint] = useState("");
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState(false);
+  // Set when the owner confirms the certificate: the native post takes a few
+  // seconds while the server logs in to Bridge, so the step says so at once.
+  const [confirming, setConfirming] = useState(false);
   const form = useRef<HTMLFormElement>(null);
   const id = useId();
 
@@ -70,24 +73,40 @@ export function ProtonForm({ entry, csrf, prefill = "", onBack }: { entry: Catal
   };
 
   if (fingerprint) {
+    const pairs = fingerprintText(fingerprint).split(":");
     return (
-      <form method="post" action={PROTON_ACTION} className="smtpimap-form">
+      <form method="post" action={PROTON_ACTION} className="smtpimap-form trust" onSubmit={() => setConfirming(true)} aria-busy={confirming || undefined}>
         <input type="hidden" name="csrf" value={csrf} />
         <input type="hidden" name="username" value={values.username.trim()} />
         <input type="hidden" name="password" value={values.password} />
         <input type="hidden" name="pin" value={fingerprint} />
+        <p>Confirm this is the Proton Mail Bridge on your own computer.</p>
         <p className="muted">
-          Proton Mail Bridge presented this certificate. If it is your Bridge, confirm it: moose will log in to Bridge
-          only when it presents exactly this certificate, and refuses it if it ever changes.
+          You are telling moose to trust the Bridge it reached. moose remembers this digital ID and refuses to connect
+          later if it ever changes, until you confirm again.
         </p>
-        <p className="mono" aria-label="Certificate fingerprint" data-testid="fingerprint" style={{ overflowWrap: "anywhere" }}>
-          {fingerprintText(fingerprint)}
+        <p className="muted">
+          Confirm if you just opened Bridge on your own computer and started connecting this mailbox. If you are unsure,
+          cancel.
         </p>
-        <p className="muted">SHA-256 fingerprint of the certificate.</p>
+        <div className="trust-id">
+          <p className="trust-label">Bridge&apos;s digital ID (certificate fingerprint)</p>
+          <p className="mono trust-fp" aria-label="Certificate fingerprint" data-testid="fingerprint">
+            {pairs.map((p, i) => (
+              <span key={i}>{i < pairs.length - 1 ? `${p}:` : p}</span>
+            ))}
+          </p>
+        </div>
+        {confirming && (
+          <p role="status" className="muted">
+            Checking that moose can log in to Bridge. This takes a few seconds.
+          </p>
+        )}
         <div className="picker-actions">
           <button
             type="button"
             className="btn"
+            disabled={confirming}
             onClick={() => {
               setFingerprint("");
               setValues((v) => ({ ...v, password: "" }));
@@ -95,8 +114,8 @@ export function ProtonForm({ entry, csrf, prefill = "", onBack }: { entry: Catal
           >
             Cancel
           </button>
-          <button type="submit" className="btn primary">
-            Trust this certificate and connect
+          <button type="submit" className="btn primary" disabled={confirming}>
+            {confirming ? "Connecting" : "Trust this Bridge and connect"}
           </button>
         </div>
       </form>
