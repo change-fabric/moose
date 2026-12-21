@@ -119,15 +119,18 @@ describe("SMTP and IMAP connect form", () => {
     expect(within(screen.getByRole("dialog")).getByRole("button", { name: /Other mail/ })).toBeTruthy();
   });
 
-  it("shows an account that needs reconnecting with the catalog's words and no reconnect button", async () => {
+  it("shows an account that needs reconnecting with a Reconnect that opens its form prefilled", async () => {
     await renderAccounts(SMTPIMAP_ENABLED);
     const row = screen.getByText("bob@qa.test").closest("li") as HTMLElement;
     expect(within(row).getByText("Needs reconnect")).toBeTruthy();
-    expect(within(row).queryByRole("button", { name: /Reconnect/ })).toBeNull();
+    expect(row.querySelector('form[action*="/start"]')).toBeNull();
+    fireEvent.click(within(row).getByRole("button", { name: "Reconnect" }));
+    const dialog = screen.getByRole("dialog", { name: /^Reconnect / });
+    expect((within(dialog).getAllByRole("textbox")[0] as HTMLInputElement).value).toBe("bob@qa.test");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Back" }));
     fireEvent.click(within(row).getAllByRole("button")[0] as HTMLElement);
     const region = screen.getByRole("region", { name: "bob@qa.test details" });
-    expect(region.textContent).toContain("moose cannot log in to this mailbox. Connect the same address again with its current password to restore it.");
-    expect(region.textContent).not.toContain("Reconnect with");
+    expect(region.textContent).toContain("moose cannot log in to this mailbox. Reconnect with its current password to restore it.");
     expect(region.textContent).toContain("Calendar is not available for Other mail (SMTP and IMAP) accounts.");
   });
 
