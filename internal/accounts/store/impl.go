@@ -208,6 +208,13 @@ func (s *impl) UpdateAccount(ctx context.Context, owner, id string, p AccountPat
 		}
 		wantNick = display
 	}
+	if p.Signature != nil {
+		sig, err := NormalizeSignature(*p.Signature)
+		if err != nil {
+			return err
+		}
+		p.Signature = &sig
+	}
 	if p.Color != nil || p.Pattern != nil {
 		var c, pt string
 		if p.Color != nil {
@@ -283,6 +290,9 @@ func applyPatch(a *Account, p AccountPatch, nickname string) {
 	}
 	if p.InviteEnabled != nil {
 		a.InviteEnabled = *p.InviteEnabled
+	}
+	if p.Signature != nil {
+		a.Signature = *p.Signature
 	}
 	if p.Status != nil {
 		a.Status = *p.Status

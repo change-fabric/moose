@@ -42,6 +42,7 @@ var (
 	ErrAlreadyClaimed    = errors.New("emailstore: send already claimed")
 	ErrLeaseHeld         = errors.New("emailstore: another worker holds a live lease on this send")
 	ErrRateLimited       = errors.New("emailstore: hourly cap reached")
+	ErrInvalidSignature  = errors.New("emailstore: signature must be at most 1000 characters of plain text")
 	ErrInvalidNickname   = errors.New("emailstore: nickname must be 1 to 24 characters with no control characters")
 	ErrInvalidTransition = errors.New("emailstore: state does not allow this transition")
 )
@@ -128,7 +129,11 @@ type Account struct {
 	// LogoID names the account's current logo, empty when it has none. The
 	// picture is in a row of its own (AccountLogo), so listing accounts never
 	// reads it. Only SetAccountLogo and DisconnectAccount change it.
-	LogoID      string     `json:"logo_id,omitempty"`
+	LogoID string `json:"logo_id,omitempty"`
+	// Signature is the owner's plain-text sign-off, appended to the body of
+	// every message moose builds for this account. Empty means none. Only the
+	// owner sets it, on the accounts page; NormalizeSignature bounds it.
+	Signature   string     `json:"signature,omitempty"`
 	Status      string     `json:"status"`
 	LastSyncAt  *time.Time `json:"last_sync_at,omitempty"`
 	LastError   string     `json:"last_error,omitempty"`
@@ -527,6 +532,7 @@ type AccountPatch struct {
 	HourlyCap     *int
 	SendEnabled   *bool
 	InviteEnabled *bool
+	Signature     *string // checked by NormalizeSignature; "" clears it
 	Status        *string
 	LastError     *string
 	LastSyncAt    *time.Time
@@ -825,6 +831,34 @@ func NormalizeNickname(nick string) (display, slug string, err error) {
 	}
 	slug = strings.Join(strings.Fields(strings.ToLower(display)), "-")
 	return display, slug, nil
+}
+
+// MaxSignatureRunes caps an account signature.
+const MaxSignatureRunes = 1000
+
+// NormalizeSignature validates a signature and returns its stored form: CRLF
+// folded to LF, trailing whitespace on each line and blank lines at either end
+// dropped. It allows at most MaxSignatureRunes characters and no control
+// characters other than newline and tab. An empty result means no signature.
+func NormalizeSignature(sig string) (string, error) {
+	if !utf8.ValidString(sig) {
+		return "", ErrInvalidSignature
+	}
+	sig = strings.ReplaceAll(sig, "\r\n", "\n")
+	lines := strings.Split(sig, "\n")
+	for i, l := range lines {
+		lines[i] = strings.TrimRight(l, " \t")
+	}
+	sig = strings.Trim(strings.Join(lines, "\n"), "\n")
+	if utf8.RuneCountInString(sig) > MaxSignatureRunes {
+		return "", ErrInvalidSignature
+	}
+	for _, r := range sig {
+		if r != '\n' && r != '\t' && unicode.IsControl(r) {
+			return "", ErrInvalidSignature
+		}
+	}
+	return sig, nil
 }
 
 // MarkNeedsReauth records needs_reauth and reason on the stored account

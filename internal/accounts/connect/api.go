@@ -3,6 +3,7 @@ package connect
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -95,6 +96,9 @@ type AccountView struct {
 	// Logo is the id of the account's logo, for GET accounts/{id}/logo/{logo}.
 	// Absent when there is none and the client paints the colour alone.
 	Logo string `json:"logo,omitempty"`
+	// Signature is the plain-text sign-off moose appends to this account's
+	// messages. Only this page sets it; no MCP tool reads or writes it.
+	Signature string `json:"signature,omitempty"`
 	// LastUsed is the sentence the page used ("Last used by Claude ...").
 	LastUsed      string `json:"last_used"`
 	Problem       string `json:"problem,omitempty"`
@@ -165,6 +169,7 @@ func (s *Server) apiRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+APIPrefix+"accounts/{id}/grant-calendar", s.apiGrantCalendar)
 	mux.HandleFunc("POST "+APIPrefix+"accounts/{id}/disconnect", s.apiDisconnect)
 	mux.HandleFunc("PATCH "+APIPrefix+"accounts/{id}/color", s.apiColor)
+	mux.HandleFunc("PUT "+APIPrefix+"accounts/{id}/signature", s.apiSignature)
 	mux.HandleFunc("PUT "+APIPrefix+"accounts/{id}/logo", s.apiSetLogo)
 	mux.HandleFunc("DELETE "+APIPrefix+"accounts/{id}/logo", s.apiRemoveLogo)
 	mux.HandleFunc("GET "+APIPrefix+"accounts/{id}/logo/{logo}", s.apiLogo)
@@ -303,7 +308,7 @@ func accountView(rv rowView, a store.Account, cat map[string]Entry) AccountView 
 			Name: look.Name, Hex: look.Hex, Ink: look.Ink, Overlay: look.D.Overlay, Tint: look.D.Tint, TintDark: look.D.TintDark,
 			Border: look.D.Border, Ring: look.D.Ring, Pattern: look.Pattern, Preset: palette.PresetIndex(look.Hex) >= 0,
 		},
-		Logo: a.LogoID, LastUsed: rv.LastSync, Problem: rv.Problem, LastError: rv.LastError,
+		Logo: a.LogoID, Signature: a.Signature, LastUsed: rv.LastSync, Problem: rv.Problem, LastError: rv.LastError,
 		CanDisconnect: !rv.Disconnected, States: []string{}, Actions: []Action{},
 	}
 	if rv.CanReconnect {
@@ -553,6 +558,44 @@ func (s *Server) apiColor(w http.ResponseWriter, r *http.Request) {
 	s.apiUpdated(w, r, owner, a.ID)
 }
 
+// apiSignature sets or clears an account's signature. The text is stored as
+// plain text and escaped wherever it is rendered into HTML.
+func (s *Server) apiSignature(w http.ResponseWriter, r *http.Request) {
+	owner, ok := s.apiMutation(w, r)
+	if !ok {
+		return
+	}
+	a, ok := s.apiAccountFor(w, r, owner)
+	if !ok {
+		return
+	}
+	var body struct {
+		Signature *string `json:"signature"`
+	}
+	if !decodeBodyLimit(w, r, &body, signatureBodyLimit) {
+		return
+	}
+	if body.Signature == nil {
+		writeAPIError(w, http.StatusBadRequest, "bad_request", "Send the signature, or an empty one to remove it.", nil)
+		return
+	}
+	sig, err := store.NormalizeSignature(*body.Signature)
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid_signature",
+			fmt.Sprintf("Keep the signature to %d characters of plain text.", store.MaxSignatureRunes), nil)
+		return
+	}
+	if err := s.d.Store.UpdateAccount(r.Context(), owner, a.ID, store.AccountPatch{Signature: store.Ptr(sig)}); err != nil {
+		s.apiOpFail(w, internalErr("set signature", err))
+		return
+	}
+	s.apiUpdated(w, r, owner, a.ID)
+}
+
+// signatureBodyLimit fits MaxSignatureRunes characters even when every one is
+// JSON-escaped as \uXXXX.
+const signatureBodyLimit = 16 << 10
+
 // apiUpdated answers a mutation with the account as it is now.
 func (s *Server) apiUpdated(w http.ResponseWriter, r *http.Request, owner, id string) {
 	a, oe := s.lookupAccount(r.Context(), owner, id)
@@ -566,7 +609,12 @@ func (s *Server) apiUpdated(w http.ResponseWriter, r *http.Request, owner, id st
 
 // decodeBody reads a small JSON object, refusing unknown shapes and large bodies.
 func decodeBody(w http.ResponseWriter, r *http.Request, v any) bool {
-	dec := json.NewDecoder(io.LimitReader(r.Body, 4096))
+	return decodeBodyLimit(w, r, v, 4096)
+}
+
+// decodeBodyLimit is decodeBody with a body cap of limit bytes.
+func decodeBodyLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
+	dec := json.NewDecoder(io.LimitReader(r.Body, limit))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil && !errors.Is(err, io.EOF) {
 		writeAPIError(w, http.StatusBadRequest, "bad_request", "The request body was not valid.", nil)

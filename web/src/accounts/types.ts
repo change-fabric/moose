@@ -45,6 +45,8 @@ export interface Account {
   color: AccountColor;
   // The id of the account's logo; absent when it has none.
   logo?: string;
+  // The plain-text signature moose appends to this account's messages.
+  signature?: string;
   last_used: string;
   problem?: string;
   last_error?: string;

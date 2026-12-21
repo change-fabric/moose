@@ -520,7 +520,10 @@ func (s *Service) requestMessage(ctx context.Context, a store.Account, p provide
 
 // requestMessageKeyed is requestMessage with the idempotence key given.
 func (s *Service) requestMessageKeyed(ctx context.Context, a store.Account, p provider.Provider, m Compose, key string) (Item, error) {
-	raw, err := mailmsg.Build(mailmsg.Message{From: a.Address, To: m.To, Cc: m.Cc, Bcc: m.Bcc, Subject: m.Subject, Body: m.Body, HTML: m.HTML}, s.now())
+	msg := mailmsg.Message{From: a.Address, To: m.To, Cc: m.Cc, Bcc: m.Bcc, Subject: m.Subject, Body: m.Body, HTML: m.HTML}
+	// The account signature is part of the approved bytes, so the payload
+	// hash and the approval page cover it.
+	raw, err := mailmsg.Build(mailmsg.WithSignature(msg, a.Signature), s.now())
 	if err != nil {
 		var pr *mailmsg.Problem
 		if errors.As(err, &pr) {
