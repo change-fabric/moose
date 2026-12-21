@@ -45,6 +45,9 @@
    sits just left of the slot. The chevron stays inside the toggle button. */
 .acct-head { position: relative; display: flex; align-items: center; gap: var(--space-3); padding-right: calc(var(--space-4) + 16px + var(--space-2)); }
 .acct-toggle .chevron { position: absolute; right: var(--space-4); top: 50%; transform: translateY(-50%); }
+/* The slot is outside the toggle's box, so this pseudo-element (part of the
+   button) stretches the toggle's hit area over the whole slot. */
+.acct-toggle::after { content: ""; position: absolute; top: 0; bottom: 0; right: 0; width: calc(var(--space-4) + 16px + var(--space-2)); }
 .acct-toggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-3); min-height: var(--target); padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4); font: inherit; color: inherit; text-align: left; background: none; border: 0; cursor: pointer; }
 .acct-toggle[aria-expanded="true"] .chevron { transform: translateY(-50%) rotate(180deg); }
 .acct-main { flex: 1; min-width: 0; display: grid; gap: 2px; }
