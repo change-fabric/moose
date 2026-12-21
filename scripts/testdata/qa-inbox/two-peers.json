@@ -1,0 +1,16 @@
+{
+  "OWNER": [
+    {"from": "alpha", "subject": "[issue #10] alpha first", "created": "t1", "cursor": "c1"},
+    {"from": "beta", "subject": "[issue #20] beta first", "created": "t2", "cursor": "c2"},
+    {"from": "alpha", "subject": "[question] alpha asks?", "created": "t3", "cursor": "c3"},
+    {"from": "beta", "subject": "[issue #21] beta second", "created": "t4", "cursor": "c4"},
+    {"from": "gamma", "subject": "[issue #99] not listed", "created": "t5", "cursor": "c5"},
+    {"from": "beta", "subject": "[resend] [issue #20] beta first", "created": "t6", "cursor": "c6"}
+  ],
+  "ALPHA": [
+    {"from": "owner", "subject": "ack [issue #21]", "created": "t7", "cursor": "c7"}
+  ],
+  "BETA": [
+    {"from": "owner", "subject": "ack [issue #10]", "created": "t8", "cursor": "c8"}
+  ]
+}
