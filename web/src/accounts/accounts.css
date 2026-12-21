@@ -153,6 +153,13 @@
 .step .picker-actions { margin-top: var(--space-4); }
 .picker-actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
 .smtpimap-form { margin-top: var(--space-3); }
+.trust > p { margin: 0 0 var(--space-3); }
+.trust-id { margin: var(--space-4) 0; padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius); }
+.trust-label { margin: 0 0 var(--space-1); font-size: var(--text-sm); color: var(--muted); }
+/* Breaks fall only between byte pairs, never inside one. */
+.trust-fp { margin: 0; font-size: var(--text-sm); color: var(--muted); }
+.trust-fp span { display: inline-block; }
+.trust .picker-actions { margin-top: var(--space-5); }
 .smtpimap-form .field p { margin: var(--space-1) 0 0; font-size: var(--text-sm); }
 .smtpimap-form .field-error { font-size: var(--text-base); }
 

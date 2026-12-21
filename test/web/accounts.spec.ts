@@ -312,7 +312,7 @@ test.describe("accounts: Proton Mail through Bridge", () => {
     // Nothing is stored until the owner confirms.
     const before = (await (await page.request.get("/connect/api/accounts")).json()) as { accounts: { address: string }[] };
     expect(before.accounts.some((a) => a.address === login && a.address !== "")).toBe(false);
-    await dialog.getByRole("button", { name: "Trust this certificate and connect" }).click();
+    await dialog.getByRole("button", { name: "Trust this Bridge and connect" }).click();
     await expect(page.getByRole("status").filter({ hasText: `Connected ${login}.` })).toBeVisible();
     const api = await (await page.request.get("/connect/api/accounts")).text();
     expect(api).not.toContain(password);
@@ -325,7 +325,7 @@ test.describe("accounts: Proton Mail through Bridge", () => {
     await dialog.getByLabel("Bridge username").fill("alice@qa.test");
     await dialog.getByLabel("Bridge password").fill("not-the-bridge-password");
     await dialog.getByRole("button", { name: "Continue" }).click();
-    await dialog.getByRole("button", { name: "Trust this certificate and connect" }).click();
+    await dialog.getByRole("button", { name: "Trust this Bridge and connect" }).click();
     await expect(page.getByRole("heading", { name: "Could not log in" })).toBeVisible();
     await expect(page.getByText("Nothing was saved.")).toBeVisible();
     expect(await page.content()).not.toContain("not-the-bridge-password");
