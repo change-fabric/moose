@@ -47,6 +47,9 @@ const (
 type Action struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
+	// Form is set on a Reconnect that reopens the provider's connect form
+	// instead of posting to an OAuth start route.
+	Form bool `json:"form,omitempty"`
 }
 
 // CapabilityView is one capability row of an expanded account.
@@ -304,10 +307,10 @@ func accountView(rv rowView, a store.Account, cat map[string]Entry) AccountView 
 		CanDisconnect: !rv.Disconnected, States: []string{}, Actions: []Action{},
 	}
 	if rv.CanReconnect {
-		v.Actions = append(v.Actions, Action{ActReconnect, "Reconnect"})
+		v.Actions = append(v.Actions, Action{ID: ActReconnect, Label: "Reconnect", Form: rv.ReconnectByForm})
 	}
 	if rv.CanRefreshConsent {
-		v.Actions = append(v.Actions, Action{ActRefreshConsent, "Reconnect with " + rv.ProviderLabel})
+		v.Actions = append(v.Actions, Action{ID: ActRefreshConsent, Label: "Reconnect with " + rv.ProviderLabel})
 	}
 	off := rv.Status == store.StatusProviderDisabled
 	if !off {
@@ -356,7 +359,7 @@ func sendCap(rv rowView, a store.Account, entry Entry, off bool) CapabilityView 
 	switch {
 	case rv.SendEnabled:
 		c.State, c.Summary = "on", "On"
-		c.Actions = append(c.Actions, Action{ActDisableSend, "Turn off sending"})
+		c.Actions = append(c.Actions, Action{ID: ActDisableSend, Label: "Turn off sending"})
 	case mode == SendReadOnly:
 		c.State, c.Summary, c.Note = "read_only", "Read only", rv.ReadOnlyNote
 	case mode == SendUnsupported:
@@ -369,7 +372,7 @@ func sendCap(rv rowView, a store.Account, entry Entry, off bool) CapabilityView 
 			c.Summary = "Needs permission"
 		}
 		if rv.CanEnableSend {
-			c.Actions = append(c.Actions, Action{ActEnableSend, "Enable sending"})
+			c.Actions = append(c.Actions, Action{ID: ActEnableSend, Label: "Enable sending"})
 		}
 	}
 	return c
@@ -392,7 +395,7 @@ func calendarCap(rv rowView, entry Entry, off bool) CapabilityView {
 		c.State = map[string]string{"Granted": "granted", "Partly granted": "partial", "Not granted": "not_granted"}[rv.Calendar]
 		c.Summary, c.Note = rv.Calendar, rv.CalendarNote
 		if rv.CanGrantCalendar {
-			c.Actions = append(c.Actions, Action{ActGrantCalendar, rv.GrantLabel})
+			c.Actions = append(c.Actions, Action{ID: ActGrantCalendar, Label: rv.GrantLabel})
 		}
 	}
 	return c

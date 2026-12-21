@@ -72,7 +72,7 @@ function Step({ entry, csrf, onBack }: { entry: CatalogEntry; csrf: string; onBa
 }
 
 // Form is the second step of a provider that connects by credentials.
-function Form(props: { entry: CatalogEntry; csrf: string; onBack: () => void }) {
+function Form(props: { entry: CatalogEntry; csrf: string; prefill?: string; onBack: () => void }) {
   if (props.entry.connect === "credentials_pinned") return <ProtonForm {...props} />;
   if (props.entry.connect === "credentials") return <SmtpImapForm {...props} />;
   return <Step {...props} />;
@@ -101,12 +101,27 @@ function Row({ e, onPick }: { e: CatalogEntry; onPick: (e: CatalogEntry) => void
 // catalog's order (active first). The list is a logo, a name and one subtitle
 // per provider; tapping an active one opens its short second step in the same
 // dialog. A coming-soon row is aria-disabled, sends nothing and goes nowhere.
-export function ProviderPicker({ catalog, csrf, onClose }: { catalog: CatalogEntry[]; csrf: string; onClose: () => void }) {
+// initial opens the dialog at that provider's step, with prefill as the
+// address, for a Reconnect; Back then closes it, since there is no list to
+// return to.
+export function ProviderPicker({
+  catalog,
+  csrf,
+  onClose,
+  initial,
+  prefill,
+}: {
+  catalog: CatalogEntry[];
+  csrf: string;
+  onClose: () => void;
+  initial?: CatalogEntry;
+  prefill?: string;
+}) {
   const ref = useRef<HTMLDialogElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const titleId = useId();
   // The provider whose step is showing instead of the list.
-  const [filling, setFilling] = useState<CatalogEntry | null>(null);
+  const [filling, setFilling] = useState<CatalogEntry | null>(initial ?? null);
 
   useEffect(() => {
     const dlg = ref.current;
@@ -150,10 +165,10 @@ export function ProviderPicker({ catalog, csrf, onClose }: { catalog: CatalogEnt
     >
       <div className="picker-body">
         <h2 id={titleId} ref={title} tabIndex={-1}>
-          {filling ? `Connect ${filling.label}` : "Connect an account"}
+          {filling ? `${initial ? "Reconnect" : "Connect"} ${filling.label}` : "Connect an account"}
         </h2>
         {filling ? (
-          <Form entry={filling} csrf={csrf} onBack={() => setFilling(null)} />
+          <Form entry={filling} csrf={csrf} prefill={initial ? prefill : undefined} onBack={initial ? onClose : () => setFilling(null)} />
         ) : (
           <>
             <p className="muted">Choose where the mailbox lives.</p>

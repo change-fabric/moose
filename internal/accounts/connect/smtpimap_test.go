@@ -263,8 +263,9 @@ func TestSMTPIMAPCatalogRowAndAccountView(t *testing.T) {
 			view = v
 		}
 	}
-	for _, act := range view.Actions {
-		t.Errorf("a form-connected account offers the OAuth action %q", act.ID)
+	// Its only action is a Reconnect that reopens the form, never an OAuth start.
+	if len(view.Actions) != 1 || view.Actions[0].ID != connect.ActReconnect || !view.Actions[0].Form {
+		t.Errorf("actions = %+v, want one form Reconnect", view.Actions)
 	}
 	if len(view.States) != 1 || view.States[0] != connect.StateNeedsReauth {
 		t.Errorf("states = %v, want needs_reauth", view.States)

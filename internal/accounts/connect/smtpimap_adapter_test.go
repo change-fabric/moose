@@ -1,6 +1,7 @@
 package connect
 
 import (
+	"strings"
 	"context"
 	"testing"
 
@@ -39,8 +40,11 @@ func TestSMTPIMAPAdapterHasNoOAuthSide(t *testing.T) {
 	if got := providerLabel(NewRegistry(), ProviderSMTPIMAP); got != a.Label() {
 		t.Errorf("label with the provider off = %q", got)
 	}
-	if problemFor("invalid_grant", "X", true) == problemText("invalid_grant", "X") || problemFor("provider_error", "X", true) != problemText("provider_error", "X") || problemFor("", "X", true) != "" {
-		t.Error("problemFor does not tell form-connected accounts to connect again")
+	if problemFor("invalid_grant", ProviderSMTPIMAP, "X", true) == problemText("invalid_grant", "X") || problemFor("provider_error", ProviderSMTPIMAP, "X", true) != problemText("provider_error", "X") || problemFor("", ProviderSMTPIMAP, "X", true) != "" {
+		t.Error("problemFor does not tell form-connected accounts to reconnect with their password")
+	}
+	if got := problemFor("provider_auth_failed", ProviderProton, "Proton Mail", true); !strings.Contains(got, "password Bridge shows") {
+		t.Errorf("Proton problem does not name the Bridge password: %q", got)
 	}
 }
 

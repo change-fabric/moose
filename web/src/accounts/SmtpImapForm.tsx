@@ -44,9 +44,9 @@ const LABELS: Record<Field, string> = {
 // OAuth rows, so the password goes to one route and never through the JSON
 // API. The server checks the hosts against its allowlist, logs in to both
 // servers and only then stores the sealed credential.
-export function SmtpImapForm({ entry, csrf, onBack }: { entry: CatalogEntry; csrf: string; onBack: () => void }) {
+export function SmtpImapForm({ entry, csrf, prefill = "", onBack }: { entry: CatalogEntry; csrf: string; prefill?: string; onBack: () => void }) {
   const [values, setValues] = useState<Values>({
-    address: "", smtp_host: "", smtp_port: DEFAULT_SMTP_PORT, imap_host: "", imap_port: DEFAULT_IMAP_PORT, username: "", password: "",
+    address: prefill, smtp_host: "", smtp_port: DEFAULT_SMTP_PORT, imap_host: "", imap_port: DEFAULT_IMAP_PORT, username: prefill, password: "",
   });
   const [errors, setErrors] = useState<Partial<Record<Field, string>>>({});
   const [userEdited, setUserEdited] = useState(false);

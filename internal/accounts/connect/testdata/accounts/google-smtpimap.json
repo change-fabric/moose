@@ -60,7 +60,13 @@
       "status_label": "Needs reconnect"
     },
     {
-      "actions": [],
+      "actions": [
+        {
+          "form": true,
+          "id": "reconnect",
+          "label": "Reconnect"
+        }
+      ],
       "address": "bob@qa.test",
       "attention": true,
       "can_disconnect": true,
@@ -68,7 +74,7 @@
         {
           "actions": [],
           "id": "read",
-          "note": "moose cannot log in to this mailbox. Connect the same address again with its current password to restore it.",
+          "note": "moose cannot log in to this mailbox. Reconnect with its current password to restore it.",
           "state": "needs_reconnect",
           "summary": "Needs reconnect"
         },
@@ -103,7 +109,7 @@
       "last_error": "provider_auth_failed",
       "last_used": "Not used by Claude yet",
       "nickname": "bob",
-      "problem": "moose cannot log in to this mailbox. Connect the same address again with its current password to restore it.",
+      "problem": "moose cannot log in to this mailbox. Reconnect with its current password to restore it.",
       "provider": "smtpimap",
       "services": [
         "mail"
