@@ -99,3 +99,22 @@ expect='{"pending":2}
 [ "$out" = "$expect" ] || { echo "qa-inbox config: env did not override the file: $out" >&2; exit 1; }
 rm -rf "$QA_INBOX_HOME/.claude"
 echo "qa-inbox config: ok (private file read; MOOSE_* env overrides it; single peer output has no from)"
+
+# Two peers post the same key: plain ack refuses and names both; --peer alpha
+# acks alpha; once alpha's ack is on its role, plain ack routes to beta.
+same=$(mktemp)
+printf '%s' '{"OWNER":[{"from":"alpha","subject":"[issue #10] a","created":"t1","cursor":"c1"},{"from":"beta","subject":"[issue #10] b","created":"t2","cursor":"c2"}],"ALPHA":[],"BETA":[]}' >"$same"
+run_ack() { MOOSE_QA_PEER=alpha,beta QA_INBOX_CLIENT=$stub QA_INBOX_MESSAGES=$same QA_INBOX_RECORD="$record" CF_INBOX_SECRET=test-only \
+  ruby scripts/qa-inbox ack '[issue #10]' "$@"; }
+out=$(MOOSE_QA_PEER=alpha,beta ruby scripts/qa-inbox --fixture "$same" | head -1)
+[ "$out" = '{"pending":2}' ] || { echo "qa-inbox same key: want one row per peer, got $out" >&2; exit 1; }
+record=$(mktemp)
+if err=$(run_ack 2>&1 >/dev/null); then echo "qa-inbox same key: plain ack did not refuse" >&2; exit 1; fi
+case "$err" in *alpha*beta*) ;; *) echo "qa-inbox same key: refusal does not name both: $err" >&2; exit 1 ;; esac
+run_ack --peer alpha >/dev/null
+grep -q '"path":"messages/ALPHA"' "$record" || { echo "qa-inbox same key: --peer alpha missed" >&2; exit 1; }
+printf '%s' '{"OWNER":[{"from":"alpha","subject":"[issue #10] a","created":"t1","cursor":"c1"},{"from":"beta","subject":"[issue #10] b","created":"t2","cursor":"c2"}],"ALPHA":[{"from":"owner","subject":"ack [issue #10]","created":"t3","cursor":"c3"}],"BETA":[]}' >"$same"
+run_ack >/dev/null
+grep -q '"path":"messages/BETA"' "$record" || { echo "qa-inbox same key: second ack did not route to beta" >&2; exit 1; }
+rm -f "$record" "$same"
+echo "qa-inbox same key: ok (ambiguous ack refused naming both; --peer picks; then routes to the still-unacked peer)"

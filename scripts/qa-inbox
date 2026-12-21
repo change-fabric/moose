@@ -62,7 +62,7 @@ module QaInbox
       row = { 'key' => id, 'subject' => m['subject'].to_s, 'created' => m['created'], 'cursor' => m['cursor'] }
       peers.size > 1 ? row.merge('from' => peer) : row
     end
-    rows.uniq { |r| r['key'].downcase }
+    rows.uniq { |r| [r['from'], r['key'].downcase] }
   end
 
   def acks(owner, messages) = messages.filter_map { |m| m['subject'].to_s[ACK, 1]&.strip&.downcase if m['from'] == owner }
@@ -164,7 +164,8 @@ module QaInbox
   end
 
   # The ack goes to the role of whoever posted the key: --peer when given, the
-  # only peer when there is one, else the listed peer whose latest post has it.
+  # only peer when there is one, else the one listed peer whose post of that
+  # key is still unacked. Two or more such peers is ambiguous: name one.
   def ack_peer(key, peers, flag, owner)
     if flag
       abort("qa-inbox: #{flag} is not a listed peer") unless peers.include?(flag)
@@ -173,12 +174,11 @@ module QaInbox
     return peers.first if peers.size == 1
 
     want = key.strip.downcase
-    post = all_messages(owner.upcase).reverse.find do |m|
-      subject = strip_resend(m['subject'])
-      peers.include?(m['from']) && subject.match?(KEY) && identity(subject).downcase == want
-    end
-    abort("qa-inbox: no post from #{peers.join(', ')} has key #{key}; pass --peer NAME") unless post
-    post['from']
+    rows = pending(owner, peers, all_messages(owner.upcase), peers.to_h { |p| [p, all_messages(p.upcase)] })
+    from = rows.select { |r| r['key'].downcase == want }.map { |r| r['from'] }.uniq
+    abort("qa-inbox: no unacked post from #{peers.join(', ')} has key #{key}; pass --peer NAME") if from.empty?
+    abort("qa-inbox: #{key} is unacked from #{from.join(', ')}; pass --peer NAME") if from.size > 1
+    from.first
   end
 
   def opt(argv, name) = (i = argv.index(name)) ? argv[i + 1].to_s : nil
