@@ -698,3 +698,64 @@ func TestFormAndAPIAgreeOnRefusalsAndEffects(t *testing.T) {
 		t.Fatalf("form disable-send = %d", res.StatusCode)
 	}
 }
+
+func TestSignatureSaveClearAndLimits(t *testing.T) {
+	r := newAPIRig(t, setGoogle, false)
+	r.seedAll()
+	path := "/connect/api/accounts/acct-custom/signature"
+
+	// Saving trims trailing space, keeps lines, and answers with the account.
+	res, b := r.mutate("PUT", path, map[string]string{"signature": "Pat Doe  \r\nACME <ops>\n\n"})
+	r.wantStatus(res, http.StatusOK)
+	var out connect.ActionResponse
+	if err := json.Unmarshal(b, &out); err != nil || out.Account == nil || out.Account.Signature != "Pat Doe\nACME <ops>" {
+		t.Fatalf("save answer = %s (%v)", b, err)
+	}
+	if got := r.stored("acct-custom").Signature; got != "Pat Doe\nACME <ops>" {
+		t.Fatalf("stored = %q", got)
+	}
+	if v := r.view("acct-custom"); v.Signature != "Pat Doe\nACME <ops>" {
+		t.Errorf("list view signature = %q", v.Signature)
+	}
+
+	// Over the cap, control characters, a missing field, unknown fields, a
+	// wrong type: all 400, and the stored value stays.
+	long := strings.Repeat("é", store.MaxSignatureRunes+1)
+	for _, body := range []any{
+		map[string]string{"signature": long},
+		map[string]string{"signature": "a\x00b"},
+		map[string]string{"signature": "a\x1b[31m"},
+		map[string]any{},
+		map[string]any{"signature": "x", "html": "<b>"},
+		map[string]any{"signature": 7},
+	} {
+		res, b := r.mutate("PUT", path, body)
+		if res.StatusCode != http.StatusBadRequest {
+			t.Errorf("PUT %.60v = %d %s, want 400", body, res.StatusCode, b)
+		}
+		if got := r.stored("acct-custom").Signature; got != "Pat Doe\nACME <ops>" {
+			t.Fatalf("a refused PUT changed the signature to %q", got)
+		}
+	}
+	// Exactly at the cap is fine, even with multi-byte characters.
+	res, _ = r.mutate("PUT", path, map[string]string{"signature": strings.Repeat("é", store.MaxSignatureRunes)})
+	r.wantStatus(res, http.StatusOK)
+
+	// An empty signature clears it.
+	res, _ = r.mutate("PUT", path, map[string]string{"signature": ""})
+	r.wantStatus(res, http.StatusOK)
+	if got := r.stored("acct-custom").Signature; got != "" {
+		t.Errorf("cleared signature = %q", got)
+	}
+
+	// Without the CSRF header nothing changes.
+	res, b = r.api("PUT", path, map[string]string{"signature": "x"}, nil)
+	if res.StatusCode != http.StatusForbidden || !strings.Contains(string(b), `"code":"csrf"`) {
+		t.Errorf("no csrf: %d %s", res.StatusCode, b)
+	}
+	// Another owner's account is not found.
+	other := r.put(store.Account{ID: "acct-other", Owner: "someone-else", Address: "x@else.example", Nickname: "x", Created: epoch})
+	if res, _ := r.mutate("PUT", "/connect/api/accounts/"+other.ID+"/signature", map[string]string{"signature": "x"}); res.StatusCode != http.StatusNotFound {
+		t.Errorf("another owner's account = %d, want 404", res.StatusCode)
+	}
+}

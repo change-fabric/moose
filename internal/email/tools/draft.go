@@ -280,7 +280,9 @@ func (d Deps) createDraft(ctx context.Context, req *sdk.CallToolRequest, in Crea
 			threadID = orig.ThreadID
 		}
 	}
-	raw, err := mailmsg.Build(m, d.Now())
+	// The owner's signature goes into the bytes the mailbox stores, so the
+	// approval page and the sent_mismatch check both see it.
+	raw, err := mailmsg.Build(mailmsg.WithSignature(m, a.Signature), d.Now())
 	if err != nil {
 		return draftProblem(ctx, err), DraftOut{}, nil
 	}
@@ -474,7 +476,7 @@ func (d Deps) updateDraft(ctx context.Context, req *sdk.CallToolRequest, in Upda
 	if in.HTML != nil {
 		m.HTML = *in.HTML
 	}
-	next, err := mailmsg.Build(m, d.Now())
+	next, err := mailmsg.Build(mailmsg.WithSignature(m, a.Signature), d.Now())
 	if err != nil {
 		return draftProblem(ctx, err), DraftOut{}, nil
 	}

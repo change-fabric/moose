@@ -71,3 +71,5 @@ export const setColor = (csrf: string, id: string, color: { preset: string } | {
   call<ActionResponse>("PATCH", acct(id, "color"), csrf, color);
 export const setLogo = (csrf: string, id: string, file: Blob) => call<ActionResponse>("PUT", acct(id, "logo"), csrf, file);
 export const removeLogo = (csrf: string, id: string) => call<ActionResponse>("DELETE", acct(id, "logo"), csrf);
+export const setSignature = (csrf: string, id: string, signature: string) =>
+  call<ActionResponse>("PUT", acct(id, "signature"), csrf, { signature });

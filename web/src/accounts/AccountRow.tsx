@@ -4,6 +4,7 @@ import { ApiError, disableSend, disconnect, enableSend, grantCalendar } from "./
 import { ColorPicker } from "./ColorPicker";
 import { CheckIcon, ChevronIcon, MinusIcon, WarningIcon } from "./icons";
 import { LogoPicker } from "./LogoPicker";
+import { SignatureEditor } from "./SignatureEditor";
 import { ProviderPicker } from "./ProviderPicker";
 import { navigate } from "./nav";
 import { ProviderMark } from "./ProviderMark";
@@ -215,6 +216,9 @@ export function AccountRow({ account, entry, presets, csrf, primary = false, onC
 
           <ColorPicker account={account} presets={presets} csrf={csrf} onChange={onChange} />
           {account.status !== "disconnected" && <LogoPicker account={account} csrf={csrf} onChange={onChange} />}
+          {account.status !== "disconnected" && account.services?.includes("mail") && (
+            <SignatureEditor account={account} csrf={csrf} onChange={onChange} />
+          )}
 
           <p className="muted last-used">{account.last_used}</p>
 
