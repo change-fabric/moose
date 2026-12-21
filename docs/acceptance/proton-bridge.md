@@ -179,6 +179,25 @@ d. Proton HTML send (#233). Send to one of the owner's two Proton-allowed addres
 e. Six-message matrix. Send it as one bundle link. Pass: all six end `sent` after the owner's approval of that one link.
 f. Read-only per-PR checks. For each row marked not-run above, run its check without sending anything, and update that row.
 
+### Monday results (2026-12-21)
+
+Bridge now runs on the owner's MacBook, not the Mini: the Mini's Bridge needed a Proton re-login with the owner away. The gateway's tailnet state moved with it, so prod still dials `moose-gateway` and no tfvars changed. The cold restart below therefore exercised the MacBook's Bridge (GUI app, not the launchd agent). Times are UTC; latencies are wall time around one tool call and include the agent's own turn.
+
+| Step | Result | Evidence |
+|---|---|---|
+| a. Reconnect | pass | Reconnected through the new card Reconnect (#246, #248); `email_list_accounts` shows `ok`. |
+| b. Warm search | pass, with a gap | Unscoped, no filter: hits from all three accounts. With a filter (text, subject or sender), Proton returns `partial` with reason `still_indexing` although Bridge finished syncing at 06:17; see Findings. |
+| c. Cold Bridge | failed | Restart 15:35:19, IMAP up 15:35:21. 0 min: hits, `ok`, about 4.7 s. 5 min: hits, `ok`, about 6.3 s. 10 min: `error` with reason `provider_error` after about 13 s; an immediate retry returned hits. Status stayed `ok` throughout (#243 holds). Owner decides whether the 10 min error needs a fix. |
+| d. Proton HTML send (#233) | pass | Ended `sent`; delivered, found by its subject token, but in the recipient's Gmail spam folder. |
+| e. Six-message matrix | pass | Two plain and two HTML Gmail sends plus a Proton plain and a Proton HTML send, all on one `bundle_url` (#240) with all six `selected`; one passkey tap; all six `sent`, none `sent_mismatch`. All six found by token in the recipient mailbox; the two inbound to Proton read as text, HTML included. Also covers the Gmail one-link bundle test. |
+| f. Per-PR checks | done | All 34 merge commits from #191 to #248 are in the deployed commit. 7 verified live without sign-in (served bundle and routes); 21 deployed but need a signed-in session, a send, Bridge, or the Microsoft flag; 6 are docs or tooling with no prod behavior. None failed. |
+
+Findings from this run:
+
+- Filtered Proton searches time out into `partial` with reason `still_indexing` long after Bridge's sync finished. The reason is misleading: the account is synced, the IMAP SEARCH is slow. A newest-first listing of one mailbox returns at once, so the gap is search with criteria over a large Bridge store.
+- The Proton HTML test send landed in Gmail spam while the Proton plain send reached the inbox. Sending is correct; deliverability of Proton HTML to Gmail is the open question.
+- The 10 min cold search error above.
+
 ### Owner-only items
 
 - Rename the connector to title case, `Moose Email`.
