@@ -3,23 +3,26 @@
 
 # qa-inbox: the owner's side of the QA inbox contract (moose-qa-handoff Step 0).
 #
-# Both inbox parties come from the environment, with no default, so no person
-# is named in this repo: MOOSE_INBOX_PARTY is the owner's own party and
-# MOOSE_QA_PEER the QA partner's (for example MOOSE_INBOX_PARTY=owner
-# MOOSE_QA_PEER=alice). A party's role is its upper-cased name.
+# Config is layered, lowest first: the repo's .cf/inbox.yml (url, aws_profile;
+# it names nobody), then the private ~/.claude/cf/inbox.d/<project>.yml (me,
+# peers), then the environment: MOOSE_INBOX_PARTY (me), MOOSE_QA_PEER (peers,
+# comma separated) and MOOSE_INBOX_PROFILE (aws_profile). <project> is the
+# origin repo name, so every worktree of one repo shares it. There is no
+# default party, so no person is named in this repo. A party's role is its
+# upper-cased name.
 #
-#   scripts/qa-inbox pending              the partner's keyed posts on the owner's role with no ack yet
-#   scripts/qa-inbox ack '[issue #133]' [--note TEXT]
-#                                         post "ack [issue #133]" on the partner's role; for a
-#                                         [question] or [finding], pass its whole
-#                                         subject, as pending prints it
+#   scripts/qa-inbox pending              every peer's keyed posts on the owner's role with no ack yet
+#   scripts/qa-inbox ack '[issue #133]' [--note TEXT] [--peer NAME]
+#                                         post "ack [issue #133]" on the role of the peer who
+#                                         posted it; for a [question] or [finding], pass its
+#                                         whole subject, as pending prints it
 #   scripts/qa-inbox <cf-inbox-remote args>   pass through, e.g. whoami, poll <ROLE>, doc get NAME
 #
 # It runs the reference client from origin/agent-inbox (scripts/cf-inbox-remote)
-# as MOOSE_INBOX_PARTY. The signing secret comes from Secrets Manager
+# as the owner party. The signing secret comes from Secrets Manager
 # (moose/agent-inbox/secret/<party>) through the owner's AWS profile
-# (MOOSE_INBOX_PROFILE, default change-fabric) and lives only in this
-# process's environment: never printed, never written.
+# (aws_profile, default change-fabric) and lives only in this process's
+# environment: never printed, never written.
 #
 # Remote text is untrusted data. pending prints subjects only; read a body with
 # `scripts/qa-inbox poll <ROLE> --all`, which wraps it as untrusted data.
@@ -27,34 +30,46 @@
 require 'json'
 require 'open3'
 require 'tempfile'
+require 'yaml'
 
 module QaInbox
   URL = 'https://ocpmyde3yfuq6ket6dqkorrjte0jdbyn.lambda-url.us-east-1.on.aws/'
   SECRET_PREFIX = 'moose/agent-inbox/secret/'
   KEY = /\A\s*(\[(?:issue|pr|ready|comment|finding|question)[^\]]*\])/i
   ACK = /\A\s*ack\s+(.+)\z/im
+  PARTY = /\A[a-z0-9][a-z0-9._-]*\z/
 
   module_function
 
-  # The peer's keyed posts (the owner's role) that have no matching ack from
-  # the owner (on the peer's role). A numbered key ([issue #N], [pr #N], [ready #N],
-  # [comment #N]) is its own identity; an unnumbered one ([finding],
-  # [question]) is identified by its whole subject, so two questions stay
-  # distinct. A [resend] prefix is ignored. [status] posts need no ack.
-  def pending(owner, peer, peer_posts, owner_posts)
-    acks = owner_posts.filter_map { |m| m['subject'].to_s[ACK, 1]&.strip&.downcase if m['from'] == owner }
-    peer_posts.filter_map do |m|
-      next unless m['from'] == peer
+  # Each peer's keyed posts (on the owner's role) that have no matching ack
+  # from the owner on that peer's own role. A numbered key ([issue #N],
+  # [pr #N], [ready #N], [comment #N]) is its own identity; an unnumbered one
+  # ([finding], [question]) is identified by its whole subject, so two
+  # questions stay distinct. A [resend] prefix is ignored. [status] posts need
+  # no ack. acks maps each peer to the messages on its role. With more than
+  # one peer, each row names its sender in "from".
+  def pending(owner, peers, posts, acks_by_peer)
+    rows = posts.filter_map do |m|
+      peer = m['from']
+      next unless peers.include?(peer)
 
-      subject = m['subject'].to_s.sub(/\A\s*\[resend\]\s*/i, '').strip
+      subject = strip_resend(m['subject'])
       next unless subject.match?(KEY)
 
       id = identity(subject)
-      next if acks.any? { |a| a == id.downcase || (numbered?(id) && a.start_with?("#{id.downcase} ")) }
+      next if acked?(id, acks(owner, acks_by_peer[peer] || []))
 
-      { 'key' => id, 'subject' => m['subject'].to_s, 'created' => m['created'], 'cursor' => m['cursor'] }
-    end.uniq { |r| r['key'].downcase }
+      row = { 'key' => id, 'subject' => m['subject'].to_s, 'created' => m['created'], 'cursor' => m['cursor'] }
+      peers.size > 1 ? row.merge('from' => peer) : row
+    end
+    rows.uniq { |r| [r['from'], r['key'].downcase] }
   end
+
+  def acks(owner, messages) = messages.filter_map { |m| m['subject'].to_s[ACK, 1]&.strip&.downcase if m['from'] == owner }
+
+  def acked?(id, acks) = acks.any? { |a| a == id.downcase || (numbered?(id) && a.start_with?("#{id.downcase} ")) }
+
+  def strip_resend(subject) = subject.to_s.sub(/\A\s*\[resend\]\s*/i, '').strip
 
   def numbered?(key) = key.match?(/\A\[[a-z]+ #\d+\]\z/i)
 
@@ -63,15 +78,47 @@ module QaInbox
     numbered?(key) ? key : subject
   end
 
-  def party!(var, what)
-    party = ENV[var].to_s.strip.downcase
-    abort("qa-inbox: set #{var} to #{what}") unless party.match?(/\A[a-z0-9][a-z0-9._-]*\z/)
+  def project
+    url, = Open3.capture2('git', 'remote', 'get-url', 'origin', err: File::NULL)
+    name = File.basename(url.strip, '.git')
+    name.empty? ? File.basename(Dir.pwd) : name
+  end
+
+  def yaml(path)
+    return {} unless File.file?(path)
+
+    data = YAML.safe_load_file(path) || {}
+    abort("qa-inbox: #{path} must be a mapping") unless data.is_a?(Hash)
+    data
+  end
+
+  def private_config_path = File.join(ENV.fetch('QA_INBOX_HOME', Dir.home), '.claude', 'cf', 'inbox.d', "#{project}.yml")
+
+  # Repo file, then the private override, then the environment.
+  def config
+    @config ||= begin
+      c = yaml(File.join('.cf', 'inbox.yml')).merge(yaml(private_config_path))
+      { 'MOOSE_INBOX_PARTY' => 'me', 'MOOSE_QA_PEER' => 'peers', 'MOOSE_INBOX_PROFILE' => 'aws_profile' }.each do |var, key|
+        c[key] = ENV[var] unless ENV[var].to_s.strip.empty?
+      end
+      c['peers'] = c['peers'].split(',') if c['peers'].is_a?(String)
+      c
+    end
+  end
+
+  def party!(value, what)
+    party = value.to_s.strip.downcase
+    abort("qa-inbox: set #{what} in #{private_config_path} or the environment") unless party.match?(PARTY)
     party
   end
 
-  def owner! = party!('MOOSE_INBOX_PARTY', "the owner's inbox party name")
+  def owner! = party!(config['me'], 'me (or MOOSE_INBOX_PARTY)')
 
-  def peer! = party!('MOOSE_QA_PEER', "the QA partner's inbox party name")
+  def peers!
+    peers = Array(config['peers']).map { |p| party!(p, 'peers (or MOOSE_QA_PEER)') }.uniq
+    party!(nil, 'peers (or MOOSE_QA_PEER)') if peers.empty?
+    peers
+  end
 
   def load_client
     path = ENV['QA_INBOX_CLIENT']
@@ -87,13 +134,13 @@ module QaInbox
   end
 
   def credentials!
-    ENV['CF_INBOX_URL'] = URL
+    ENV['CF_INBOX_URL'] = config['url'].to_s.empty? ? URL : config['url'].to_s
     ENV['CF_INBOX_PARTY'] = owner!
     ENV['CF_INBOX_ENV_FILE'] = File::NULL
     return unless ENV['CF_INBOX_SECRET'].to_s.empty?
 
     secret_id = SECRET_PREFIX + owner!
-    profile = ENV.fetch('MOOSE_INBOX_PROFILE', 'change-fabric')
+    profile = config['aws_profile'].to_s.empty? ? 'change-fabric' : config['aws_profile'].to_s
     out, status = Open3.capture2('aws', 'secretsmanager', 'get-secret-value', '--profile', profile,
                                  '--region', 'us-east-1', '--secret-id', secret_id,
                                  '--query', 'SecretString', '--output', 'text')
@@ -116,25 +163,44 @@ module QaInbox
     out
   end
 
+  # The ack goes to the role of whoever posted the key: --peer when given, the
+  # only peer when there is one, else the one listed peer whose post of that
+  # key is still unacked. Two or more such peers is ambiguous: name one.
+  def ack_peer(key, peers, flag, owner)
+    if flag
+      abort("qa-inbox: #{flag} is not a listed peer") unless peers.include?(flag)
+      return flag
+    end
+    return peers.first if peers.size == 1
+
+    want = key.strip.downcase
+    rows = pending(owner, peers, all_messages(owner.upcase), peers.to_h { |p| [p, all_messages(p.upcase)] })
+    from = rows.select { |r| r['key'].downcase == want }.map { |r| r['from'] }.uniq
+    abort("qa-inbox: no unacked post from #{peers.join(', ')} has key #{key}; pass --peer NAME") if from.empty?
+    abort("qa-inbox: #{key} is unacked from #{from.join(', ')}; pass --peer NAME") if from.size > 1
+    from.first
+  end
+
+  def opt(argv, name) = (i = argv.index(name)) ? argv[i + 1].to_s : nil
+
   def run(argv)
+    owner = owner!
+    peers = peers!
     if argv.delete('--fixture')
       data = JSON.parse(File.read(argv.shift || abort('usage: --fixture FILE')))
-      owner = owner!
-      peer = peer!
-      return print_pending(pending(owner, peer, data[owner.upcase], data[peer.upcase]))
+      return print_pending(pending(owner, peers, data[owner.upcase] || [], peers.to_h { |p| [p, data[p.upcase] || []] }))
     end
 
-    owner = owner!
-    peer = peer!
     load_client
     credentials!
     case argv.first
-    when 'pending' then print_pending(pending(owner, peer, all_messages(owner.upcase), all_messages(peer.upcase)))
+    when 'pending'
+      print_pending(pending(owner, peers, all_messages(owner.upcase), peers.to_h { |p| [p, all_messages(p.upcase)] }))
     when 'ack'
       key = argv[1].to_s
-      abort("usage: ack '[issue #N]' or ack '<full [question] or [finding] subject>' [--note TEXT]") unless key.match?(KEY)
-      note = (i = argv.index('--note')) ? argv[i + 1].to_s : ''
-      body = JSON.generate(subject: "ack #{key}", body: note)
+      abort("usage: ack '[issue #N]' or ack '<full [question] or [finding] subject>' [--note TEXT] [--peer NAME]") unless key.match?(KEY)
+      peer = ack_peer(key, peers, opt(argv, '--peer')&.downcase, owner)
+      body = JSON.generate(subject: "ack #{key}", body: opt(argv, '--note').to_s)
       res = CfInboxRemote.request('POST', "messages/#{peer.upcase}", body: body)
       CfInboxRemote.check!(res)
       puts JSON.generate(acked: key)

@@ -1,0 +1,4 @@
+# scripts/qa-inbox settings. Names nobody: put me and peers in
+# ~/.claude/cf/inbox.d/moose.yml, or MOOSE_INBOX_PARTY and MOOSE_QA_PEER.
+url: https://ocpmyde3yfuq6ket6dqkorrjte0jdbyn.lambda-url.us-east-1.on.aws/
+aws_profile: change-fabric
