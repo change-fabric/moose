@@ -4,6 +4,7 @@ import { ApiError, disableSend, disconnect, enableSend, grantCalendar } from "./
 import { ColorPicker } from "./ColorPicker";
 import { CheckIcon, ChevronIcon, MinusIcon, WarningIcon } from "./icons";
 import { LogoPicker } from "./LogoPicker";
+import { ProviderPicker } from "./ProviderPicker";
 import { navigate } from "./nav";
 import { ProviderMark } from "./ProviderMark";
 import type { Account, ActionResponse, CapabilityId, CatalogEntry, Capability, Preset } from "./types";
@@ -87,7 +88,15 @@ export function AccountRow({ account, entry, presets, csrf, primary = false, onC
     "grant-calendar": () => grantCalendar(csrf, account.id),
   };
 
-  const startForm = (action: { id: string; label: string }, quiet = false) => (
+  const [reconnecting, setReconnecting] = useState(false);
+  // A form-connected provider has no OAuth start: its Reconnect opens the
+  // provider's connect form for this address.
+  const startForm = (action: { id: string; label: string; form?: boolean }, quiet = false) =>
+    action.form && entry ? (
+      <button key={action.id} type="button" className={primary ? "btn primary" : "btn"} aria-haspopup="dialog" onClick={() => setReconnecting(true)}>
+        {action.label}
+      </button>
+    ) : (
     <form key={action.id} method="post" action={`/connect/${encodeURIComponent(account.provider)}/start`} className="inline-form">
       <input type="hidden" name="csrf" value={csrf} />
       <input type="hidden" name="account_id" value={account.id} />
@@ -140,6 +149,9 @@ export function AccountRow({ account, entry, presets, csrf, primary = false, onC
         </button>
         {!open && reconnect && startForm(reconnect)}
       </div>
+      {reconnecting && entry && (
+        <ProviderPicker catalog={[entry]} csrf={csrf} initial={entry} prefill={account.address} onClose={() => setReconnecting(false)} />
+      )}
 
       {open && (
         <div id={panel} className="acct-panel" role="region" aria-label={`${account.address} details`}>

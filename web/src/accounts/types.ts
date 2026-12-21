@@ -7,6 +7,8 @@ export type CapabilityId = "read" | "send" | "calendar";
 export interface Action {
   id: string;
   label: string;
+  // A Reconnect that reopens the provider's connect form, not an OAuth start.
+  form?: boolean;
 }
 
 export interface Capability {

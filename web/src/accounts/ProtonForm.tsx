@@ -31,8 +31,8 @@ export function fingerprintText(hex: string): string {
 // the owner confirms it, and only then does the second post carry the pin, so
 // the server logs in pinned to that certificate and seals the credential. Both
 // steps go to one route and the password never touches the JSON API.
-export function ProtonForm({ entry, csrf, onBack }: { entry: CatalogEntry; csrf: string; onBack: () => void }) {
-  const [values, setValues] = useState<Values>({ username: "", password: "" });
+export function ProtonForm({ entry, csrf, prefill = "", onBack }: { entry: CatalogEntry; csrf: string; prefill?: string; onBack: () => void }) {
+  const [values, setValues] = useState<Values>({ username: prefill, password: "" });
   const [errors, setErrors] = useState<Partial<Record<Field, string>>>({});
   const [fingerprint, setFingerprint] = useState("");
   const [failure, setFailure] = useState("");

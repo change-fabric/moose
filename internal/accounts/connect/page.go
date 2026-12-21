@@ -80,6 +80,9 @@ type rowView struct {
 	SendEnabled, IsDefault                bool
 	NeedsReauth, Disconnected             bool
 	CanReconnect, CanEnableSend           bool
+	// ReconnectByForm marks a Reconnect that reopens the provider's connect
+	// form for the same address, for a provider with no OAuth redirect.
+	ReconnectByForm bool
 	// CanRefreshConsent offers a quiet "Reconnect with Google" link on a
 	// healthy account, so consent can be redone even when a failure was never
 	// recorded on the account.
@@ -148,7 +151,7 @@ func rows(accts []store.Account, approverReady, calendarEnabled bool, reg *Regis
 		_, err := reg.Get(prov)
 		off := err != nil && a.Status != store.StatusDisconnected
 		// A form-connected account has no OAuth redirect to send the owner to;
-		// they reconnect by connecting the same address again.
+		// its Reconnect reopens the connect form for the same address.
 		byForm := reg.isCredential(prov)
 		if off {
 			a.Status = store.StatusProviderDisabled
@@ -192,11 +195,12 @@ func rows(accts []store.Account, approverReady, calendarEnabled bool, reg *Regis
 			// Reconnect is offered only when it fixes something: lost access, a
 			// disconnected account, or a Google grant missing send permission.
 			// Tool calls mark an account needs_reauth on any auth failure.
-			CanReconnect:      !off && !byForm && needsReconnect(a),
+			CanReconnect:      !off && needsReconnect(a),
+			ReconnectByForm:   byForm,
 			CanRefreshConsent: !off && !byForm && !needsReconnect(a),
 			CanEnableSend:     !a.SendEnabled && a.Status == store.StatusOK && approverReady && !a.Caps.ReadOnly && !lacksCompose(a) && hasMail(a),
 			LastError:         a.LastError,
-			Problem:           problemFor(a.LastError, providerLabel(reg, prov), byForm),
+			Problem:           problemFor(a.LastError, prov, providerLabel(reg, prov), byForm),
 			Access:            label, AccessTone: accessTone,
 			Send: sendValue, SendTone: sendTone,
 			Attention: accessTone == "bad",
@@ -269,11 +273,15 @@ func problemText(code, label string) string {
 	return "Something went wrong with this account. Reconnect with " + label + " to fix it."
 }
 
-// problemFor is problemText for an account's provider: one that connects by
-// form has no Reconnect button, so it says to connect the address again.
-func problemFor(code, label string, byForm bool) string {
+// problemFor is problemText for an account's provider. One that connects by
+// form names the password its Reconnect form asks for: for Proton that is the
+// Bridge password, which owners confuse with their Proton password.
+func problemFor(code, prov, label string, byForm bool) string {
 	if byForm && code != "" && code != store.FailProviderError {
-		return "moose cannot log in to this mailbox. Connect the same address again with its current password to restore it."
+		if prov == ProviderProton {
+			return "moose cannot log in to Proton Mail Bridge for this address. Reconnect with the password Bridge shows for it, not your Proton password."
+		}
+		return "moose cannot log in to this mailbox. Reconnect with its current password to restore it."
 	}
 	return problemText(code, label)
 }
@@ -462,7 +470,7 @@ var pageTmpl = template.Must(template.New("page").Parse(`<!doctype html>
   <div class="meta">{{.LastSync}} &middot; {{if .IsDefault}}Default &middot; {{end}}{{.ColorName}}{{if .DisplayName}} &middot; {{.DisplayName}}{{end}}{{if .Groups}} &middot; {{.Groups}}{{end}}</div></div>
  <div class="bar">
   <div class="group">
-   {{if .CanReconnect}}<form method="post" action="/connect/{{.Provider}}/start"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="account_id" value="{{.ID}}"><button class="primary" type="submit">Reconnect</button></form>{{end}}
+   {{if and .CanReconnect (not .ReconnectByForm)}}<form method="post" action="/connect/{{.Provider}}/start"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="account_id" value="{{.ID}}"><button class="primary" type="submit">Reconnect</button></form>{{end}}
    {{if .CanEnableSend}}<form method="post" action="/connect/accounts/{{.ID}}/enable-send"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit">Enable sending</button></form>{{end}}
    {{if .CanGrantCalendar}}<form method="post" action="/connect/accounts/{{.ID}}/grant-calendar"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit">{{.GrantLabel}}</button></form>{{end}}
    {{if .SendEnabled}}<form method="post" action="/connect/accounts/{{.ID}}/disable-send"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit">Turn off sending</button></form>{{end}}

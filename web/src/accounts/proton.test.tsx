@@ -114,3 +114,38 @@ describe("Proton connect form", () => {
     expect(screen.queryByTestId("fingerprint")).toBeNull();
   });
 });
+
+describe("Proton reconnect", () => {
+  // brokenProton adds a Proton account that lost access, as the server reports it.
+  function brokenProton() {
+    const fix = protonOn();
+    const base = fix.accounts[0]!;
+    fix.accounts.unshift({
+      ...base,
+      id: "acct-proton",
+      address: "pat@proton.me",
+      provider: "proton",
+      status: "needs_reauth",
+      status_label: "Needs reconnect",
+      attention: true,
+      problem: "moose cannot log in to Proton Mail Bridge for this address. Reconnect with the password Bridge shows for it, not your Proton password.",
+      states: [],
+      actions: [{ id: "reconnect", label: "Reconnect", form: true }],
+    });
+    return fix;
+  }
+
+  it("opens the Proton form from the card with the address filled in, and Back closes it", async () => {
+    await renderAccounts(brokenProton());
+    const row = document.querySelector('[data-account="acct-proton"]') as HTMLElement;
+    const button = within(row).getByRole("button", { name: "Reconnect" });
+    expect(button.className).toContain("primary");
+    expect(row.querySelector('form[action*="/start"]')).toBeNull();
+    fireEvent.click(button);
+    const dialog = screen.getByRole("dialog", { name: "Reconnect Proton Mail" });
+    expect(field(dialog, "Bridge username").value).toBe("pat@proton.me");
+    expect(field(dialog, "Bridge password").value).toBe("");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Back" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
