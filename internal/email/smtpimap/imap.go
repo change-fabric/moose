@@ -348,8 +348,8 @@ func (p *Provider) Search(ctx context.Context, q provider.Query) (provider.Searc
 	if err != nil {
 		return provider.SearchResult{}, err
 	}
-	// Text needs the server anyway, so only header-only filters match here.
-	local := p.cfg.MatchHeadersLocally && q.Text == "" && (q.From != "" || q.To != "" || q.Subject != "")
+	// Envelopes hold no text or attachments, so only header filters match here.
+	local := p.cfg.MatchHeadersLocally && q.Text == "" && !q.HasAttachment && (q.From != "" || q.To != "" || q.Subject != "")
 	crit := &imap.SearchCriteria{}
 	addHeader := func(k, v string) {
 		if v != "" {

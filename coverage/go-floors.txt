@@ -64,7 +64,7 @@ github.com/change-fabric/moose/internal/email/gmail 91.9
 github.com/change-fabric/moose/internal/email/graph 91.8
 github.com/change-fabric/moose/internal/email/mailmsg 86.0
 github.com/change-fabric/moose/internal/email/outbox 81.3
-github.com/change-fabric/moose/internal/email/proton 90.8
+github.com/change-fabric/moose/internal/email/proton 92.3
 github.com/change-fabric/moose/internal/email/provider 85.7
 github.com/change-fabric/moose/internal/email/sendflow 82.7
 github.com/change-fabric/moose/internal/email/smtpimap 86.3
