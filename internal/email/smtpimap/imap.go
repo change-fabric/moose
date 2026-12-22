@@ -348,6 +348,8 @@ func (p *Provider) Search(ctx context.Context, q provider.Query) (provider.Searc
 	if err != nil {
 		return provider.SearchResult{}, err
 	}
+	// Envelopes hold no text or attachments, so only header filters match here.
+	local := p.cfg.MatchHeadersLocally && q.Text == "" && !q.HasAttachment && (q.From != "" || q.To != "" || q.Subject != "")
 	crit := &imap.SearchCriteria{}
 	addHeader := func(k, v string) {
 		if v != "" {
@@ -424,7 +426,16 @@ func (p *Provider) Search(ctx context.Context, q provider.Query) (provider.Searc
 			}
 			top = r.pos.last - 1
 		}
-		if r.sr, err = s.searchNewest(name, *crit, top, limit, r.pos.window, until); err != nil {
+		step := s.waitSearch
+		if local {
+			step = func(c *imap.SearchCriteria, until time.Time) ([]imap.UID, bool, error) {
+				return s.matchHeaders(q, c.UID, until)
+			}
+			if top == 0 {
+				return provider.SearchResult{}, fmt.Errorf("smtpimap: imap: %s reports no UIDNEXT", name)
+			}
+		}
+		if r.sr, err = s.searchNewest(name, *crit, top, limit, r.pos.window, until, step); err != nil {
 			return provider.SearchResult{}, err
 		}
 		sort.Slice(r.sr.uids, func(i, j int) bool { return r.sr.uids[i] > r.sr.uids[j] })
@@ -679,9 +690,9 @@ type stagedSearch struct {
 // returned with partial set; the next call starts with a quarter of that
 // step, so repeated tries make progress instead of redoing the same cold
 // work. top 0 searches all at once. A zero until means no time limit.
-func (s *session) searchNewest(name string, crit imap.SearchCriteria, top imap.UID, limit int, window imap.UID, until time.Time) (sr stagedSearch, err error) {
+func (s *session) searchNewest(name string, crit imap.SearchCriteria, top imap.UID, limit int, window imap.UID, until time.Time, run searchStep) (sr stagedSearch, err error) {
 	if top == 0 {
-		d, timedOut, err := s.waitSearch(&crit, until)
+		uids, timedOut, err := run(&crit, until)
 		switch {
 		case err != nil:
 			return sr, err
@@ -690,7 +701,7 @@ func (s *session) searchNewest(name string, crit imap.SearchCriteria, top imap.U
 			sr.lost = s.reconnect(name) != nil
 			sr.partial = true
 		default:
-			sr.uids = d.AllUIDs()
+			sr.uids = uids
 		}
 		return sr, nil
 	}
@@ -706,7 +717,7 @@ func (s *session) searchNewest(name string, crit imap.SearchCriteria, top imap.U
 		step := crit
 		step.UID = []imap.UIDSet{{imap.UIDRange{Start: lo, Stop: hi}}}
 		start := time.Now()
-		d, timedOut, err := s.waitSearch(&step, until)
+		uids, timedOut, err := run(&step, until)
 		if err != nil {
 			return stagedSearch{}, err
 		}
@@ -718,7 +729,7 @@ func (s *session) searchNewest(name string, crit imap.SearchCriteria, top imap.U
 			sr.progress = sr.progress || sr.window < w
 			return sr, nil
 		}
-		sr.uids = append(sr.uids, d.AllUIDs()...)
+		sr.uids = append(sr.uids, uids...)
 		sr.progress = true
 		if lo == 1 {
 			return sr, nil
@@ -735,10 +746,14 @@ func (s *session) searchNewest(name string, crit imap.SearchCriteria, top imap.U
 	}
 }
 
+// searchStep finds the hits of one stage; waitSearch and matchHeaders are the
+// two kinds.
+type searchStep func(crit *imap.SearchCriteria, until time.Time) ([]imap.UID, bool, error)
+
 // waitSearch runs one UID SEARCH and waits for it until until (no limit when
 // zero). A search still running then is abandoned: the connection is closed,
 // timedOut is set, and the caller reopens it.
-func (s *session) waitSearch(crit *imap.SearchCriteria, until time.Time) (d *imap.SearchData, timedOut bool, err error) {
+func (s *session) waitSearch(crit *imap.SearchCriteria, until time.Time) (uids []imap.UID, timedOut bool, err error) {
 	cmd := s.c.UIDSearch(crit, nil)
 	type waited struct {
 		d   *imap.SearchData
@@ -757,7 +772,7 @@ func (s *session) waitSearch(crit *imap.SearchCriteria, until time.Time) (d *ima
 		if r.err != nil {
 			return nil, false, s.err(r.err)
 		}
-		return r.d, false, nil
+		return r.d.AllUIDs(), false, nil
 	case <-timeout:
 		_ = s.c.Close()
 		<-ch

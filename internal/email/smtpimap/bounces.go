@@ -55,7 +55,7 @@ func (p *Provider) FindBounces(ctx context.Context, since time.Time, messageIDs 
 	if dl, ok := ctx.Deadline(); ok {
 		until = dl.Add(-searchReserve)
 	}
-	sr, err := s.searchNewest(name, crit, sd.UIDNext-1, maxBounceNotices, 0, until)
+	sr, err := s.searchNewest(name, crit, sd.UIDNext-1, maxBounceNotices, 0, until, s.waitSearch)
 	if err != nil {
 		return nil, err
 	}
