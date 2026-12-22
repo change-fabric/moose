@@ -307,7 +307,7 @@ const timedOutHint = "The search ran out of time, so older mail was not searched
 
 // noProgressHint ends paging for an account that could not finish its
 // smallest step in time.
-const noProgressHint = "The search ran out of time before covering any more mail, so there is no cursor and an empty page does not mean there is no match. " + dateOnlyAdvice
+const noProgressHint = "The search ran out of time before covering any more mail, so there is no cursor and an empty page does not mean there is no match. " + dateOnlyAdvice + " Or retry later."
 
 const dateOnlyAdvice = "Sender, recipient, subject and text filters are the slow ones: search one mailbox with only after and before, follow cursor, and match the hits yourself."
 
