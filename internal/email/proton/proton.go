@@ -22,6 +22,7 @@ type Provider struct {
 
 // New builds the provider from an smtpimap config.
 func New(cfg smtpimap.Config) (*Provider, error) {
+	cfg.MatchHeadersLocally = true
 	p, err := smtpimap.New(cfg)
 	if err != nil {
 		return nil, err
