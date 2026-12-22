@@ -9,7 +9,7 @@ import (
 )
 
 // An account that stops for want of time but returns hits is reported as
-// partial with reason still_indexing, not as a timeout, and keeps its place.
+// partial with reason search_timed_out, not as a timeout, and keeps its place.
 func TestRunReportsPartialAccountAsStillIndexing(t *testing.T) {
 	accts := []store.Account{{ID: "acc_a", Address: "a@x.com", Status: store.StatusOK}}
 	results, reports, keep := fanout.Run(context.Background(), fanout.Limits{}, accts,
@@ -17,7 +17,7 @@ func TestRunReportsPartialAccountAsStillIndexing(t *testing.T) {
 			return fanout.PerAccountResult[int]{Next: "c", Partial: true}, nil
 		})
 	r := reports[0]
-	if r.Status != fanout.StatusPartial || r.Reason != "still_indexing" || !r.HasMore || !keep["acc_a"] || results["acc_a"].Next != "c" {
+	if r.Status != fanout.StatusPartial || r.Reason != "search_timed_out" || !r.HasMore || !keep["acc_a"] || results["acc_a"].Next != "c" {
 		t.Fatalf("report %+v keep %v results %+v", r, keep, results)
 	}
 }

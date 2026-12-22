@@ -251,7 +251,7 @@ func (d Deps) search(ctx context.Context, req *sdk.CallToolRequest, in SearchIn)
 	out := SearchOut{Results: []MessageSummary{}, Accounts: reports, Hint: narrowHint(len(picked))}
 	for _, r := range reports {
 		if r.Status == fanout.StatusPartial {
-			h := indexingHint
+			h := timedOutHint
 			if r.Reason == "no_progress" {
 				h = noProgressHint
 			}
@@ -301,12 +301,15 @@ func (d Deps) search(ctx context.Context, req *sdk.CallToolRequest, in SearchIn)
 	return nil, out, nil
 }
 
-// indexingHint tells the user why a page is partial.
-const indexingHint = "Some mail is still indexing, so this page holds only the newest hits found in time. Narrow the search or name a mailbox, or pass cursor to continue."
+// timedOutHint tells the caller why a page is partial and what does finish: a
+// slow provider cannot match sender, subject or text in time (#252).
+const timedOutHint = "The search ran out of time, so older mail was not searched and an empty page does not mean there is no match. " + dateOnlyAdvice + " Or pass cursor to continue."
 
 // noProgressHint ends paging for an account that could not finish its
 // smallest step in time.
-const noProgressHint = "Some mail is still indexing and the search could not get further in time, so there is no cursor. Name a mailbox or retry later."
+const noProgressHint = "The search ran out of time before covering any more mail, so there is no cursor and an empty page does not mean there is no match. " + dateOnlyAdvice
+
+const dateOnlyAdvice = "Sender, recipient, subject and text filters are the slow ones: search one mailbox with only after and before, follow cursor, and match the hits yourself."
 
 func buildQuery(in SearchIn) (provider.Query, error) {
 	for name, v := range map[string]string{"from": in.From, "to": in.To, "subject": in.Subject, "text": in.Text, "mailbox": in.Mailbox} {
