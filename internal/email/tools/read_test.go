@@ -252,8 +252,8 @@ func TestSearchMergesNewestFirstAndReportsEveryAccount(t *testing.T) {
 }
 
 // A search that runs out of time on a cold mailbox says so: status partial,
-// reason still_indexing, a cursor and a hint, never a bare empty timeout.
-func TestSearchPartialIsSurfacedAsStillIndexing(t *testing.T) {
+// reason search_timed_out, a cursor and a hint, never a bare empty timeout.
+func TestSearchPartialIsSurfacedAsTimedOut(t *testing.T) {
 	e := newEnv(t)
 	a := e.account("acc_a", "a@x.com", store.StatusOK)
 	a.PartialSearch = true
@@ -263,11 +263,11 @@ func TestSearchPartialIsSurfacedAsStillIndexing(t *testing.T) {
 		t.Fatal(errText(res))
 	}
 	r := out.Accounts[0]
-	if r.Status != "partial" || r.Reason != "still_indexing" || !r.HasMore || out.Cursor == "" {
-		t.Fatalf("report %+v, cursor %q; want partial/still_indexing with more and a cursor", r, out.Cursor)
+	if r.Status != "partial" || r.Reason != "search_timed_out" || !r.HasMore || out.Cursor == "" {
+		t.Fatalf("report %+v, cursor %q; want partial/search_timed_out with more and a cursor", r, out.Cursor)
 	}
-	if !strings.Contains(out.Hint, "name a mailbox") {
-		t.Fatalf("hint %q does not tell the user to narrow or name a mailbox", out.Hint)
+	if !strings.Contains(out.Hint, "search one mailbox") {
+		t.Fatalf("hint %q does not point at a date-only search", out.Hint)
 	}
 }
 

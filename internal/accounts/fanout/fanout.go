@@ -55,7 +55,7 @@ const (
 	StatusNeedsReauth = "needs_reauth"
 	StatusSkipped     = "skipped"
 	// StatusPartial marks an account that ran out of time but returned the
-	// hits it had, with a cursor for the rest (reason still_indexing).
+	// hits it had, with a cursor for the rest (reason search_timed_out).
 	StatusPartial = "partial"
 	// StatusProviderDisabled marks an account whose provider is switched off in
 	// config; it is not called and its credentials are untouched.
@@ -154,7 +154,7 @@ func Run[T any](ctx context.Context, lim Limits, accts []store.Account,
 			results[o.acct.ID] = o.res
 			reports[i].Returned, reports[i].HasMore = len(o.res.Items), o.res.Next != ""
 			if o.res.Partial {
-				reports[i].Status, reports[i].Reason, reports[i].HasMore = StatusPartial, "still_indexing", o.res.Next != ""
+				reports[i].Status, reports[i].Reason, reports[i].HasMore = StatusPartial, "search_timed_out", o.res.Next != ""
 				if o.res.Next == "" {
 					// Out of time with no way to resume: the account ends here.
 					reports[i].Reason = "no_progress"
