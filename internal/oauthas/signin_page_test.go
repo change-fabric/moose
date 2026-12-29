@@ -1,6 +1,7 @@
 package oauthas_test
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -148,5 +149,28 @@ func TestDeniedSignInCreatesNoSession(t *testing.T) {
 	e.ap.setStatus(e.ap.last().id, "denied")
 	if status, p := e.poll(b); status != 200 || p.Status != "denied" || p.Redirect != "" {
 		t.Fatalf("denied OAuth poll = %d %+v", status, p)
+	}
+}
+
+// Any MCP client can land on the paste step, so its wording names none of
+// them and quotes no one client's prompt.
+func TestPasteStepWorksForAnyClient(t *testing.T) {
+	e := newEnv(t)
+	_, challenge := pkce()
+	_, page := e.get(e.browser(), e.authorizeURL(authParams{clientID: e.registerNamed("pi"), redirect: loopbackRedr, challenge: challenge}))
+	_, rest, ok := strings.Cut(page, `<section id="paste"`)
+	if !ok {
+		t.Fatal("no paste step on the sign-in page")
+	}
+	paste, _, _ := strings.Cut(rest, "</section>")
+	for _, want := range []string{"Finish in the app you are signing in from", "Copy sign-in URL", "The app is on this computer", fmt.Sprintf("expires in %d seconds", int(oauthas.CodeTTL.Seconds()))} {
+		if !strings.Contains(paste, want) {
+			t.Errorf("paste step is missing %q", want)
+		}
+	}
+	for _, bad := range []string{"Claude", "Codex", "URL &gt;"} {
+		if strings.Contains(paste, bad) {
+			t.Errorf("paste step names one client: %q", bad)
+		}
 	}
 }
