@@ -1,6 +1,7 @@
 package oauthas_test
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -162,7 +163,7 @@ func TestPasteStepWorksForAnyClient(t *testing.T) {
 		t.Fatal("no paste step on the sign-in page")
 	}
 	paste, _, _ := strings.Cut(rest, "</section>")
-	for _, want := range []string{"Finish in the app you are signing in from", "Copy sign-in URL", "The app is on this computer"} {
+	for _, want := range []string{"Finish in the app you are signing in from", "Copy sign-in URL", "The app is on this computer", fmt.Sprintf("expires in %d seconds", int(oauthas.CodeTTL.Seconds()))} {
 		if !strings.Contains(paste, want) {
 			t.Errorf("paste step is missing %q", want)
 		}
