@@ -59,16 +59,18 @@ func (s *Server) disableSendOp(ctx context.Context, owner string, a store.Accoun
 	return nil
 }
 
-// disconnectOp deletes the account's tokens once confirm is its address.
-func (s *Server) disconnectOp(ctx context.Context, owner string, a store.Account, confirm string) *opErr {
+// disconnectOp deletes the account's tokens once confirm is its address, then
+// withdraws the grant at Google. kept reports that Google may still hold it; the
+// account is disconnected here either way.
+func (s *Server) disconnectOp(ctx context.Context, owner string, a store.Account, confirm string) (kept bool, oe *opErr) {
 	if !strings.EqualFold(strings.TrimSpace(confirm), a.Address) {
-		return &opErr{status: 400, code: "confirm_mismatch", title: "Address did not match",
+		return false, &opErr{status: 400, code: "confirm_mismatch", title: "Address did not match",
 			msg: fmt.Sprintf("To disconnect %s, type its address exactly. Nothing was changed.", a.Address)}
 	}
 	if err := s.d.Store.DisconnectAccount(ctx, owner, a.ID, s.d.Now()); err != nil {
-		return internalErr("disconnect", err)
+		return false, internalErr("disconnect", err)
 	}
-	return nil
+	return s.revokeGrant(ctx, a), nil
 }
 
 // enableSendOp asks the approver for a send-enable approval and returns the
