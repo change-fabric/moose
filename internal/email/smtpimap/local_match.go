@@ -196,7 +196,7 @@ func writeText(b *strings.Builder, raw []byte, depth int) (whole bool) {
 	// TEXT covers the headers too, such as Reply-To or Message-ID.
 	header, _, _ := bytes.Cut(raw, []byte("\r\n\r\n"))
 	b.WriteString(decodeHeader(string(header)) + "\n")
-	whole = true
+	whole = err == nil // Walk does not repeat an error of the message itself
 	err = e.Walk(func(path []int, p *message.Entity, err error) error {
 		if err != nil {
 			if !message.IsUnknownCharset(err) && !message.IsUnknownEncoding(err) {

@@ -367,17 +367,24 @@ func TestBridgeTextAfterAnAttachment(t *testing.T) {
 	}
 }
 
+// Text moose cannot decode is counted, whichever way the decoding fails.
 func TestBridgeCountsAShortMessageItCannotDecode(t *testing.T) {
-	f := newFixture(t, func(o *fixtureOpts) { o.imapPlain = true })
-	f.file(t, "INBOX", "From: a@x.example\r\nTo: b@x.example\r\nSubject: broken\r\nMIME-Version: 1.0\r\n"+
-		"Content-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n\r\naGVsbG8g!!!!not base64\r\n", time.Now())
-	bp := newBridgeCostProxy(t, f)
-	p := bp.provider(t, f)
-	if got := bp.follow(t, p, provider.Query{Text: "needle", Mailbox: "INBOX", Limit: 10}, 5*time.Second, 5); len(got) != 0 {
-		t.Fatalf("hits = %v, want none", got)
-	}
-	if bp.incomplete != 1 {
-		t.Errorf("%d messages counted as not read in full, want 1", bp.incomplete)
+	for name, headers := range map[string]string{
+		"broken base64":    "Content-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n",
+		"unknown charset":  "Content-Type: text/plain; charset=x-nothing\r\n",
+		"unknown encoding": "Content-Type: text/plain\r\nContent-Transfer-Encoding: x-nothing\r\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, func(o *fixtureOpts) { o.imapPlain = true })
+			f.file(t, "INBOX", "From: a@x.example\r\nTo: b@x.example\r\nSubject: broken\r\nMIME-Version: 1.0\r\n"+headers+"\r\naGVsbG8g!!!!not base64\r\n", time.Now())
+			bp := newBridgeCostProxy(t, f)
+			if got := bp.follow(t, bp.provider(t, f), provider.Query{Text: "needle", Mailbox: "INBOX"}, 5*time.Second, 1); len(got) != 0 {
+				t.Fatalf("hits = %v, want none", got)
+			}
+			if bp.incomplete != 1 {
+				t.Errorf("%d messages counted as not read in full, want 1", bp.incomplete)
+			}
+		})
 	}
 }
 
