@@ -32,13 +32,13 @@ func TestSearchCursorRoundTrips(t *testing.T) {
 }
 
 // TestCursorWindowIsClamped: a client-held cursor cannot ask for a first step
-// below the minimum or above the maximum.
+// above the maximum. A small one stands: a text search may have shrunk to it.
 func TestCursorWindowIsClamped(t *testing.T) {
 	for _, tc := range []struct {
 		cursor string
 		want   imap.UID
 	}{
-		{"v1.7.100.3", minSearchWindow},
+		{"v1.7.100.3", 3},
 		{"v1.7.100.4000000000", maxSearchWindow},
 		{"v1.7.100.500", 500},
 		{"v1.7.100.0", 0},

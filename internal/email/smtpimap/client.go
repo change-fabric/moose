@@ -89,9 +89,9 @@ type Config struct {
 	IMAPPort int
 	Username string
 	Password string
-	// MatchHeadersLocally matches From, To and Subject searches against
-	// fetched envelopes, for a server (Proton Bridge) too slow to SEARCH them.
-	MatchHeadersLocally bool
+	// MatchLocally matches searches against fetched envelopes and text, for a
+	// server (Proton Bridge) whose SEARCH reads the whole mailbox every time.
+	MatchLocally bool
 	// Address is the mailbox address: the envelope sender of every send.
 	Address string
 	// IMAPSecurity and SMTPSecurity are SecuritySSL or SecuritySTARTTLS; empty

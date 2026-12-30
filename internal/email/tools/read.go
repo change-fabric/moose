@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/change-fabric/moose/internal/accounts/accountspage"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -39,8 +40,13 @@ const (
 	summaryField = 300
 	// maxFieldLen caps free-text search fields.
 	maxFieldLen = 500
+	// maxHitRecipients and hitAddr cap the to and cc lists of a search hit.
+	maxHitRecipients = 5
+	hitAddr          = 80
+	// soloMargin is what a search of one account leaves of the overall budget.
+	soloMargin = 2 * time.Second
 	// hitBudget is the most one search hit is counted to cost in the result cap.
-	hitBudget = 1536
+	hitBudget = 1536 + 2*maxHitRecipients*(hitAddr+3)
 )
 
 // AccountRef names an account in a result (R4). Accounts are labelled by
@@ -135,16 +141,19 @@ type SearchIn struct {
 // they travel inside Content, wrapped as untrusted; every other field is
 // either ours or reduced to a plain address.
 type MessageSummary struct {
-	ID             string     `json:"id"`
-	ThreadID       string     `json:"thread_id,omitempty"`
-	Account        AccountRef `json:"account"`
-	Date           time.Time  `json:"date"`
-	Unread         bool       `json:"unread"`
-	Mailboxes      []string   `json:"mailboxes,omitempty"`
-	From           string     `json:"from"`
-	SenderTrust    string     `json:"sender_trust"`
-	HasAttachments bool       `json:"has_attachments"`
-	Content        string     `json:"content"`
+	ID        string     `json:"id"`
+	ThreadID  string     `json:"thread_id,omitempty"`
+	Account   AccountRef `json:"account"`
+	Date      time.Time  `json:"date"`
+	Unread    bool       `json:"unread"`
+	Mailboxes []string   `json:"mailboxes,omitempty"`
+	From      string     `json:"from"`
+	// To and Cc are the first maxHitRecipients of each, reduced like From.
+	To             []string `json:"to,omitempty"`
+	Cc             []string `json:"cc,omitempty"`
+	SenderTrust    string   `json:"sender_trust"`
+	HasAttachments bool     `json:"has_attachments"`
+	Content        string   `json:"content"`
 }
 
 // SearchOut is the email_search output (R3 shape).
@@ -222,13 +231,19 @@ func (d Deps) search(ctx context.Context, req *sdk.CallToolRequest, in SearchIn)
 		}
 	}
 	// Size the page so the worst case fits the result cap: a hit costs at most
-	// about 1.5 KiB.
+	// about 2.3 KiB.
 	per := q.Limit
 	if room := MaxResult * 9 / 10 / hitBudget / max(live, 1); per > room {
 		per = max(room, 1)
 	}
 
-	results, reports, keep := fanout.Run(ctx, d.Fanout, targets, func(ctx context.Context, a store.Account) (fanout.PerAccountResult[MessageSummary], error) {
+	lim := d.Fanout
+	if live == 1 {
+		// No other account is waiting on this one. Stop short of the overall
+		// deadline, which drops an account that is still returning its page.
+		lim.PerAccount = max(lim.PerAccount, lim.Overall-soloMargin)
+	}
+	results, reports, keep := fanout.Run(ctx, lim, targets, func(ctx context.Context, a store.Account) (fanout.PerAccountResult[MessageSummary], error) {
 		p, err := d.provider(ctx, a)
 		if err != nil {
 			return fanout.PerAccountResult[MessageSummary]{}, d.noteResult(ctx, a, err)
@@ -269,6 +284,9 @@ func (d Deps) search(ctx context.Context, req *sdk.CallToolRequest, in SearchIn)
 			cost := 0
 			for _, it := range r.Items {
 				cost += len(it.Content) + 400
+				for _, addr := range append(slices.Clone(it.To), it.Cc...) {
+					cost += len(addr) + 3
+				}
 			}
 			if cost > budget && len(out.Results) > 0 {
 				newPos[a.ID] = pos[a.ID]
@@ -302,14 +320,14 @@ func (d Deps) search(ctx context.Context, req *sdk.CallToolRequest, in SearchIn)
 }
 
 // timedOutHint tells the caller why a page is partial and what does finish: a
-// slow provider cannot match sender, subject or text in time (#252).
-const timedOutHint = "The search ran out of time, so older mail was not searched and an empty page does not mean there is no match. " + dateOnlyAdvice + " Or pass cursor to continue."
+// slow provider cannot search a large mailbox in one call (#252).
+const timedOutHint = "The search ran out of time, so older mail was not searched and an empty page does not mean there is no match. Pass cursor to continue. " + narrowAdvice
 
 // noProgressHint ends paging for an account that could not finish its
 // smallest step in time.
-const noProgressHint = "The search ran out of time before covering any more mail, so there is no cursor and an empty page does not mean there is no match. " + dateOnlyAdvice + " Or retry later."
+const noProgressHint = "The search ran out of time before covering any more mail, so there is no cursor and an empty page does not mean there is no match. " + narrowAdvice + " Or retry later."
 
-const dateOnlyAdvice = "Sender, recipient, subject and text filters are the slow ones: search one mailbox with only after and before, follow cursor, and match the hits yourself."
+const narrowAdvice = "To finish sooner, search one mailbox and set after or before. Text is the slowest filter."
 
 func buildQuery(in SearchIn) (provider.Query, error) {
 	for name, v := range map[string]string{"from": in.From, "to": in.To, "subject": in.Subject, "text": in.Text, "mailbox": in.Mailbox} {
@@ -355,7 +373,7 @@ func summarize(a store.Account, m provider.Message, trust string) MessageSummary
 	body := "Subject: " + oneLine(clip(m.Subject, summaryField)) + "\nSnippet: " + oneLine(clip(m.Snippet, summaryField))
 	return MessageSummary{
 		ID: compositeID(a.ID, m.ID), ThreadID: threadID(a, m), Account: refOf(a), Date: m.Date, Unread: m.Unread,
-		Mailboxes: m.Mailboxes, From: plainAddr(m.From.Email), SenderTrust: trust, HasAttachments: m.HasAttachments || len(m.Attachments) > 0,
+		Mailboxes: m.Mailboxes, From: plainAddr(m.From.Email), To: hitAddrs(m.To), Cc: hitAddrs(m.Cc), SenderTrust: trust, HasAttachments: m.HasAttachments || len(m.Attachments) > 0,
 		Content: mcpkit.Untrusted(prov, body),
 	}
 }
@@ -802,6 +820,18 @@ func plainAddr(s string) string {
 		}
 		return '?'
 	}, s)
+}
+
+// hitAddrs is plainAddrs cut to what a search hit has room for. An address too
+// long to show whole is left out rather than shown wrong.
+func hitAddrs(list []provider.Address) []string {
+	var out []string
+	for _, a := range plainAddrs(list) {
+		if len(a) <= hitAddr && len(out) < maxHitRecipients {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 func plainAddrs(list []provider.Address) []string {
