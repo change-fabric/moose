@@ -25,6 +25,10 @@ const (
 	CalendarPartial = "partial"
 	// CalendarNotGranted: the owner has not granted calendar access to the account.
 	CalendarNotGranted = "not_granted"
+	// CalendarNeedsReconnect: the grant is on record, but the provider refused
+	// the last calendar call. Reported by calendar_list_accounts only: calls
+	// still go through, and the first that works clears it.
+	CalendarNeedsReconnect = "needs_reconnect"
 )
 
 // DegradedOwnCalendarOnly marks a personal Microsoft account: free/busy and
@@ -39,8 +43,10 @@ type ListAccountsIn struct {
 
 // CalendarOut is one account's calendar standing.
 type CalendarOut struct {
-	// Status is granted, partial or not_granted.
+	// Status is granted, partial, not_granted or needs_reconnect.
 	Status string `json:"status"`
+	// LastError says why the provider refused calendar, with needs_reconnect.
+	LastError string `json:"last_error,omitempty"`
 	// Scopes are the calendar permissions actually granted.
 	Scopes []string `json:"scopes"`
 	// MissingScopes are the permissions calendar needs that were not granted;
@@ -81,7 +87,7 @@ type ListAccountsOut struct {
 func (d Deps) registerListAccounts(s *sdk.Server) {
 	mcpkit.AddTool(s, &sdk.Tool{
 		Name: ToolListAccounts,
-		Description: "List the connected accounts and, for each, the state of its calendar access: granted, partial (with missing_scopes) or not_granted, " +
+		Description: "List the connected accounts and, for each, the state of its calendar access: granted, partial (with missing_scopes), not_granted, or needs_reconnect (the provider refused calendar while the rest of the account may still work; the owner presses Reconnect), " +
 			"whether events with attendees are enabled, and whether it is limited to its own calendar (a personal Microsoft account). " +
 			"These are the same accounts as the email tools. Calendar access is granted per account by the owner " + accountspage.At(d.AccountsURL) + ". " +
 			"Pass account (an id or exact address, \"group:<tag>\", or a list) to look at some accounts.",
@@ -140,10 +146,14 @@ func accountOut(a store.Account) AccountOut {
 		// Stored ok so calls keep trying it, but its last call failed.
 		status = store.StatusError
 	}
+	cal := calendarOut(a)
+	if reason := a.ServiceError(store.ServiceCalendar); reason != "" && cal.Status == CalendarGranted {
+		cal.Status, cal.LastError = CalendarNeedsReconnect, reason
+	}
 	return AccountOut{
 		AccountID: a.ID, Provider: a.Provider, Address: a.Address, DisplayName: a.DisplayName,
 		Groups: groups, IsDefault: a.IsDefault, ColorIndex: a.ColorIndex, ColorHex: c.Hex, ColorName: c.Name, Status: status,
-		LastError: a.LastError, Calendar: calendarOut(a), Services: a.ServiceNames(),
+		LastError: a.LastError, Calendar: cal, Services: a.ServiceNames(),
 	}
 }
 

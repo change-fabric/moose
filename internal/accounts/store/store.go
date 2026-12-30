@@ -101,6 +101,10 @@ const (
 type ServiceGrant struct {
 	Scopes    []string  `json:"scopes,omitempty"`
 	GrantedAt time.Time `json:"granted_at"`
+	// LastError says why the provider last refused this service while the
+	// account itself still worked, such as FailAuth. Empty once a call on the
+	// service works; a new grant starts without it.
+	LastError string `json:"last_error,omitempty"`
 }
 
 // Account is one connected mailbox. IDs are opaque ("acc_<base32>") and never
@@ -543,6 +547,18 @@ type AccountPatch struct {
 	Caps        *provider.Capabilities
 	Scopes      *[]string
 	Services    *map[string]ServiceGrant
+	// ServiceError sets or clears one service's LastError and leaves the rest of
+	// Services as stored.
+	ServiceError *ServiceErrorPatch
+}
+
+// ServiceErrorPatch records how a call on one service went. It applies only
+// while the account still holds the credential version the call used, so a call
+// that began before a reconnect cannot mark the new grant as failing.
+type ServiceErrorPatch struct {
+	Service string
+	Reason  string // empty clears it
+	Version int64
 }
 
 // Ptr returns a pointer to v, for building an AccountPatch.
@@ -913,6 +929,53 @@ func ClearFailing(ctx context.Context, s Store, a Account) {
 		return
 	}
 	_ = s.UpdateAccount(ctx, a.Owner, a.ID, AccountPatch{LastError: Ptr("")})
+}
+
+// FailAuth is the LastError of a service, or of a whole account, whose provider
+// refused its credential.
+const FailAuth = "provider_auth_failed"
+
+// ServiceError is the reason service is failing on an account that otherwise
+// works, or empty. An account in any other status already says more.
+func (a Account) ServiceError(service string) string {
+	if a.Status != StatusOK {
+		return ""
+	}
+	return a.Services[service].LastError
+}
+
+// ServiceErrors is every failing service's reason, or nil.
+func (a Account) ServiceErrors() map[string]string {
+	var out map[string]string
+	for _, svc := range a.ServiceNames() {
+		if reason := a.ServiceError(svc); reason != "" {
+			if out == nil {
+				out = map[string]string{}
+			}
+			out[svc] = reason
+		}
+	}
+	return out
+}
+
+// MarkServiceFailing records that the provider refused one service of a, which
+// is a as the call loaded it. The account's status and its other services are
+// left alone. A failure to record it is not fatal: the next call retries.
+func MarkServiceFailing(ctx context.Context, s Store, a Account, service, reason string) {
+	setServiceError(ctx, s, a, service, reason)
+}
+
+// ClearServiceFailing removes a service's failure after a call on it worked. It
+// costs nothing unless a, as the caller loaded it, was failing.
+func ClearServiceFailing(ctx context.Context, s Store, a Account, service string) {
+	setServiceError(ctx, s, a, service, "")
+}
+
+func setServiceError(ctx context.Context, s Store, a Account, service, reason string) {
+	if s == nil || a.Services[service].LastError == reason {
+		return
+	}
+	_ = s.UpdateAccount(ctx, a.Owner, a.ID, AccountPatch{ServiceError: &ServiceErrorPatch{Service: service, Reason: reason, Version: a.Version}})
 }
 
 // normalizeLook validates and canonicalises the stored color and pattern. Empty

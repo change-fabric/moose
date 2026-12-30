@@ -482,8 +482,9 @@ func (d Deps) registerGetEvent(s *sdk.Server) {
 		defer cancel()
 		var ev provider.Event
 		if err := d.retry429(ctx, func() (e error) { ev, e = p.GetEvent(ctx, ref); return }); err != nil {
-			return d.providerError(ctx, err), EventOut{}, nil
+			return d.providerError(ctx, d.noteResult(ctx, a, err)), EventOut{}, nil
 		}
+		_ = d.noteResult(ctx, a, nil)
 		if ev.CalendarID == "" {
 			ev.CalendarID = ref.CalendarID
 		}

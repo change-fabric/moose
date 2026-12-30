@@ -99,6 +99,10 @@ type Source struct {
 type entry struct {
 	mu  sync.Mutex
 	tok *oauth2.Token
+	// version is the credential version tok was minted from. A caller holding a
+	// newer one means the owner signed in again, perhaps in another process, and
+	// tok may lack what that sign-in granted.
+	version int64
 }
 
 // Provider returns the provider for account a. It never contacts the provider's
@@ -174,6 +178,7 @@ func (s *Source) CalendarProvider(ctx context.Context, a store.Account) (calprov
 	switch a.Provider {
 	case store.ProviderGoogle:
 		c := calgoogle.New(ts)
+		c.Log = s.logger().With("account", a.ID, "service", store.ServiceCalendar)
 		if s.GoogleCalendarBaseURL != "" {
 			c.BaseURL = s.GoogleCalendarBaseURL
 		}
@@ -241,7 +246,7 @@ func (s *Source) Token(ctx context.Context, a store.Account) (*oauth2.Token, err
 	e := s.entry(a.ID)
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.tok != nil && e.tok.AccessToken != "" && e.tok.Expiry.After(s.now().Add(refreshSkew)) {
+	if e.tok != nil && e.tok.AccessToken != "" && a.Version <= e.version && e.tok.Expiry.After(s.now().Add(refreshSkew)) {
 		return e.tok, nil
 	}
 	if len(a.RefreshToken) == 0 {
@@ -280,13 +285,14 @@ func (s *Source) Token(ctx context.Context, a store.Account) (*oauth2.Token, err
 		}
 		return nil, fmt.Errorf("accountprov: refresh: %w", err)
 	}
+	version := a.Version
 	if tok.RefreshToken != "" && tok.RefreshToken != string(refresh) {
-		s.writeBack(ctx, a, tok.RefreshToken)
+		version = s.writeBack(ctx, a, tok.RefreshToken)
 	}
 	if a.Provider == store.ProviderMicrosoft && granted != "" {
 		s.persistGranted(ctx, a, granted)
 	}
-	e.tok = tok
+	e.tok, e.version = tok, version
 	return tok, nil
 }
 
@@ -344,12 +350,12 @@ func revoked(re *oauth2.RetrieveError) bool {
 // credential version read with the old token; on a conflict it reloads and
 // tries once more. A failure is logged and never fails the call: the access
 // token just minted is good, and the worst case is a needs_reauth on a later
-// refresh.
-func (s *Source) writeBack(ctx context.Context, a store.Account, refresh string) {
+// refresh. It returns the credential version now stored, as far as it knows.
+func (s *Source) writeBack(ctx context.Context, a store.Account, refresh string) int64 {
 	sealed, err := s.Seal.Seal(ctx, []byte(refresh), envelope.Context{Owner: a.Owner, AccountID: a.ID})
 	if err != nil {
 		s.logger().Warn("accountprov: seal rotated credential failed", "account", a.ID, "err", err.Error())
-		return
+		return a.Version
 	}
 	version := a.Version
 	for attempt := 0; attempt < 2; attempt++ {
@@ -359,13 +365,15 @@ func (s *Source) writeBack(ctx context.Context, a store.Account, refresh string)
 		}
 		cur, gerr := s.Store.GetAccount(ctx, a.Owner, a.ID)
 		if gerr != nil || cur.Status == store.StatusDisconnected {
-			return // disconnected meanwhile: do not revive it
+			return a.Version // disconnected meanwhile: do not revive it
 		}
 		version = cur.Version
 	}
 	if err != nil {
 		s.logger().Warn("accountprov: credential write-back failed", "account", a.ID, "err", err.Error())
+		return a.Version
 	}
+	return version + 1
 }
 
 // markReauth records needs_reauth on the stored account. A failure to record
@@ -485,7 +493,7 @@ func (s *Source) persistGranted(ctx context.Context, a store.Account, granted st
 	for svc, g := range a.Services {
 		scopes := perService[svc]
 		sort.Strings(scopes)
-		next[svc] = store.ServiceGrant{Scopes: scopes, GrantedAt: g.GrantedAt}
+		next[svc] = store.ServiceGrant{Scopes: scopes, GrantedAt: g.GrantedAt, LastError: g.LastError}
 	}
 	for svc, scopes := range perService {
 		if _, ok := next[svc]; !ok {

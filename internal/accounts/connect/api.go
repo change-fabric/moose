@@ -133,6 +133,9 @@ type AccountsResponse struct {
 	CalendarEnabled bool   `json:"calendar_enabled"`
 	Summary         string `json:"summary,omitempty"`
 	Notice          string `json:"notice,omitempty"`
+	// NoticeBad marks a notice that still needs the owner: the sign-in worked
+	// but the calendar refused moose.
+	NoticeBad bool `json:"notice_bad,omitempty"`
 	// SendNote says why Enable send is unavailable everywhere, when it is.
 	SendNote string `json:"send_note,omitempty"`
 }
@@ -264,7 +267,7 @@ func (s *Server) apiList(w http.ResponseWriter, r *http.Request) {
 	resp := AccountsResponse{
 		Accounts: s.accountViews(rs, listed), Catalog: s.adapters.Catalog(), CSRF: csrf,
 		ApproverReady: s.d.Approver != nil, CalendarEnabled: s.d.CalendarEnabled,
-		Summary: summary(rs), Notice: notice(r.URL.Query(), accts),
+		Summary: summary(rs), Notice: notice(r.URL.Query(), accts), NoticeBad: noticeBad(r.URL.Query(), accts),
 	}
 	for _, p := range palette.Presets {
 		resp.Presets = append(resp.Presets, Preset{Name: p.Name, Hex: p.Hex, Ink: p.Ink})
@@ -397,10 +400,13 @@ func calendarCap(rv rowView, entry Entry, off bool) CapabilityView {
 		// Offered by the provider, switched off in this moose's config.
 		c.State, c.Summary, c.Note = "unavailable", "Not turned on", "Calendar is not turned on for this moose."
 	default:
-		c.State = map[string]string{"Granted": "granted", "Partly granted": "partial", "Not granted": "not_granted"}[rv.Calendar]
+		c.State = map[string]string{"Granted": "granted", "Partly granted": "partial", "Not granted": "not_granted", calendarNeedsReconnect: "needs_reconnect"}[rv.Calendar]
 		c.Summary, c.Note = rv.Calendar, rv.CalendarNote
 		if rv.CanGrantCalendar {
 			c.Actions = append(c.Actions, Action{ID: ActGrantCalendar, Label: rv.GrantLabel})
+		}
+		if rv.Calendar == calendarNeedsReconnect {
+			c.Actions = append(c.Actions, Action{ID: ActReconnect, Label: "Reconnect"})
 		}
 	}
 	return c
@@ -432,9 +438,44 @@ func notice(q url.Values, accts []store.Account) string {
 		if key == "granted" && q.Get("partial") == "1" {
 			out = "Only part of the calendar access was granted for " + a.Address + ". Use Grant missing calendar access to finish."
 		}
+		if key != "connected" && key != "reconnected" && key != "granted" {
+			return out
+		}
+		if calendarRefused(a) {
+			out = "Signed in to " + a.Address + ", but its calendar still refuses moose."
+			if hasMail(a) {
+				out += " Mail is not affected."
+			}
+			return out + " Reconnect to try again."
+		}
+		if q.Get("calendar") == calendarUnchecked {
+			out += " The calendar could not be checked just now."
+		}
 		return out
 	}
 	return ""
+}
+
+// calendarRefused reports a calendar whose grant is complete but whose provider
+// refuses calls.
+func calendarRefused(a store.Account) bool {
+	return calendarLine(a) == calendarNeedsReconnect
+}
+
+// calendarLine is the calendar value the page shows for a.
+func calendarLine(a store.Account) string {
+	v, _, _, _, _ := calendarView(a, false)
+	return v
+}
+
+// noticeBad reports a banner that says a sign-in left the calendar refused.
+func noticeBad(q url.Values, accts []store.Account) bool {
+	for _, key := range []string{"connected", "reconnected", "granted"} {
+		if a, ok := findByID(accts, q.Get(key)); ok && calendarRefused(a) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) apiDisableSend(w http.ResponseWriter, r *http.Request) {

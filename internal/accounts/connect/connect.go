@@ -178,6 +178,9 @@ type Deps struct {
 	// (needs OAuth and CalendarEnabled): the identity lookup for an account that
 	// never grants mail. Nil leaves it off.
 	CalendarProfile ProfileFunc
+	// CalendarCheck reads the calendar once after a sign-in or a calendar grant.
+	// Nil skips the check. See CalendarCheck.
+	CalendarCheck CalendarCheckFunc
 	// BaseURL is the public origin, used for origin checks and to confine approval redirects.
 	BaseURL string
 	// InsecureCookies drops the Secure cookie flag, for http://localhost in dev.
@@ -669,6 +672,9 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 	if noMail != "" {
 		dest += "&nomail=" + noMail
 	}
+	if !isCalendarOnly(ad) { // that sign-in read the calendar to identify the account
+		dest = s.checkCalendar(ctx, owner, acct.ID, tok, dest)
+	}
 	http.Redirect(w, r, dest, http.StatusSeeOther)
 }
 
@@ -758,6 +764,7 @@ func keepCoveredCalendar(services map[string]store.ServiceGrant, granted []strin
 		delete(services, store.ServiceCalendar)
 		return
 	}
+	cal.LastError = "" // the new token covers it
 	services[store.ServiceCalendar] = cal
 }
 

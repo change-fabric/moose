@@ -693,7 +693,7 @@ func TestPageRowsAndControls(t *testing.T) {
 	for _, want := range []string{
 		"alpha@x.example", palette.LegacyAt(0).Name, palette.LegacyAt(1).Name, palette.LegacyAt(2).Name, // address and colour name per row
 		`<dt>Access</dt><dd class="bad">Needs reconnect</dd>`, `<dt>Access</dt><dd class="ok">Working</dd>`, `<dt>Sending</dt><dd class="ok">On</dd>`, `<dt>Sending</dt><dd class="off">Off</dd>`, "Not used by Claude yet",
-		"3 accounts, 1 can send, 1 has lost access.",
+		"3 accounts, 1 can send, 1 needs attention.",
 		">Reconnect<",
 		"/connect/accounts/" + ok.ID + "/enable-send", "/connect/accounts/" + sendOn.ID + "/disable-send",
 		"/connect/accounts/" + reauth.ID + "/disconnect", "Type <b>alpha@x.example</b> to confirm",

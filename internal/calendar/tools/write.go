@@ -217,6 +217,15 @@ func definitelyNotWritten(err error) bool {
 	return false
 }
 
+// callError is writeError for a provider call on a. It records a refused
+// credential; the other failures of a write are about the change, not the account.
+func (d Deps) callError(ctx context.Context, a store.Account, err error) *sdk.CallToolResult {
+	if errors.Is(err, provider.ErrAuth) {
+		_ = d.noteResult(ctx, a, err)
+	}
+	return d.writeError(ctx, err)
+}
+
 func (d Deps) writeError(ctx context.Context, err error) *sdk.CallToolResult {
 	switch {
 	case errors.Is(err, provider.ErrPreconditionFailed):
@@ -406,7 +415,7 @@ func (d Deps) createEvent(ctx context.Context, req *sdk.CallToolRequest, in Crea
 	if calID == "" {
 		var cals []provider.Calendar
 		if err := d.retry429(ctx, func() (e error) { cals, e = p.ListCalendars(ctx); return }); err != nil {
-			return d.writeError(ctx, err), WriteOut{}, nil
+			return d.callError(ctx, a, err), WriteOut{}, nil
 		}
 		for _, c := range cals {
 			if c.Primary {
@@ -444,7 +453,7 @@ func (d Deps) createEvent(ctx context.Context, req *sdk.CallToolRequest, in Crea
 				return nil, WriteOut{Status: "created", Replay: true, Event: &out}, nil
 			}
 			if !errors.Is(gerr, provider.ErrNotFound) {
-				return d.writeError(ctx, gerr), WriteOut{}, nil
+				return d.callError(ctx, a, gerr), WriteOut{}, nil
 			}
 			// The event was deleted since: the key is spent, make the caller choose a new one.
 			return mcpkit.ErrorResult(ctx, "idempotency_key_spent", "that idempotency_key made an event that has since been deleted; choose a new key to create another"), WriteOut{}, nil
@@ -460,11 +469,12 @@ func (d Deps) createEvent(ctx context.Context, req *sdk.CallToolRequest, in Crea
 		if key != "" && definitelyNotWritten(err) {
 			_ = d.Store.ReleaseCalendarIdempotency(ctx, a.ID, key)
 		}
-		return d.writeError(ctx, err), WriteOut{}, nil
+		return d.callError(ctx, a, err), WriteOut{}, nil
 	}
 	if key != "" {
 		_, _ = d.Store.CompleteCalendarIdempotency(ctx, a.ID, key, made.ID)
 	}
+	_ = d.noteResult(ctx, a, nil)
 	if made.CalendarID == "" {
 		made.CalendarID = calID
 	}
@@ -574,7 +584,7 @@ func (d Deps) updateEvent(ctx context.Context, req *sdk.CallToolRequest, in Upda
 	for attempt := 0; ; attempt++ {
 		pl, err := d.aim(ctx, p, ref, scope)
 		if err != nil {
-			return d.writeError(ctx, err), WriteOut{}, nil
+			return d.callError(ctx, a, err), WriteOut{}, nil
 		}
 		cur := pl.seen[0]
 		switch {
@@ -605,8 +615,9 @@ func (d Deps) updateEvent(ctx context.Context, req *sdk.CallToolRequest, in Upda
 			continue
 		}
 		if err != nil {
-			return d.writeError(ctx, err), WriteOut{}, nil
+			return d.callError(ctx, a, err), WriteOut{}, nil
 		}
+		_ = d.noteResult(ctx, a, nil)
 		if updated.CalendarID == "" {
 			updated.CalendarID = pl.ref.CalendarID
 		}
@@ -711,7 +722,7 @@ func (d Deps) deleteEvent(ctx context.Context, req *sdk.CallToolRequest, in Dele
 	for attempt := 0; ; attempt++ {
 		pl, err := d.aim(ctx, p, ref, scope)
 		if err != nil {
-			return d.writeError(ctx, err), WriteOut{}, nil
+			return d.callError(ctx, a, err), WriteOut{}, nil
 		}
 		if scope == provider.ScopeInstance && isMaster(pl.seen[0]) {
 			return mcpkit.ErrorResult(ctx, "invalid_input", "that id is a repeating series; pass scope series to delete the whole series, or an occurrence's id for one occurrence"), WriteOut{}, nil
@@ -728,8 +739,9 @@ func (d Deps) deleteEvent(ctx context.Context, req *sdk.CallToolRequest, in Dele
 			continue
 		}
 		if err != nil {
-			return d.writeError(ctx, err), WriteOut{}, nil
+			return d.callError(ctx, a, err), WriteOut{}, nil
 		}
+		_ = d.noteResult(ctx, a, nil)
 		return nil, WriteOut{Status: "deleted", DeletedID: eventID(a, pl.ref.CalendarID, pl.ref.EventID)}, nil
 	}
 }
@@ -820,14 +832,15 @@ func (d Deps) respond(ctx context.Context, req *sdk.CallToolRequest, in RespondI
 	defer cancel()
 	cur, err := d.readEvent(ctx, p, ref)
 	if err != nil {
-		return d.writeError(ctx, err), RespondOut{}, nil
+		return d.callError(ctx, a, err), RespondOut{}, nil
 	}
 	if cur.Organizer.Self || strings.EqualFold(strings.TrimSpace(cur.Organizer.Email), strings.TrimSpace(a.Address)) {
 		return mcpkit.ErrorResult(ctx, "invalid_input", "the account organizes this event, so there is no invitation to answer"), RespondOut{}, nil
 	}
 	if err := d.retry429(ctx, func() error { return p.Respond(ctx, ref, resp, comment) }); err != nil {
-		return d.writeError(ctx, err), RespondOut{}, nil
+		return d.callError(ctx, a, err), RespondOut{}, nil
 	}
+	_ = d.noteResult(ctx, a, nil)
 	return nil, RespondOut{
 		Status: "responded", Response: string(resp), NotifiedOrganizer: plainAddr(cur.Organizer.Email),
 		PreviousResponse: cur.SelfResponse, EventID: eventID(a, ref.CalendarID, ref.EventID),

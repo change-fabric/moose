@@ -24,6 +24,8 @@
 //	batch                                draft one message per subject (JSON key, subjects) from dana and request them as one batch
 //	decide?id=&action=                   decide a request out of band
 //	outcome?id=&state=&seq=&trust=       report a ledger outcome; trust is addr:result pairs, comma separated
+//	calendar-check?answer=               how the calendar answers the read after a sign-in: refused, unavailable or empty
+//	calendar-refused?id=                 mark an account's calendar as refused by the provider
 //	oauth/next?provider=&address=&deny=  who the fake provider signs in as next, or that it declines
 //	mail                                 draft a message (JSON account, to, subject, body) and request its send
 //	send-status?id=                      run the status call that dispatches an approved send
@@ -142,6 +144,21 @@ func (f *Server) Handler() http.Handler {
 		}
 		f.stack().clk.off.Add(int64(time.Duration(n) * time.Second))
 		f.writeInfo(w)
+	})
+	mux.HandleFunc("POST /__fixture/calendar-check", func(w http.ResponseWriter, r *http.Request) {
+		f.stack().calCheck.Store(r.URL.Query().Get("answer"))
+		w.WriteHeader(http.StatusNoContent)
+	})
+	// What a calendar call that Google refuses leaves on the account.
+	mux.HandleFunc("POST /__fixture/calendar-refused", func(w http.ResponseWriter, r *http.Request) {
+		st := f.stack().emailSt
+		a, err := st.GetAccount(r.Context(), owner, r.URL.Query().Get("id"))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
+		estore.MarkServiceFailing(r.Context(), st, a, estore.ServiceCalendar, estore.FailAuth)
+		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("POST /__fixture/request", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {

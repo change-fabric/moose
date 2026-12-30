@@ -879,3 +879,70 @@ func TestFindMeetingTimesNotesAnAccountThatCouldNotBeRead(t *testing.T) {
 		t.Errorf("report = %+v", r)
 	}
 }
+
+// refusing answers event reads and deletes with err when it is set.
+type refusing struct {
+	provider.Provider
+	err *error
+}
+
+func (r refusing) GetEvent(ctx context.Context, ref provider.EventRef) (provider.Event, error) {
+	if *r.err != nil {
+		return provider.Event{}, *r.err
+	}
+	return r.Provider.GetEvent(ctx, ref)
+}
+
+func (r refusing) DeleteEvent(ctx context.Context, ref provider.EventRef, s provider.Scope, v string) error {
+	if *r.err != nil {
+		return *r.err
+	}
+	return r.Provider.DeleteEvent(ctx, ref, s, v)
+}
+
+// One event read or write records what it learned about the account, as the
+// fan-out tools do, and a read that works clears it.
+func TestSingleEventCallsRecordAndClearFailures(t *testing.T) {
+	d, src, st := deps(t)
+	made := src.byID["acc_full"].AddEvent(fake.PrimaryID, timed("Dentist", 9))
+	var fail error
+	src.wrap = func(_ string, p provider.Provider) provider.Provider { return refusing{p, &fail} }
+	args := map[string]any{"id": "acc_full:" + fake.PrimaryID + "|" + made.ID}
+	acct := func() store.Account {
+		t.Helper()
+		a, err := st.GetAccount(context.Background(), "pat", "acc_full")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	refused := fmt.Errorf("%w: google calendar 403", provider.ErrAuth)
+
+	for _, tool := range []string{tools.ToolGetEvent, tools.ToolDeleteEvent} {
+		fail = refused
+		if _, text := run[map[string]any](t, d, tool, args); !strings.Contains(text, "needs_reauth") {
+			t.Fatalf("%s = %q, want needs_reauth", tool, text)
+		}
+		if a := acct(); a.Status != store.StatusOK || a.ServiceError(store.ServiceCalendar) != store.FailAuth {
+			t.Fatalf("%s left status %s, services %+v", tool, a.Status, a.Services)
+		}
+		fail = nil
+		if _, text := run[map[string]any](t, d, tools.ToolGetEvent, args); text != "" {
+			t.Fatal(text)
+		}
+		if a := acct(); a.ServiceError(store.ServiceCalendar) != "" {
+			t.Fatalf("a read that worked left %+v", a.Services)
+		}
+	}
+
+	fail = errors.New("google calendar: 500")
+	run[map[string]any](t, d, tools.ToolGetEvent, args)
+	if a := acct(); a.LastError != store.FailProviderError {
+		t.Fatalf("last_error = %q after a 500", a.LastError)
+	}
+	fail = nil
+	run[map[string]any](t, d, tools.ToolGetEvent, args)
+	if a := acct(); a.LastError != "" {
+		t.Fatalf("last_error = %q after a read that worked", a.LastError)
+	}
+}

@@ -652,6 +652,44 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		}
 	})
 
+	t.Run("ServiceErrorTouchesOneServiceAndOneCredential", func(t *testing.T) {
+		s := newStore(t)
+		a := newAcct("pat", "Work", "a@x.example", 0)
+		a.RefreshToken = []byte("sealed-1")
+		a.Services = map[string]store.ServiceGrant{
+			store.ServiceMail:     {Scopes: []string{"scope-mail"}, GrantedAt: now},
+			store.ServiceCalendar: {Scopes: []string{"scope-calendar"}, GrantedAt: now},
+		}
+		must(t, s.CreateAccount(ctx, a))
+		read := func() store.Account {
+			t.Helper()
+			got, err := s.GetAccount(ctx, "pat", a.ID)
+			must(t, err)
+			return got
+		}
+		old := read()
+		store.MarkServiceFailing(ctx, s, old, store.ServiceCalendar, store.FailAuth)
+		got := read()
+		if got.ServiceError(store.ServiceCalendar) != store.FailAuth || got.ServiceError(store.ServiceMail) != "" || got.Status != store.StatusOK || got.LastError != "" {
+			t.Fatalf("after a calendar failure: %+v", got)
+		}
+		if g := got.Services[store.ServiceCalendar]; len(g.Scopes) != 1 || !g.GrantedAt.Equal(now) {
+			t.Fatalf("the failure changed the grant: %+v", g)
+		}
+		store.ClearServiceFailing(ctx, s, got, store.ServiceCalendar)
+		if got = read(); len(got.ServiceErrors()) != 0 {
+			t.Fatalf("after a call that worked: %v", got.ServiceErrors())
+		}
+		// A call that began before the credential was replaced says nothing about
+		// the new one, and an unknown service is not created.
+		must(t, s.SetAccountCredential(ctx, "pat", a.ID, []byte("sealed-2"), old.Version))
+		store.MarkServiceFailing(ctx, s, old, store.ServiceCalendar, store.FailAuth)
+		store.MarkServiceFailing(ctx, s, read(), "files", store.FailAuth)
+		if got = read(); len(got.ServiceErrors()) != 0 || len(got.Services) != 2 {
+			t.Fatalf("a stale or unknown failure was recorded: %+v", got.Services)
+		}
+	})
+
 	t.Run("OAuthClient", func(t *testing.T) {
 		s := newStore(t)
 		c := store.OAuthClient{ID: "c1", Name: "Claude", RedirectURIs: []string{"https://claude.ai/api/mcp/auth_callback"}, Created: now}

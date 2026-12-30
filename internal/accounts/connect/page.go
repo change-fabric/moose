@@ -116,8 +116,20 @@ func calendarView(a store.Account, usable bool) (value, tone, note, label string
 	if missing := scopes.Missing(accountProvider(a), store.ServiceCalendar, a.ProviderUID, grant.Scopes); len(missing) > 0 {
 		return "Partly granted", "bad", "Calendar is partly granted, missing " + strings.Join(missing, ", ") + ".", "Grant missing calendar access", usable
 	}
+	if a.ServiceError(store.ServiceCalendar) != "" {
+		note = "The provider refused moose access to this calendar. Reconnect and allow the calendar permissions to fix it."
+		if hasMail(a) {
+			note += " Mail is not affected."
+		}
+		return calendarNeedsReconnect, "bad", note, "", false
+	}
 	return "Granted", "ok", "", "", false
 }
+
+// calendarNeedsReconnect is the calendar line of an account whose grant is on
+// record but whose provider refuses calendar calls. Reconnect asks for mail and
+// calendar together, so fixing one cannot drop the other.
+const calendarNeedsReconnect = "Needs reconnect"
 
 // providerView is one Connect button and its help paragraph.
 type providerView struct{ Name, Label, Help string }
@@ -208,6 +220,16 @@ func rows(accts []store.Account, approverReady, calendarEnabled bool, reg *Regis
 		if calendarEnabled && a.Status != store.StatusDisconnected {
 			rv := &out[len(out)-1]
 			rv.Calendar, rv.CalendarTone, rv.CalendarNote, rv.GrantLabel, rv.CanGrantCalendar = calendarView(a, !off && a.Status == store.StatusOK)
+			if rv.Calendar == calendarNeedsReconnect {
+				rv.CanReconnect, rv.CanRefreshConsent, rv.Attention = true, false, true
+				if rv.AccessTone == "ok" {
+					rv.StatusLabel = "Calendar needs reconnect"
+				}
+				if !hasMail(a) {
+					// Calendar is all this account has, so nothing about it works.
+					rv.Access, rv.AccessTone = calendarNeedsReconnect, "bad"
+				}
+			}
 		}
 		if !a.SendEnabled && a.Status == store.StatusOK && !a.Caps.ReadOnly && lacksCompose(a) {
 			out[len(out)-1].SendScopeNote = "Reconnect to grant send permission"
@@ -266,9 +288,9 @@ func summary(rs []rowView) string {
 	out := fmt.Sprintf("%d %s, %d can send", len(rs), noun, sending)
 	switch {
 	case attention == 1:
-		out += ", 1 has lost access"
+		out += ", 1 needs attention"
 	case attention > 1:
-		out += fmt.Sprintf(", %d have lost access", attention)
+		out += fmt.Sprintf(", %d need attention", attention)
 	}
 	return out + "."
 }
