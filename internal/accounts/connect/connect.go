@@ -92,6 +92,9 @@ type Profile struct {
 	// tid.oid). Empty means the lowercased address is the identity (Google).
 	ProviderUID string
 	Caps        provider.Capabilities
+	// NoMail means the provider said this account has no mailbox, so mail access
+	// it was once stored with is gone.
+	NoMail bool
 }
 
 // ProfileFunc looks up the mailbox behind a token source.
@@ -171,7 +174,7 @@ type Deps struct {
 	ProtonConnect *ProtonDeps
 	// CalendarEnabled offers Grant calendar on each account (email.calendar.enabled).
 	CalendarEnabled bool
-	// CalendarProfile turns on the Google calendar-only entry in the picker
+	// CalendarProfile makes the Google sign-in ask for calendar with mail
 	// (needs OAuth and CalendarEnabled): the identity lookup for an account that
 	// never grants mail. Nil leaves it off.
 	CalendarProfile ProfileFunc
@@ -268,6 +271,13 @@ func New(d Deps) (*Server, error) {
 			if err := d.ProtonConnect.Validate(); err != nil {
 				return nil, err
 			}
+		}
+	}
+	if g, ok := adapters.byName[ProviderGoogle].(*GoogleAdapter); ok && d.CalendarEnabled {
+		if ca, ok := adapters.byName[ProviderGoogleCalendar].(*GoogleCalendarAdapter); ok {
+			both := *g
+			both.calendar = ca
+			adapters.Register(&both)
 		}
 	}
 	s := &Server{d: d, adapters: adapters, order: adapters.Names(), baseURL: u, origin: u.Scheme + "://" + u.Host}
@@ -586,7 +596,34 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rawScope, _ := tok.Extra("scope").(string)
-	if missing := ad.MissingScopes(strings.Fields(rawScope), nil); len(missing) > 0 {
+	granted, noMail := strings.Fields(rawScope), ""
+	gmail, _ := ad.(*GoogleAdapter)
+	if gmail != nil && gmail.calendar != nil {
+		if len(granted) == 0 {
+			// Google omits scope only when it equals the request.
+			cfg := ad.OAuthConfig(nil)
+			if st.ReconnectID != "" {
+				a, err := s.d.Store.GetAccount(ctx, owner, st.ReconnectID)
+				if err != nil {
+					s.internal(w, "get account", err)
+					return
+				}
+				cfg = ad.ReconnectConfig(a)
+			}
+			granted = cfg.Scopes
+		}
+		if len(scopes.Of(ProviderGoogle, store.ServiceMail, granted)) == 0 {
+			if ca := gmail.calendarFor(granted); ca != nil {
+				ad, noMail = ca, noMailDeclined
+			}
+		}
+	}
+	if missing := ad.MissingScopes(granted, nil); len(missing) > 0 {
+		if asksCalendar(ad) {
+			s.fail(w, http.StatusBadRequest, "Permissions missing",
+				"Allow both mail permissions to connect mail, or both calendar permissions to connect only a calendar. Missing: "+strings.Join(missing, ", ")+". Nothing was saved.")
+			return
+		}
 		s.fail(w, http.StatusBadRequest, "Permissions missing",
 			"moose needs every permission it asked for on the "+label+" screen. Missing: "+strings.Join(missing, ", ")+". Nothing was saved.")
 		return
@@ -596,12 +633,22 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	prof, err := ad.Profile(xctx, tok)
+	if errors.Is(err, provider.ErrNoMailbox) && gmail != nil {
+		ca := gmail.calendarFor(granted)
+		if ca == nil {
+			s.fail(w, http.StatusBadRequest, "This account has no Gmail", "Google says this account has no Gmail. Nothing was changed."+noGmailAdvice(gmail, st))
+			return
+		}
+		ad, noMail = ca, noMailNoGmail
+		prof, err = ad.Profile(xctx, tok)
+		prof.NoMail = true
+	}
 	if err != nil || prof.Address == "" {
 		s.d.Log.Warn("connect: profile lookup failed", "provider", ad.Name(), "err", fmt.Sprint(err))
 		s.fail(w, http.StatusBadGateway, "Could not read the mailbox", label+" accepted the code but the mailbox profile could not be read. Start again.")
 		return
 	}
-	all, mail := ad.Grant(strings.Fields(rawScope))
+	all, mail := ad.Grant(granted)
 	acct, err := s.saveAccount(ctx, owner, ad, st, prof, tok.RefreshToken, all, mail)
 	switch {
 	case errors.Is(err, errWrongAccount):
@@ -618,7 +665,11 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 	if st.ReconnectID != "" {
 		key = "reconnected"
 	}
-	http.Redirect(w, r, PagePath+"?"+key+"="+url.QueryEscape(acct.ID), http.StatusSeeOther)
+	dest := PagePath + "?" + key + "=" + url.QueryEscape(acct.ID)
+	if noMail != "" {
+		dest += "&nomail=" + noMail
+	}
+	http.Redirect(w, r, dest, http.StatusSeeOther)
 }
 
 var errWrongAccount = errors.New("wrong account")
@@ -755,8 +806,11 @@ func (s *Server) saveAccount(ctx context.Context, owner string, ad Adapter, st s
 				errWrongAccount, ad.Label(), p.Address, target.Nickname, target.Address)
 		}
 	}
-	if calOnly && existing != nil && hasMail(*existing) {
-		return store.Account{}, fmt.Errorf("%w: %s already has mail connected. A calendar-only sign-in would replace its credential and drop Gmail access, so nothing was changed. Calendar access comes with the full Google connection; use Reconnect on the account instead.",
+	// A disconnected account, or one whose Gmail is gone, has no mail access left
+	// to lose, only the record of what it once granted.
+	gone := existing != nil && (existing.Status == store.StatusDisconnected || p.NoMail)
+	if calOnly && existing != nil && hasMail(*existing) && !gone {
+		return store.Account{}, fmt.Errorf("%w: %s already has mail connected, and mail was not allowed this time. Saving that would drop its Gmail access, so nothing was changed. Sign in with Google again and allow both mail permissions.",
 			errCalendarOnlyOverMail, existing.Address)
 	}
 	now := s.d.Now().UTC()
@@ -775,15 +829,25 @@ func (s *Server) saveAccount(ctx context.Context, owner string, ad Adapter, st s
 		if calOnly {
 			// Only the calendar grant changes; mail, if the account has it, stays
 			// exactly as it was, and so do its address and capabilities.
-			services := mergeServiceGrant(existing.Services, store.ServiceCalendar, allScopes, now)
+			have, held := existing.Services, existing.Scopes
+			if gone {
+				have, held = nil, nil
+			}
+			services := mergeServiceGrant(have, store.ServiceCalendar, allScopes, now)
 			patch = store.AccountPatch{
 				Status: store.Ptr(store.StatusOK), LastError: store.Ptr(""),
-				Scopes: store.Ptr(unionServiceScopes(existing.Scopes, services)), Services: store.Ptr(services),
+				Scopes: store.Ptr(unionServiceScopes(held, services)), Services: store.Ptr(services),
+			}
+			if gone {
+				patch.SendEnabled = store.Ptr(false)
 			}
 		} else {
 			services := mergeMailGrant(existing.Services, mailScopes, now)
 			if name == ProviderMicrosoft {
 				keepCoveredCalendar(services, allScopes)
+			}
+			if asksCalendar(ad) {
+				setCalendar(services, allScopes, now)
 			}
 			patch = store.AccountPatch{
 				Status: store.Ptr(store.StatusOK), LastError: store.Ptr(""),
@@ -810,6 +874,9 @@ func (s *Server) saveAccount(ctx context.Context, owner string, ad Adapter, st s
 		SendEnabled: false, HourlyCap: store.DefaultHourlyCap, Caps: p.Caps, Scopes: allScopes,
 		Services:  newServices(calOnly, allScopes, mailScopes, now),
 		IsDefault: len(accts) == 0, Created: now, Updated: now,
+	}
+	if asksCalendar(ad) {
+		setCalendar(a.Services, allScopes, now)
 	}
 	if a.RefreshToken, err = s.d.Seal.Seal(ctx, []byte(refresh), envelope.Context{Owner: owner, AccountID: a.ID}); err != nil {
 		return store.Account{}, err

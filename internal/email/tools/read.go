@@ -666,7 +666,7 @@ func (d Deps) providerError(ctx context.Context, a store.Account, err error) *sd
 	case errors.Is(err, context.DeadlineExceeded):
 		return mcpkit.ErrorResult(ctx, "timeout", "the provider did not answer in time")
 	case errors.Is(err, provider.ErrNoMailbox):
-		return mcpkit.ErrorResult(ctx, store.FailNoMailbox, a.Address+" has no mailbox the provider will serve; on a work account, the tenant admin must assign an Exchange Online licence")
+		return mcpkit.ErrorResult(ctx, store.FailNoMailbox, a.Address+" has no mailbox the provider will serve; on a Microsoft work account, the tenant admin must assign an Exchange Online licence")
 	}
 	return mcpkit.ErrorResult(ctx, "provider_error", "the provider returned an error")
 }

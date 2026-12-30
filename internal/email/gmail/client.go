@@ -461,6 +461,11 @@ func mapErr(err error) error {
 		case http.StatusUnauthorized:
 			return fmt.Errorf("%w: %v", provider.ErrAuth, err)
 		case http.StatusBadRequest:
+			// Google's answer for an account whose Gmail is off or was never
+			// there. Its other precondition failures do not say that.
+			if strings.Contains(strings.ToLower(ge.Message), "mail service not enabled") {
+				return fmt.Errorf("%w: %w: %v", provider.ErrNoMailbox, provider.ErrRejected, err)
+			}
 			return fmt.Errorf("%w: %v", provider.ErrInvalidQuery, err)
 		case http.StatusTooManyRequests:
 			return rateLimited(ge, err)

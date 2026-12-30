@@ -36,7 +36,7 @@ var (
 	ErrRejected = errors.New("provider: request rejected")
 	// ErrNoMailbox means the account signed in but has no mailbox the provider
 	// will serve, such as a Microsoft work user without an Exchange Online
-	// licence (Graph MailboxNotEnabledForRESTAPI). Every mail call fails until
+	// licence (Graph MailboxNotEnabledForRESTAPI) or a Google account with no Gmail. Every mail call fails until
 	// the tenant admin fixes it; a reconnect does not.
 	ErrNoMailbox = errors.New("provider: account has no mailbox")
 	// ErrSendRejected means a send call was answered with a response that

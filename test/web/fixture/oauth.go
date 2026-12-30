@@ -15,6 +15,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/change-fabric/moose/internal/accounts/connect"
+	mail "github.com/change-fabric/moose/internal/email/provider"
 )
 
 // fakeProvider plays a provider's authorize and token endpoints, so the
@@ -30,6 +31,8 @@ type fakeProvider struct {
 type nextSignIn struct {
 	Address string
 	Deny    bool
+	// Without drops every requested scope containing it, as unticking does.
+	Without string
 }
 
 // code is what an authorization code carries from authorize to token.
@@ -90,7 +93,7 @@ func fakeEndpoint(origin string, auth authOrigins, provider string) oauth2.Endpo
 func (p *fakeProvider) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /__fixture/oauth/next", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		p.set(q.Get("provider"), nextSignIn{Address: q.Get("address"), Deny: boolParam(q.Get("deny"), false)})
+		p.set(q.Get("provider"), nextSignIn{Address: q.Get("address"), Deny: boolParam(q.Get("deny"), false), Without: q.Get("without")})
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("GET /__fixture/oauth/{provider}/authorize", func(w http.ResponseWriter, r *http.Request) {
@@ -105,7 +108,7 @@ func (p *fakeProvider) routes(mux *http.ServeMux) {
 		if n.Deny {
 			out.Set("error", "access_denied")
 		} else {
-			raw, _ := json.Marshal(code{Address: n.Address, Scope: q.Get("scope"), Challenge: q.Get("code_challenge")})
+			raw, _ := json.Marshal(code{Address: n.Address, Scope: untick(q.Get("scope"), n.Without), Challenge: q.Get("code_challenge")})
 			out.Set("code", base64.RawURLEncoding.EncodeToString(raw))
 		}
 		back.RawQuery = out.Encode()
@@ -130,6 +133,23 @@ func (p *fakeProvider) routes(mux *http.ServeMux) {
 	})
 }
 
+// noGmailDomain marks a fake Google account with no Gmail.
+const noGmailDomain = "@nogmail.example"
+
+// untick removes the scopes that contain without.
+func untick(scope, without string) string {
+	if without == "" {
+		return scope
+	}
+	var kept []string
+	for _, s := range strings.Fields(scope) {
+		if !strings.Contains(s, without) {
+			kept = append(kept, s)
+		}
+	}
+	return strings.Join(kept, " ")
+}
+
 // fakeGoogle is the Google adapter pointed at the fake provider.
 func fakeGoogle(origin string, auth authOrigins) connect.Adapter {
 	cfg := connect.GoogleConfig("fake-google-client", "fake-google-secret", origin)
@@ -138,6 +158,9 @@ func fakeGoogle(origin string, auth authOrigins) connect.Adapter {
 		t, err := ts.Token()
 		if err != nil {
 			return connect.Profile{}, err
+		}
+		if strings.HasSuffix(t.AccessToken, noGmailDomain) {
+			return connect.Profile{}, mail.ErrNoMailbox
 		}
 		return connect.Profile{Address: t.AccessToken}, nil
 	})

@@ -103,6 +103,10 @@ func (r *Registry) Names() []string {
 type GoogleAdapter struct {
 	Config    *oauth2.Config
 	ProfileFn ProfileFunc
+	// calendar, when set, makes one sign-in ask for mail and calendar together.
+	// The callback hands the sign-in to it when the account turns out to have no
+	// Gmail or the owner unticked mail.
+	calendar *GoogleCalendarAdapter
 }
 
 // NewGoogleAdapter wraps a Google web client (see GoogleConfig) and a profile lookup.
@@ -116,12 +120,35 @@ func (g *GoogleAdapter) Name() string { return ProviderGoogle }
 // Label implements Adapter.
 func (g *GoogleAdapter) Label() string { return "Google" }
 
-// OAuthConfig implements Adapter. Google serves mail only, so services is ignored.
-func (g *GoogleAdapter) OAuthConfig([]string) *oauth2.Config { return g.Config }
+// OAuthConfig implements Adapter: the mail scopes, and the calendar scopes with
+// them when calendar is on. services is ignored.
+func (g *GoogleAdapter) OAuthConfig([]string) *oauth2.Config {
+	if g.calendar == nil {
+		return g.Config
+	}
+	c := *g.Config
+	c.Scopes = scopes.Union(g.Config.Scopes, scopes.Required(ProviderGoogle, store.ServiceCalendar, ""))
+	return &c
+}
 
-// ReconnectConfig implements Adapter. include_granted_scopes (AuthOptions) already
-// carries the other services over.
-func (g *GoogleAdapter) ReconnectConfig(store.Account) *oauth2.Config { return g.Config }
+// ReconnectConfig implements Adapter: what the account holds. An account that
+// has calendar asks for it again, because a grant revoked at Google is not
+// carried over by include_granted_scopes (AuthOptions).
+func (g *GoogleAdapter) ReconnectConfig(a store.Account) *oauth2.Config {
+	if _, ok := a.Services[store.ServiceCalendar]; ok {
+		return g.OAuthConfig(nil)
+	}
+	return g.Config
+}
+
+// calendarFor returns the calendar-only adapter when granted covers calendar in
+// full, and nil when it does not or calendar is off.
+func (g *GoogleAdapter) calendarFor(granted []string) *GoogleCalendarAdapter {
+	if g.calendar == nil || len(scopes.Missing(ProviderGoogle, store.ServiceCalendar, "", granted)) > 0 {
+		return nil
+	}
+	return g.calendar
+}
 
 // AuthOptions implements Adapter: offline access with a forced consent screen,
 // so a refresh token always comes back. include_granted_scopes keeps a
@@ -164,9 +191,13 @@ func (g *GoogleAdapter) MissingScopes(granted []string, _ []string) []string {
 }
 
 // Grant implements Adapter: the two Gmail scopes, which MissingScopes has
-// already required.
-func (g *GoogleAdapter) Grant([]string) (all, mail []string) {
-	return []string{ScopeReadonly, ScopeCompose}, []string{ScopeReadonly, ScopeCompose}
+// already required, and any calendar scope granted with them.
+func (g *GoogleAdapter) Grant(granted []string) (all, mail []string) {
+	mail = []string{ScopeReadonly, ScopeCompose}
+	if g.calendar == nil {
+		return mail, mail
+	}
+	return scopes.Union(mail, scopes.Of(ProviderGoogle, store.ServiceCalendar, granted)), mail
 }
 
 // GrantConfig implements Adapter: the same web client asking for the service's
@@ -206,5 +237,8 @@ func (g *GoogleAdapter) CallbackError(code, _ string) ErrorCopy {
 
 // Help implements Adapter.
 func (g *GoogleAdapter) Help() string {
+	if g.calendar != nil {
+		return "Google asks for mail and calendar together. Untick what you do not want moose to use. An account with no Gmail connects for its calendar."
+	}
 	return "Google asks for permission to read mail and manage drafts."
 }

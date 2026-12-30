@@ -423,7 +423,11 @@ func notice(q url.Values, accts []store.Account) string {
 		}
 		out := strings.Replace(tmpl, "%s", a.Address, 1)
 		if key == "connected" || key == "reconnected" {
-			out += " " + sendingSentence(a)
+			if !hasMail(a) {
+				out = calendarSentence(key, a.Address, q.Get("nomail"))
+			} else {
+				out += " " + sendingSentence(a)
+			}
 		}
 		if key == "granted" && q.Get("partial") == "1" {
 			out = "Only part of the calendar access was granted for " + a.Address + ". Use Grant missing calendar access to finish."

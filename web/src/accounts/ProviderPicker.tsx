@@ -7,14 +7,8 @@ import { ProtonForm } from "./ProtonForm";
 
 function offers(e: CatalogEntry): string {
   if (e.availability !== "active") return "Coming soon";
-  const { read, calendar } = e.capabilities;
-  if (!read) return "Calendar only";
-  return calendar ? "Mail and calendar" : "Mail";
+  return e.capabilities.calendar ? "Mail and calendar" : "Mail";
 }
-
-// The state ids the step never shows: the 403 guidance belongs to the one
-// return that actually hit it, which the server words as that return's error.
-const NEVER_IN_PICKER = new Set(["google_403"]);
 
 // unverifiedState is the catalog's unverified-app instruction, when the
 // provider has one.
@@ -28,7 +22,7 @@ export function Guidance({ entry }: { entry: CatalogEntry }) {
     <>
       {entry.help && <p>{entry.help}</p>}
       {entry.states
-        .filter((s) => s.kind === "auth" && !NEVER_IN_PICKER.has(s.id))
+        .filter((s) => s.kind === "auth")
         .map((s) => (
           <p key={s.id}>
             <strong>{s.title}.</strong> {s.help}
