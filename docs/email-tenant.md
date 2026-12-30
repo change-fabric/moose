@@ -25,15 +25,17 @@ Docker, Terraform 1.11 or later, and a phone with a passkey authenticator.
      pages: home page `https://www.changefabric.org/moose`, privacy policy
      `https://www.changefabric.org/privacy`, terms
      `https://www.changefabric.org/terms`.
-   - Authorized domains: `changefabric.org` and your own registrable domain
-     (`example.com` for `moose.example.com`).
+   - Authorized domains: `changefabric.org`, your own registrable domain
+     (`example.com` for `moose.example.com`), and the domain of any page you
+     link instead of the shared ones.
    - Support and developer contact emails are yours, not Change Fabric's.
 
-   The shared policy names you, the operator, as responsible for the data. Tell
-   your users who you are, how to reach you and where moose is hosted. If you
-   change what moose collects or keeps, link to your own policy instead. Google
-   verification needs domains you can prove you own, so a tenant that applies
-   for it must host its own pages.
+   The shared policy covers an unmodified moose and names you, the operator, as
+   responsible for the data. You must still tell your users who you are, how to
+   reach you, where moose is hosted and any setting you changed. If you change
+   what moose collects or keeps, link to your own policy instead. To apply for
+   Google verification you need a home page on a verified domain you own, with
+   the privacy policy on the same domain.
 3. Scopes: `gmail.readonly`, `gmail.compose`, and for calendar
    `calendar.events` and `calendar.readonly` (requested only at Grant calendar).
 4. Create a Web application client with redirect URI
