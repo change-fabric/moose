@@ -522,7 +522,7 @@ var pageTmpl = template.Must(template.New("page").Parse(`<!doctype html>
   {{if .CanRefreshConsent}}<form method="post" action="/connect/{{.Provider}}/start"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="account_id" value="{{.ID}}"><button class="quiet" type="submit">Reconnect with {{.ProviderLabel}}</button></form>{{end}}
   {{if not .Disconnected}}<details class="danger-zone"><summary><span class="closed">Disconnect</span><span class="opened">Cancel</span></summary>
    <div class="card confirm">
-   <p>This deletes the stored {{.ProviderLabel}} tokens for <b>{{.Address}}</b>. Claude loses access until you connect it again.</p>
+   <p>This deletes the stored {{.ProviderLabel}} tokens for <b>{{.Address}}</b>{{if eq .ProviderLabel "Google"}} and removes moose's access at Google{{end}}. Claude loses access until you connect it again.</p>
    <form method="post" action="/connect/accounts/{{.ID}}/disconnect"><input type="hidden" name="csrf" value="{{$.CSRF}}">
     <label for="c-{{.ID}}">Type <b>{{.Address}}</b> to confirm</label>
     <input type="text" id="c-{{.ID}}" name="confirm" autocomplete="off" spellcheck="false" autocapitalize="off" required>

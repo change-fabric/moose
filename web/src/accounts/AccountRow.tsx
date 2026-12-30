@@ -64,6 +64,7 @@ export function AccountRow({ account, entry, presets, csrf, primary = false, onC
   const [confirming, setConfirming] = useState(false);
   const [typed, setTyped] = useState("");
   const [confirmError, setConfirmError] = useState<string | null>(null);
+  const [googleKept, setGoogleKept] = useState(false);
   const uid = useId();
   const panel = `${uid}-panel`;
   const healthy = !account.attention && account.status === "ok";
@@ -123,6 +124,7 @@ export function AccountRow({ account, entry, presets, csrf, primary = false, onC
     setConfirmError(null);
     try {
       const r = await disconnect(csrf, account.id, typed);
+      setGoogleKept(r.google_kept === true);
       if (r.account) onChange(r.account);
       setConfirming(false);
       setTyped("");
@@ -236,7 +238,7 @@ export function AccountRow({ account, entry, presets, csrf, primary = false, onC
             {account.can_disconnect ? (
               <>
                 <p className="muted">
-                  This deletes the stored {label} tokens{account.logo ? " and the logo" : ""} for {account.address}. Claude loses access until you connect it again.
+                  This deletes the stored {label} tokens{account.logo ? " and the logo" : ""} for {account.address}{account.provider === "google" ? " and removes moose's access at Google" : ""}. Claude loses access until you connect it again.
                 </p>
                 {!confirming ? (
                   <button type="button" className="btn danger-btn" onClick={() => setConfirming(true)}>
@@ -290,7 +292,15 @@ export function AccountRow({ account, entry, presets, csrf, primary = false, onC
                 )}
               </>
             ) : (
-              <p className="muted">This account is disconnected. Its tokens were deleted.</p>
+              <>
+                <p className="muted">This account is disconnected. Its tokens were deleted.</p>
+                {googleKept && (
+                  <p className="field-error" role="alert">
+                    <WarningIcon /> Google did not confirm that it removed moose's access.{" "}
+                    <a href="https://myaccount.google.com/connections">Remove it in your Google Account</a>
+                  </p>
+                )}
+              </>
             )}
           </section>
         </div>

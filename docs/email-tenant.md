@@ -39,7 +39,9 @@ Docker, Terraform 1.11 or later, and a phone with a passkey authenticator.
    domain you own.
 3. Scopes: `gmail.readonly`, `gmail.compose`, and for calendar
    `calendar.events` and `calendar.readonly`. With calendar on, Connect asks for
-   all four at once.
+   all four at once. Disconnecting a Google account also revokes its grant at
+   Google, which covers the whole Google Cloud project: any other app in that
+   project loses access to that Google account too. Give moose its own project.
 4. Create a Web application client with redirect URI
    `https://<domain_name>/connect/google/callback` (`terraform output
    google_redirect_uri` prints it).

@@ -103,6 +103,8 @@ export interface ActionResponse {
   account?: Account;
   approval_url?: string;
   redirect_url?: string;
+  // Disconnected here, but Google did not confirm that it dropped the grant.
+  google_kept?: boolean;
 }
 
 export interface ErrorLink {

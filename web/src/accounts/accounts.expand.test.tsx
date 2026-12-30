@@ -192,9 +192,24 @@ describe("accounts list", () => {
     fireEvent.change(input, { target: { value: "studio@whitfield.example" } });
     fireEvent.click(screen.getByRole("button", { name: "Disconnect account" }));
     await screen.findByText("This account is disconnected. Its tokens were deleted.");
+    expect(screen.queryByText(/Google did not confirm/)).toBeNull();
     expect(api.writes()).toHaveLength(2);
     // The server refuses a logo now, so none is offered.
     expect(screen.queryByRole("button", { name: "Add logo" })).toBeNull();
+  });
+
+  it("says so when Google did not confirm the disconnect", async () => {
+    const gone = copy(fix.accounts.find((a) => a.id === "acct-custom")!);
+    gone.status = "disconnected";
+    gone.can_disconnect = false;
+    await renderAccounts(fix, { "POST /connect/api/accounts/:id/disconnect": () => ({ body: { account: gone, google_kept: true } }) });
+    fireEvent.click(toggle("studio@whitfield.example"));
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+    fireEvent.change(screen.getByLabelText("Type studio@whitfield.example to confirm"), { target: { value: "studio@whitfield.example" } });
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect account" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Google did not confirm");
+    expect(screen.getByRole("link", { name: "Remove it in your Google Account" }).getAttribute("href")).toBe("https://myaccount.google.com/connections");
   });
 
   it("shows the redirect notice once and clears it from the address bar", async () => {

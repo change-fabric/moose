@@ -134,7 +134,7 @@ type AccountsResponse struct {
 	Summary         string `json:"summary,omitempty"`
 	Notice          string `json:"notice,omitempty"`
 	// NoticeBad marks a notice that still needs the owner: the sign-in worked
-	// but the calendar refused moose.
+	// but the calendar refused moose, or a disconnect that Google did not confirm.
 	NoticeBad bool `json:"notice_bad,omitempty"`
 	// SendNote says why Enable send is unavailable everywhere, when it is.
 	SendNote string `json:"send_note,omitempty"`
@@ -163,6 +163,9 @@ type ActionResponse struct {
 	Account     *AccountView `json:"account,omitempty"`
 	ApprovalURL string       `json:"approval_url,omitempty"`
 	RedirectURL string       `json:"redirect_url,omitempty"`
+	// GoogleKept: disconnected here, but Google did not confirm that it dropped
+	// the grant.
+	GoogleKept bool `json:"google_kept,omitempty"`
 }
 
 func (s *Server) apiRoutes(mux *http.ServeMux) {
@@ -438,6 +441,9 @@ func notice(q url.Values, accts []store.Account) string {
 		if key == "granted" && q.Get("partial") == "1" {
 			out = "Only part of the calendar access was granted for " + a.Address + ". Use Grant missing calendar access to finish."
 		}
+		if key == "disconnected" && q.Get("access") == googleKept {
+			out += " Google did not confirm that it removed moose's access. Remove it at myaccount.google.com/connections."
+		}
 		if key != "connected" && key != "reconnected" && key != "granted" {
 			return out
 		}
@@ -468,8 +474,12 @@ func calendarLine(a store.Account) string {
 	return v
 }
 
-// noticeBad reports a banner that says a sign-in left the calendar refused.
+// noticeBad reports a banner that says a sign-in left the calendar refused, or
+// that Google did not confirm a disconnect.
 func noticeBad(q url.Values, accts []store.Account) bool {
+	if _, ok := findByID(accts, q.Get("disconnected")); ok && q.Get("access") == googleKept {
+		return true
+	}
 	for _, key := range []string{"connected", "reconnected", "granted"} {
 		if a, ok := findByID(accts, q.Get(key)); ok && calendarRefused(a) {
 			return true
@@ -509,11 +519,12 @@ func (s *Server) apiDisconnect(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &body) {
 		return
 	}
-	if oe := s.disconnectOp(r.Context(), owner, a, body.Confirm); oe != nil {
+	kept, oe := s.disconnectOp(r.Context(), owner, a, body.Confirm)
+	if oe != nil {
 		s.apiOpFail(w, oe)
 		return
 	}
-	s.apiUpdated(w, r, owner, a.ID)
+	s.apiAnswer(w, r, owner, a.ID, ActionResponse{GoogleKept: kept})
 }
 
 func (s *Server) apiEnableSend(w http.ResponseWriter, r *http.Request) {
@@ -643,13 +654,19 @@ const signatureBodyLimit = 16 << 10
 
 // apiUpdated answers a mutation with the account as it is now.
 func (s *Server) apiUpdated(w http.ResponseWriter, r *http.Request, owner, id string) {
+	s.apiAnswer(w, r, owner, id, ActionResponse{})
+}
+
+// apiAnswer writes out with the account as it now stands.
+func (s *Server) apiAnswer(w http.ResponseWriter, r *http.Request, owner, id string, out ActionResponse) {
 	a, oe := s.lookupAccount(r.Context(), owner, id)
 	if oe != nil {
 		s.apiOpFail(w, oe)
 		return
 	}
 	v := s.oneView(a)
-	writeJSON(w, http.StatusOK, ActionResponse{Account: &v})
+	out.Account = &v
+	writeJSON(w, http.StatusOK, out)
 }
 
 // decodeBody reads a small JSON object, refusing unknown shapes and large bodies.

@@ -192,6 +192,9 @@ func buildConnect(ctx context.Context, cfg config.Config, log *slog.Logger, load
 			return fail(err)
 		}
 	}
+	// Needs no Google client, so an account kept after Google was turned off can
+	// still be revoked.
+	deps.RevokeGoogle = connect.GoogleRevoke(http.DefaultClient, "")
 	if google != nil {
 		deps.OAuth, deps.Profile = google, connect.GmailProfile()
 		deps.CalendarProfile = connect.CalendarProfile()

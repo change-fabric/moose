@@ -238,7 +238,7 @@ func (g *GoogleAdapter) CallbackError(code, _ string) ErrorCopy {
 // Help implements Adapter.
 func (g *GoogleAdapter) Help() string {
 	if g.calendar != nil {
-		return "Google asks for mail and calendar together. Untick what you do not want moose to use. An account with no Gmail connects for its calendar."
+		return "Google asks for mail and calendar together. Untick what you do not want moose to use. An account with no Gmail connects for its calendar. If Google says moose already has some access, its list may show only what is new: press Continue."
 	}
 	return "Google asks for permission to read mail and manage drafts."
 }

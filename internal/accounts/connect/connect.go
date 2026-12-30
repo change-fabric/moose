@@ -181,6 +181,10 @@ type Deps struct {
 	// CalendarCheck reads the calendar once after a sign-in or a calendar grant.
 	// Nil skips the check. See CalendarCheck.
 	CalendarCheck CalendarCheckFunc
+	// RevokeGoogle withdraws a Google account's grant when it is disconnected.
+	// Nil only deletes the tokens held here and says that the grant was kept.
+	// See GoogleRevoke.
+	RevokeGoogle RevokeFunc
 	// BaseURL is the public origin, used for origin checks and to confine approval redirects.
 	BaseURL string
 	// InsecureCookies drops the Secure cookie flag, for http://localhost in dev.
@@ -1025,11 +1029,16 @@ func (s *Server) disconnect(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if oe := s.disconnectOp(r.Context(), owner, a, r.PostFormValue("confirm")); oe != nil {
+	kept, oe := s.disconnectOp(r.Context(), owner, a, r.PostFormValue("confirm"))
+	if oe != nil {
 		s.opFail(w, oe)
 		return
 	}
-	http.Redirect(w, r, PagePath+"?disconnected="+url.QueryEscape(a.ID), http.StatusSeeOther)
+	dest := PagePath + "?disconnected=" + url.QueryEscape(a.ID)
+	if kept {
+		dest += "&access=" + googleKept
+	}
+	http.Redirect(w, r, dest, http.StatusSeeOther)
 }
 
 // signOut revokes the workspace session, expires its cookies and lands on a
