@@ -129,13 +129,13 @@ func (s *session) matchLocally(q provider.Query, set imap.UIDSet) (hits []imap.U
 			open = append(open, u)
 		}
 	}
-	found, cut, _, err := s.matchText(open, want, textPrefix, 25)
+	found, cut, undecoded, err := s.matchText(open, want, textPrefix, 25)
 	if err != nil {
 		return nil, 0, err
 	}
 	hits = append(hits, found...)
 	found, cut, bad, err := s.matchText(cut, want, textLimit, 4)
-	return append(hits, found...), len(cut) + bad, err
+	return append(hits, found...), len(cut) + undecoded + bad, err
 }
 
 // withAttachment keeps the uids whose Content-Type says they may carry one.
