@@ -33,10 +33,11 @@ type bridgeCostProxy struct {
 	perEnvelope time.Duration // each message of an envelope FETCH
 	perBody     time.Duration // each message of a body FETCH
 
-	mu       sync.Mutex
-	searches []string
-	fetched  []int // UIDs asked for by envelope FETCHes
-	calls    int
+	mu         sync.Mutex
+	searches   []string
+	fetched    []int // UIDs asked for by envelope FETCHes
+	calls      int
+	incomplete int // messages the last follow was told were not read in full
 }
 
 var uidFetchRe = regexp.MustCompile(`UID FETCH ([0-9:,]+) `)
@@ -94,7 +95,8 @@ func (bp *bridgeCostProxy) cost(line string) time.Duration {
 			bp.fetched = append(bp.fetched, u)
 		}
 	}
-	if env {
+	// Any body section, even one header field, makes Bridge load the message.
+	if !strings.Contains(line, "BODY.PEEK[") {
 		return time.Duration(n) * bp.perEnvelope
 	}
 	return time.Duration(n) * bp.perBody
@@ -151,6 +153,7 @@ func (bp *bridgeCostProxy) follow(t *testing.T, p *Provider, q provider.Query, b
 	t.Helper()
 	var got []string
 	seen := map[string]bool{}
+	bp.incomplete = 0
 	for bp.calls = 1; ; bp.calls++ {
 		cctx, cancel := context.WithTimeout(ctx, budget)
 		res, err := p.Search(cctx, q)
@@ -158,6 +161,7 @@ func (bp *bridgeCostProxy) follow(t *testing.T, p *Provider, q provider.Query, b
 		if err != nil {
 			t.Fatalf("call %d: %v", bp.calls, err)
 		}
+		bp.incomplete += res.Incomplete
 		for _, m := range res.Messages {
 			if seen[m.ID] {
 				t.Fatalf("%q returned twice", m.Subject)
@@ -322,5 +326,111 @@ func TestBridgeLongTextAndAttachmentSearch(t *testing.T) {
 	}
 	if got := bp.follow(t, p, provider.Query{HasAttachment: true, Mailbox: "INBOX"}, 3*time.Second, 1); fmt.Sprint(got) != "[with file]" {
 		t.Errorf("attachment: %v", got)
+	}
+}
+
+func mixed(subject string, parts ...string) string {
+	raw := "From: n@qa.test\r\nTo: " + testUser + "\r\nSubject: " + subject + "\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n"
+	for _, p := range parts {
+		raw += "--b\r\n" + p + "\r\n"
+	}
+	return raw + "--b--\r\n"
+}
+
+func image(size int) string {
+	return "Content-Type: image/png\r\nContent-Transfer-Encoding: base64\r\n\r\n" + strings.Repeat(strings.Repeat("iVBORw0K", 9)+"\r\n", size/74)
+}
+
+// What follows an attachment is searched up to the limit. Past it the message
+// is counted as not read in full, and paging goes on.
+func TestBridgeTextAfterAnAttachment(t *testing.T) {
+	f := newFixture(t, func(o *fixtureOpts) { o.imapPlain = true })
+	at := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	hi, needle := "Content-Type: text/plain\r\n\r\nhi", "Content-Type: text/plain\r\n\r\nneedle"
+	named := "Content-Type: application/pdf\r\nContent-Disposition: attachment; filename=\"needle.pdf\"\r\n\r\npdf"
+	f.file(t, "INBOX", note("n@qa.test", "oldest", "needle"), at)
+	f.file(t, "INBOX", mixed("text after", hi, image(100_000), needle), at)
+	f.file(t, "INBOX", mixed("name after", hi, image(100_000), named), at)
+	f.file(t, "INBOX", mixed("too long", hi, image(1_200_000), needle), at)
+	f.file(t, "INBOX", note("n@qa.test", "long text", strings.Repeat("filler line\r\n", 100_000)+"needle"), at)
+	bp := newBridgeCostProxy(t, f)
+	got := bp.follow(t, bp.provider(t, f), provider.Query{Text: "needle", Mailbox: "INBOX"}, 10*time.Second, 1)
+	if len(got) != 3 || strings.Contains(strings.Join(got, "|"), "long") {
+		t.Errorf("got %v", got)
+	}
+	if bp.incomplete != 2 {
+		t.Errorf("%d messages counted as not read in full, want 2", bp.incomplete)
+	}
+	bp.follow(t, bp.provider(t, f), provider.Query{Text: "needle", Subject: "after", Mailbox: "INBOX"}, 10*time.Second, 1)
+	if bp.incomplete != 0 {
+		t.Errorf("counted %d messages the subject rules out", bp.incomplete)
+	}
+}
+
+// A forwarded message is decoded like any other, and its headers count as text.
+func TestBridgeForwardedMessageText(t *testing.T) {
+	f := newFixture(t, func(o *fixtureOpts) { o.imapPlain = true })
+	at := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	fwd := func(headers, body string) string {
+		return "Content-Type: message/rfc822\r\n\r\nFrom: old@qa.test\r\nSubject: Inner topic\r\nContent-Type: text/plain; charset=utf-8\r\n" + headers + "\r\n" + body
+	}
+	f.file(t, "INBOX", mixed("b64", fwd("Content-Transfer-Encoding: base64\r\n", base64.StdEncoding.EncodeToString([]byte("secret needle")))), at)
+	f.file(t, "INBOX", mixed("qp", fwd("Content-Transfer-Encoding: quoted-printable\r\n", "at the caf=C3=\r\n=A9 to=\r\nday")), at)
+	p := newBridgeCostProxy(t, f)
+	for text, want := range map[string]string{"needle": "[b64]", "café today": "[qp]", "inner topic": "[qp b64]"} {
+		if got := p.follow(t, p.provider(t, f), provider.Query{Text: text, Mailbox: "INBOX"}, 5*time.Second, 1); fmt.Sprint(got) != want {
+			t.Errorf("%q: got %v, want %s", text, got, want)
+		}
+	}
+}
+
+// Stepping over UIDs with nothing to read says nothing about the pace, so the
+// step after them is no larger than it would have been.
+func TestBridgeGapDoesNotGrowTheStep(t *testing.T) {
+	shrinkReserve(t)
+	f := newFixture(t, func(o *fixtureOpts) { o.imapPlain = true })
+	at := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	for i := 1; i <= 6000; i++ {
+		day := at
+		if i > 1500 && i < 6000 {
+			day = at.AddDate(0, 0, 5) // outside before
+		}
+		f.file(t, "INBOX", note("n@qa.test", fmt.Sprintf("note %d", i), "x"), day)
+	}
+	bp := newBridgeCostProxy(t, f)
+	bp.perBody = 5 * time.Millisecond
+	cctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	res, err := bp.provider(t, f).Search(cctx, provider.Query{Mailbox: "INBOX", Text: "absent", Before: at.AddDate(0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pos, err := parseSearchCursor(res.NextCursor, 1)
+	if err != nil || pos[0].last > 1400 {
+		t.Fatalf("one call reached UID %d, err %v; want well into the 1500 below the gap", pos[0].last, err)
+	}
+}
+
+// An attachment search loads messages for one header field, so it starts
+// small, and asks only about messages the envelope leaves open.
+func TestBridgeAttachmentSearchMakesProgress(t *testing.T) {
+	shrinkReserve(t)
+	f := newFixture(t, func(o *fixtureOpts) { o.imapPlain = true })
+	at := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	for i := 1; i <= 600; i++ {
+		f.file(t, "INBOX", note("n@qa.test", fmt.Sprintf("note %d", i), "x"), at)
+	}
+	bp := newBridgeCostProxy(t, f)
+	bp.perBody = 5 * time.Millisecond
+	p := bp.provider(t, f)
+	bp.follow(t, p, provider.Query{Mailbox: "INBOX", HasAttachment: true, From: "nobody"}, 900*time.Millisecond, 1)
+	cctx, cancel := context.WithTimeout(ctx, 900*time.Millisecond)
+	defer cancel()
+	res, err := p.Search(cctx, provider.Query{Mailbox: "INBOX", HasAttachment: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pos, err := parseSearchCursor(res.NextCursor, 1); err != nil || pos[0].last > 560 {
+		t.Fatalf("one call reached UID %d, err %v", pos[0].last, err)
 	}
 }

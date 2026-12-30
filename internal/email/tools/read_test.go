@@ -271,6 +271,25 @@ func TestSearchPartialIsSurfacedAsTimedOut(t *testing.T) {
 	}
 }
 
+// Messages whose text was not all read are counted, with their own reason and
+// hint, and do not stop paging.
+func TestSearchSaysWhenTextWasNotAllRead(t *testing.T) {
+	e := newEnv(t)
+	a := e.account("acc_a", "a@x.com", store.StatusOK)
+	a.IncompleteSearch = 2
+	a.AddMessage(msg("a1", "bob@y.com", "invoice", "pay", time.Hour))
+	a.AddMessage(msg("a2", "bob@y.com", "invoice", "pay", 2*time.Hour))
+	var out tools.SearchOut
+	e.call("email_search", map[string]any{"text": "pay", "limit": 1}, &out)
+	r := out.Accounts[0]
+	if r.Status != "partial" || r.Reason != "not_fully_read" || r.Incomplete != 2 || !r.HasMore || out.Cursor == "" || len(out.Results) != 1 {
+		t.Fatalf("report %+v, cursor %q, %d results", r, out.Cursor, len(out.Results))
+	}
+	if !strings.Contains(out.Hint, "not read in full") || strings.Contains(out.Hint, "ran out of time") {
+		t.Fatalf("hint %q", out.Hint)
+	}
+}
+
 // One account alone may use the whole call, not a fan-out share of it.
 func TestSearchOfOneAccountGetsTheOverallBudget(t *testing.T) {
 	e := newEnv(t)
@@ -325,6 +344,9 @@ func TestSearchHitsCarryRecipients(t *testing.T) {
 	}
 	if fmt.Sprint(r.Cc) != "[c0@x.com c1@x.com c2@x.com c3@x.com c4@x.com]" {
 		t.Errorf("cc = %q", r.Cc)
+	}
+	if r.RecipientsOmitted != 5 {
+		t.Errorf("recipients_omitted = %d, want the long to address and four of cc", r.RecipientsOmitted)
 	}
 }
 
@@ -701,6 +723,36 @@ func TestSenderTrustIsUnknownWhenTheSentLookupIsUnsettled(t *testing.T) {
 	}
 	if _, err := e.st.GetContact(context.Background(), "acc_a", "friend@y.com"); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("an unsettled lookup must record nothing: %v", err)
+	}
+}
+
+// searchStalled runs out of time with nothing to resume.
+type searchStalled struct{ *fake.Provider }
+
+func (searchStalled) Search(context.Context, provider.Query) (provider.SearchResult, error) {
+	return provider.SearchResult{Partial: true}, nil
+}
+
+// A Sent lookup that ran out of time has not shown the sender to be new either,
+// and the next read looks again.
+func TestSenderTrustIsUnknownWhenTheSentLookupRunsOutOfTime(t *testing.T) {
+	e := newEnv(t)
+	a := e.account("acc_a", "me@a.com", store.StatusOK)
+	a.AddMessage(msg("f1", "friend@y.com", "hi", "hello", time.Hour))
+	a.AddMessage(provider.Message{ID: "s1", From: provider.Address{Email: "me@a.com"}, To: []provider.Address{{Email: "friend@y.com"}},
+		Date: now.Add(-time.Hour), Mailboxes: []string{"SENT"}})
+	for _, tc := range []struct {
+		p    provider.Provider
+		want string
+	}{{searchStalled{a}, "unknown"}, {a, "known"}} {
+		e.src.set("acc_a", tc.p)
+		var out tools.MessageOut
+		if res := e.call("email_get_message", map[string]any{"id": "acc_a:f1"}, &out); res.IsError {
+			t.Fatal(errText(res))
+		}
+		if out.SenderTrust != tc.want {
+			t.Errorf("sender_trust = %q, want %s", out.SenderTrust, tc.want)
+		}
 	}
 }
 

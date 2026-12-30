@@ -23,8 +23,8 @@ import (
 // only the messages named, and answers envelopes from the database.
 
 const (
-	// textWindow is the first step of a text search, which reads messages.
-	textWindow imap.UID = 50
+	// messageWindow is the first step of a search that reads messages.
+	messageWindow imap.UID = 50
 	// maxLocalWindow bounds the envelopes one step holds in memory.
 	maxLocalWindow imap.UID = 8192
 	// textPrefix is how much of a message a text search reads first, and
@@ -47,10 +47,14 @@ func dated(q provider.Query) bool {
 	return !q.After.IsZero() || !q.Before.IsZero() || q.Unread
 }
 
+// readsMessages reports whether matching q makes Bridge load messages, not
+// just envelopes. Even one header field does.
+func readsMessages(q provider.Query) bool { return q.Text != "" || q.HasAttachment }
+
 // localStep is a searchStep that matches q here. among, when not nil, holds
-// the only UIDs worth reading, ascending: those the server matched on dates
-// and flags.
-func (s *session) localStep(q provider.Query, among []imap.UID) searchStep {
+// the only UIDs worth reading, ascending. incomplete is told how many messages
+// a finished step passed over without reading all their text.
+func (s *session) localStep(q provider.Query, among []imap.UID, incomplete func(int)) searchStep {
 	return func(crit *imap.SearchCriteria, until time.Time) ([]imap.UID, bool, error) {
 		set := crit.UID[0]
 		if among != nil {
@@ -70,121 +74,158 @@ func (s *session) localStep(q provider.Query, among []imap.UID) searchStep {
 			}
 			set = narrow
 		}
-		return s.within(until, func() ([]imap.UID, error) { return s.matchLocally(q, set) })
+		short := 0
+		hits, timedOut, err := s.within(until, func() (hits []imap.UID, err error) {
+			hits, short, err = s.matchLocally(q, set)
+			return hits, err
+		})
+		if err == nil && !timedOut {
+			incomplete(short)
+		}
+		return hits, timedOut, err
 	}
 }
 
-// matchLocally returns the UIDs of set that match q, reading envelopes and,
-// for a text search, the text of the messages the envelope leaves open.
-func (s *session) matchLocally(q provider.Query, set imap.UIDSet) (hits []imap.UID, err error) {
-	opts := &imap.FetchOptions{UID: true, Envelope: true, InternalDate: true, Flags: true}
-	if q.HasAttachment {
-		opts.BodySection = []*imap.FetchItemBodySection{{
-			Specifier: imap.PartSpecifierHeader, HeaderFields: []string{"Content-Type"}, Peek: true,
-		}}
-	}
-	msgs, err := s.c.Fetch(set, opts).Collect()
+// matchLocally returns the UIDs of set that match q, and how many others may
+// match because not all their text was read. It reads messages only when the
+// envelope leaves the match open.
+func (s *session) matchLocally(q provider.Query, set imap.UIDSet) (hits []imap.UID, incomplete int, err error) {
+	msgs, err := s.c.Fetch(set, &imap.FetchOptions{UID: true, Envelope: true, InternalDate: true, Flags: true}).Collect()
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	want := foldSpace(q.Text)
-	var open []imap.UID
+	var pass, open []imap.UID
+	inEnvelope := map[imap.UID]bool{}
 	for _, m := range msgs {
 		if m.Envelope == nil {
 			continue
 		}
 		// SINCE and BEFORE compare calendar days, as the server would.
 		day := calendarDay(m.InternalDate)
-		switch e := m.Envelope; {
+		e := m.Envelope
+		switch {
 		case !q.After.IsZero() && day.Before(calendarDay(q.After)),
 			!q.Before.IsZero() && !day.Before(calendarDay(q.Before)),
 			q.Unread && hasFlag(m.Flags, imap.FlagSeen),
 			!containsFold(e.Subject, q.Subject),
 			!addressMatches(e.From, q.From),
-			!addressMatches(e.To, q.To),
-			q.HasAttachment && !containsFold(string(joinSections(m.BodySection)), "multipart/mixed"):
+			!addressMatches(e.To, q.To):
 			continue
-		case want == "", strings.Contains(foldSpace(e.Subject), want),
-			addressMatches(e.From, q.Text), addressMatches(e.To, q.Text), addressMatches(e.Cc, q.Text):
-			hits = append(hits, m.UID)
-		default:
-			open = append(open, m.UID)
+		}
+		pass = append(pass, m.UID)
+		inEnvelope[m.UID] = strings.Contains(foldSpace(e.Subject), want) ||
+			addressMatches(e.From, q.Text) || addressMatches(e.To, q.Text) || addressMatches(e.Cc, q.Text)
+	}
+	if q.HasAttachment && len(pass) > 0 {
+		if pass, err = s.withAttachment(pass); err != nil {
+			return nil, 0, err
 		}
 	}
-	found, cut, err := s.matchText(open, want, textPrefix, 25)
+	for _, u := range pass {
+		if inEnvelope[u] {
+			hits = append(hits, u)
+		} else {
+			open = append(open, u)
+		}
+	}
+	found, cut, _, err := s.matchText(open, want, textPrefix, 25)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	hits = append(hits, found...)
-	found, _, err = s.matchText(cut, want, textLimit, 4)
-	return append(hits, found...), err
+	found, cut, bad, err := s.matchText(cut, want, textLimit, 4)
+	return append(hits, found...), len(cut) + bad, err
 }
 
-// matchText reads up to size bytes of each message, batch at a time, and
-// returns those whose text holds want, and the others whose text went on past
-// size.
-func (s *session) matchText(uids []imap.UID, want string, size int64, batch int) (hits, cut []imap.UID, err error) {
+// withAttachment keeps the uids whose Content-Type says they may carry one.
+func (s *session) withAttachment(uids []imap.UID) (out []imap.UID, err error) {
+	msgs, err := s.c.Fetch(imap.UIDSetNum(uids...), &imap.FetchOptions{UID: true, BodySection: []*imap.FetchItemBodySection{
+		{Specifier: imap.PartSpecifierHeader, HeaderFields: []string{"Content-Type"}, Peek: true},
+	}}).Collect()
+	for _, m := range msgs {
+		if containsFold(string(joinSections(m.BodySection)), "multipart/mixed") {
+			out = append(out, m.UID)
+		}
+	}
+	return out, err
+}
+
+// matchText reads up to size bytes of each message, batch at a time. It
+// returns those whose text holds want, those of the others that go on past
+// size, and how many read whole have text it could not decode.
+func (s *session) matchText(uids []imap.UID, want string, size int64, batch int) (hits, cut []imap.UID, bad int, err error) {
 	for part := range slices.Chunk(uids, batch) {
 		msgs, err := s.c.Fetch(imap.UIDSetNum(part...), &imap.FetchOptions{UID: true, BodySection: []*imap.FetchItemBodySection{
 			{Peek: true, Partial: &imap.SectionPartial{Offset: 0, Size: size}},
 		}}).Collect()
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, 0, err
 		}
 		for _, m := range msgs {
 			raw := joinSections(m.BodySection)
+			text, whole := searchableText(raw)
 			switch {
-			case strings.Contains(foldSpace(searchableText(raw)), want):
+			case strings.Contains(foldSpace(text), want):
 				hits = append(hits, m.UID)
-			case int64(len(raw)) >= size && endsInText(raw):
+			case int64(len(raw)) >= size:
 				cut = append(cut, m.UID)
+			case !whole:
+				bad++
 			}
 		}
 	}
-	return hits, cut, nil
+	return hits, cut, bad, nil
 }
 
-// searchableText is the decoded text of every text part of raw, and the
-// attachment names. raw may be cut short.
-func searchableText(raw []byte) string {
+// searchableText is the decoded text of every text part of raw, forwarded
+// messages included, and the attachment names. whole is false when some of it
+// could not be read, as when raw is cut short.
+func searchableText(raw []byte) (text string, whole bool) {
+	var b strings.Builder
+	whole = writeText(&b, raw, 0)
+	return b.String(), whole
+}
+
+func writeText(b *strings.Builder, raw []byte, depth int) (whole bool) {
 	e, err := message.Read(bytes.NewReader(raw))
 	if e == nil || (err != nil && !message.IsUnknownCharset(err) && !message.IsUnknownEncoding(err)) {
-		return string(raw)
+		b.Write(raw)
+		return false
 	}
-	var b strings.Builder
-	_ = e.Walk(func(path []int, p *message.Entity, err error) error {
-		if err != nil && !message.IsUnknownCharset(err) && !message.IsUnknownEncoding(err) {
-			return err
+	whole = true
+	err = e.Walk(func(path []int, p *message.Entity, err error) error {
+		if err != nil {
+			if !message.IsUnknownCharset(err) && !message.IsUnknownEncoding(err) {
+				return err
+			}
+			whole = false
 		}
-		if len(path) > maxMIMEDepth {
+		if depth+len(path) > maxMIMEDepth {
 			return errors.New("smtpimap: mime nesting too deep")
 		}
 		mt, params, _ := p.Header.ContentType()
 		_, disp, _ := p.Header.ContentDisposition()
 		b.WriteString(decodeHeader(params["name"]) + "\n" + decodeHeader(disp["filename"]) + "\n")
-		if strings.HasPrefix(mt, "text/") || mt == "message/rfc822" {
-			body, _ := io.ReadAll(p.Body) // a cut part still yields its start
-			if mt == "text/html" {
-				b.WriteString(htmltext.Convert(string(body)))
-			} else {
-				b.Write(body)
-			}
-			b.WriteByte('\n')
+		if !strings.HasPrefix(mt, "text/") && mt != "message/rfc822" {
+			return nil
 		}
+		body, err := io.ReadAll(p.Body) // a cut part still yields its start
+		whole = whole && err == nil
+		switch mt {
+		case "text/html":
+			b.WriteString(htmltext.Convert(string(body)))
+		case "message/rfc822":
+			header, _, _ := bytes.Cut(body, []byte("\r\n\r\n"))
+			b.WriteString(decodeHeader(string(header)) + "\n")
+			whole = writeText(b, body, depth+len(path)+1) && whole
+		default:
+			b.Write(body)
+		}
+		b.WriteByte('\n')
 		return nil
 	})
-	return b.String()
-}
-
-// endsInText reports whether raw, a message cut short, stops inside a text
-// part, or before any part. A cut attachment is not worth reading on for.
-func endsInText(raw []byte) bool {
-	parts, _ := rawParts(raw)
-	if len(parts) == 0 {
-		return true
-	}
-	mt := parts[len(parts)-1].mediaType
-	return mt == "" || strings.HasPrefix(mt, "text/") || strings.HasPrefix(mt, "message/")
+	return whole && err == nil
 }
 
 func calendarDay(t time.Time) time.Time {

@@ -33,6 +33,8 @@ type Provider struct {
 	// PartialSearch makes Search stop for want of time: no hits, Partial set
 	// and a cursor, as a cold mailbox does.
 	PartialSearch bool
+	// IncompleteSearch is reported by Search as the messages not read in full.
+	IncompleteSearch int
 	// SendErr, when set, is returned by SendDraft only (and nothing is delivered).
 	SendErr error
 	// SendHook, when set, runs inside SendDraft after the message is recorded
@@ -189,7 +191,7 @@ func (p *Provider) Search(ctx context.Context, q provider.Query) (provider.Searc
 		offset = len(hits)
 	}
 	end := offset + limit
-	res := provider.SearchResult{}
+	res := provider.SearchResult{Incomplete: p.IncompleteSearch}
 	if end < len(hits) {
 		res.NextCursor = strconv.Itoa(end)
 	} else {

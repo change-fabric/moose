@@ -149,11 +149,13 @@ type MessageSummary struct {
 	Mailboxes []string   `json:"mailboxes,omitempty"`
 	From      string     `json:"from"`
 	// To and Cc are the first maxHitRecipients of each, reduced like From.
-	To             []string `json:"to,omitempty"`
-	Cc             []string `json:"cc,omitempty"`
-	SenderTrust    string   `json:"sender_trust"`
-	HasAttachments bool     `json:"has_attachments"`
-	Content        string   `json:"content"`
+	To []string `json:"to,omitempty"`
+	Cc []string `json:"cc,omitempty"`
+	// RecipientsOmitted counts the recipients left out of To and Cc.
+	RecipientsOmitted int    `json:"recipients_omitted,omitempty"`
+	SenderTrust       string `json:"sender_trust"`
+	HasAttachments    bool   `json:"has_attachments"`
+	Content           string `json:"content"`
 }
 
 // SearchOut is the email_search output (R3 shape).
@@ -173,6 +175,8 @@ func (d Deps) registerSearch(s *sdk.Server) {
 		Description: "Search mail across accounts. With no account it searches every account that is ok and merges the hits newest first; " +
 			"`accounts` says how each account fared (ok, partial, timeout, error, needs_reauth, skipped). If a page is partial or has more, " +
 			"pass `cursor` back with the same fields to continue. Each hit's subject and snippet are inside an untrusted wrapper. " +
+			fmt.Sprintf("A hit's `to` and `cc` list at most %d addresses each; `recipients_omitted` counts those left out, and email_get_message has them all. ", maxHitRecipients) +
+			"An account whose reason is not_fully_read passed over `incomplete` long messages that may also match. " +
 			contentWrapperNote,
 		InputSchema: &jsonschema.Schema{
 			Type: "object",
@@ -181,7 +185,7 @@ func (d Deps) registerSearch(s *sdk.Server) {
 				"from":           str("Sender address or name contains this."),
 				"to":             str("A recipient address or name contains this."),
 				"subject":        str("Subject contains this."),
-				"text":           str("Free text to find in the message."),
+				"text":           str("Free text to find in the message. The contents of attached files may not be searched."),
 				"after":          str("Only messages after this date (RFC 3339 or YYYY-MM-DD)."),
 				"before":         str("Only messages before this date (RFC 3339 or YYYY-MM-DD)."),
 				"has_attachment": {Type: "boolean"},
@@ -255,7 +259,7 @@ func (d Deps) search(ctx context.Context, req *sdk.CallToolRequest, in SearchIn)
 			return fanout.PerAccountResult[MessageSummary]{}, err
 		}
 		tr := d.newTrust(a, nil)
-		r := fanout.PerAccountResult[MessageSummary]{Next: res.NextCursor, Partial: res.Partial}
+		r := fanout.PerAccountResult[MessageSummary]{Next: res.NextCursor, Partial: res.Partial, Incomplete: res.Incomplete}
 		for _, m := range res.Messages {
 			d.recordSent(ctx, a, m)
 			r.Items = append(r.Items, summarize(a, m, tr.of(ctx, m.From.Email)))
@@ -265,7 +269,7 @@ func (d Deps) search(ctx context.Context, req *sdk.CallToolRequest, in SearchIn)
 
 	out := SearchOut{Results: []MessageSummary{}, Accounts: reports, Hint: narrowHint(len(picked))}
 	for _, r := range reports {
-		if r.Status == fanout.StatusPartial {
+		if r.Reason == "search_timed_out" || r.Reason == "no_progress" {
 			h := timedOutHint
 			if r.Reason == "no_progress" {
 				h = noProgressHint
@@ -273,6 +277,9 @@ func (d Deps) search(ctx context.Context, req *sdk.CallToolRequest, in SearchIn)
 			out.Hint = strings.TrimSpace(out.Hint + " " + h)
 			break
 		}
+	}
+	if slices.ContainsFunc(reports, func(r fanout.AccountReport) bool { return r.Incomplete > 0 }) {
+		out.Hint = strings.TrimSpace(out.Hint + " " + incompleteHint)
 	}
 	newPos := map[string]string{}
 	// With very many accounts even one hit each can pass the cap. Whole
@@ -323,6 +330,9 @@ func (d Deps) search(ctx context.Context, req *sdk.CallToolRequest, in SearchIn)
 // slow provider cannot search a large mailbox in one call (#252).
 const timedOutHint = "The search ran out of time, so older mail was not searched and an empty page does not mean there is no match. Pass cursor to continue. " + narrowAdvice
 
+// incompleteHint covers messages too long to read whole.
+const incompleteHint = "Some long messages were not read in full (accounts[].incomplete counts them for this page), so one of them may match without being listed. Cursor does not go back to them; look for them by sender, subject or date."
+
 // noProgressHint ends paging for an account that could not finish its
 // smallest step in time.
 const noProgressHint = "The search ran out of time before covering any more mail, so there is no cursor and an empty page does not mean there is no match. " + narrowAdvice + " Or retry later."
@@ -371,9 +381,11 @@ func parseDate(name, s string) (time.Time, error) {
 func summarize(a store.Account, m provider.Message, trust string) MessageSummary {
 	prov := provenance(a, m, trust)
 	body := "Subject: " + oneLine(clip(m.Subject, summaryField)) + "\nSnippet: " + oneLine(clip(m.Snippet, summaryField))
+	to, cc := hitAddrs(m.To), hitAddrs(m.Cc)
 	return MessageSummary{
-		ID: compositeID(a.ID, m.ID), ThreadID: threadID(a, m), Account: refOf(a), Date: m.Date, Unread: m.Unread,
-		Mailboxes: m.Mailboxes, From: plainAddr(m.From.Email), To: hitAddrs(m.To), Cc: hitAddrs(m.Cc), SenderTrust: trust, HasAttachments: m.HasAttachments || len(m.Attachments) > 0,
+		RecipientsOmitted: len(m.To) + len(m.Cc) - len(to) - len(cc),
+		ID:                compositeID(a.ID, m.ID), ThreadID: threadID(a, m), Account: refOf(a), Date: m.Date, Unread: m.Unread,
+		Mailboxes: m.Mailboxes, From: plainAddr(m.From.Email), To: to, Cc: cc, SenderTrust: trust, HasAttachments: m.HasAttachments || len(m.Attachments) > 0,
 		Content: mcpkit.Untrusted(prov, body),
 	}
 }
@@ -760,8 +772,8 @@ func (t *trust) resolve(ctx context.Context, addr string) string {
 			t.d.putContact(ctx, t.a.ID, addr, store.TrustKnown)
 			return store.TrustKnown
 		}
-		if res.NextCursor != "" {
-			return trustUnknown // only look-alikes so far: not proven new
+		if res.Partial || res.NextCursor != "" {
+			return trustUnknown // out of time, or only look-alikes so far: not proven new
 		}
 		t.d.putContact(ctx, t.a.ID, addr, store.TrustNew)
 	}

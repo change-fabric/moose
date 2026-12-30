@@ -432,7 +432,8 @@ func (p *Provider) Search(ctx context.Context, q provider.Query) (provider.Searc
 				return provider.SearchResult{}, fmt.Errorf("smtpimap: imap: %s reports no UIDNEXT", name)
 			}
 			var among []imap.UID
-			if dated(q) {
+			unread := func(n int) { r.incomplete += n }
+			if dated(q) || readsMessages(q) {
 				var ok bool
 				among, ok, lost, err = s.searchDates(name, q, top, until)
 				switch {
@@ -446,13 +447,13 @@ func (p *Provider) Search(ctx context.Context, q provider.Query) (provider.Searc
 					continue
 				}
 			}
-			run = s.localStep(q, among)
+			run = s.localStep(q, among, unread)
 			plan.minWindow, plan.maxWindow = 1, maxLocalWindow
 			if among != nil {
-				plan.top, plan.floor = among[len(among)-1], among[0]
+				plan.among, plan.floor = among, among[0]
 			}
-			if q.Text != "" && plan.window == 0 {
-				plan.window = min(textWindow, searchWindow)
+			if readsMessages(q) && plan.window == 0 {
+				plan.window = min(messageWindow, searchWindow)
 			}
 		}
 		if r.sr, err = s.searchNewest(name, *crit, plan, limit, until, run); err != nil {
@@ -470,6 +471,7 @@ func (p *Provider) Search(ctx context.Context, q provider.Query) (provider.Searc
 			continue
 		}
 		progress = progress || r.sr.progress
+		res.Incomplete += r.incomplete
 		msgs, err := s.fetchMessages(name, r.sd.UIDValidity, r.sr.uids, snippetFetchCap, false, false)
 		if err != nil {
 			return provider.SearchResult{}, err
@@ -552,6 +554,8 @@ type boxRun struct {
 	msgs     []provider.Message
 	overflow bool // more hits than the page holds
 	skipped  bool // no time was left to search it
+	// incomplete counts messages passed over without all their text read.
+	incomplete int
 }
 
 // boxPos is where one mailbox's search resumes: UIDs below last.
@@ -707,6 +711,29 @@ type stagePlan struct {
 	// window is the first step (searchWindow when 0). Later steps stay within
 	// minWindow and maxWindow (no limit when 0).
 	window, minWindow, maxWindow imap.UID
+	// among, when not nil, holds the only UIDs worth reading, ascending. A step
+	// then counts these, not the UIDs between them, which cost nothing.
+	among []imap.UID
+}
+
+// step is the range of the step of size w that starts at hi or just below, and
+// how many UIDs it reads.
+func (p stagePlan) step(hi, w imap.UID) (r imap.UIDRange, n imap.UID) {
+	if p.among == nil {
+		lo := p.floor
+		if hi >= p.floor+w {
+			lo = hi - w + 1
+		}
+		return imap.UIDRange{Start: lo, Stop: hi}, hi - lo + 1
+	}
+	end := sort.Search(len(p.among), func(i int) bool { return p.among[i] > hi })
+	hi = p.among[end-1] // floor is in among, and hi is never below it
+	start := max(0, end-int(w))
+	// A step over scattered UIDs may read all between them: bound that too.
+	for p.maxWindow != 0 && hi-p.among[start] >= p.maxWindow {
+		start++
+	}
+	return imap.UIDRange{Start: p.among[start], Stop: hi}, imap.UID(end - start)
 }
 
 // searchNewest runs crit over the newest UIDs first, from plan.top down, in
@@ -740,12 +767,10 @@ func (s *session) searchNewest(name string, crit imap.SearchCriteria, plan stage
 	}
 	sr.window = w
 	for hi := plan.top; ; {
-		lo := plan.floor
-		if hi >= plan.floor+w {
-			lo = hi - w + 1
-		}
+		rng, n := plan.step(hi, w)
+		lo := rng.Start
 		step := crit
-		step.UID = []imap.UIDSet{{imap.UIDRange{Start: lo, Stop: hi}}}
+		step.UID = []imap.UIDSet{{rng}}
 		start := time.Now()
 		uids, timedOut, err := run(&step, until)
 		if err != nil {
@@ -774,7 +799,7 @@ func (s *session) searchNewest(name string, crit imap.SearchCriteria, plan stage
 		}
 		if !until.IsZero() {
 			took := max(time.Since(start), time.Microsecond)
-			if fits := float64(w) * float64(time.Until(until)/2) / float64(took); fits < float64(next) {
+			if fits := float64(n) * float64(time.Until(until)/2) / float64(took); fits < float64(next) {
 				if fits < float64(plan.minWindow) {
 					sr.below, sr.partial = lo, true
 					return sr, nil
@@ -786,8 +811,8 @@ func (s *session) searchNewest(name string, crit imap.SearchCriteria, plan stage
 	}
 }
 
-// searchDates asks the server which UIDs up to top match q's dates and unread
-// flag, in one SEARCH: on Bridge its cost does not depend on the UID range. ok
+// searchDates asks the server which UIDs up to top exist and match q's dates
+// and unread flag, in one SEARCH: on Bridge its cost does not depend on the UID range. ok
 // is false when that took more than half the time left; the caller then checks
 // dates message by message, unless the connection was lost on the way.
 func (s *session) searchDates(name string, q provider.Query, top imap.UID, until time.Time) (uids []imap.UID, ok, lost bool, err error) {
