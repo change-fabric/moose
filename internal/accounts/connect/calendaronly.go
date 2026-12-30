@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"golang.org/x/oauth2"
 
@@ -12,14 +13,18 @@ import (
 	"github.com/change-fabric/moose/internal/calendar/google"
 )
 
-// ProviderGoogleCalendar names the calendar-only Google connect path. It is a
-// picker entry and a start route only: the account it stores is a Google one,
-// and Google's own callback finishes the flow (the redirect URI Google has on
-// file), switching to this adapter by the state it started.
+// ProviderGoogleCalendar names the calendar-only Google connect path. The picker
+// does not list it: the Google sign-in switches to it when the account has no
+// Gmail or mail was unticked, and a calendar-only account reconnects through it.
+// The account it stores is a Google one, and Google's own callback finishes the
+// flow (the redirect URI Google has on file).
 const ProviderGoogleCalendar = "google-calendar"
 
-// State ids for the Google calendar-only entry.
-const StateGoogle403 = "google_403"
+// Why a Google sign-in ended up calendar-only, carried to the page's banner.
+const (
+	noMailNoGmail  = "no_gmail"
+	noMailDeclined = "declined"
+)
 
 // accountProviderNamer is implemented by an adapter whose stored accounts
 // belong to another provider's name than its own route name.
@@ -40,6 +45,23 @@ func providerOf(ad Adapter) string {
 func isCalendarOnly(ad Adapter) bool {
 	c, ok := ad.(calendarOnly)
 	return ok && c.CalendarOnly()
+}
+
+// asksCalendar reports whether the adapter's mail sign-in also asks for
+// calendar, so the token's scopes say exactly what calendar access there is.
+func asksCalendar(ad Adapter) bool {
+	g, ok := ad.(*GoogleAdapter)
+	return ok && g.calendar != nil
+}
+
+// setCalendar makes the calendar grant match the scopes the new token carries.
+func setCalendar(services map[string]store.ServiceGrant, granted []string, now time.Time) {
+	cal := scopes.Of(scopes.Google, scopes.Calendar, granted)
+	if len(cal) == 0 {
+		delete(services, store.ServiceCalendar)
+		return
+	}
+	services[store.ServiceCalendar] = store.ServiceGrant{Scopes: cal, GrantedAt: now}
 }
 
 // hasMail reports whether the account holds a mail grant.

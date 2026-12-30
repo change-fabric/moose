@@ -597,3 +597,18 @@ func TestFindBouncesStopsOnceAllFound(t *testing.T) {
 		t.Fatalf("got %+v, %v", got, err)
 	}
 }
+
+// Only Google's "Mail service not enabled" says the account has no Gmail; its
+// other failed preconditions stay an ordinary bad request.
+func TestProfileTellsAnAccountWithNoGmail(t *testing.T) {
+	for msg, want := range map[string]bool{"Mail service not enabled": true, "Precondition check failed.": false} {
+		c := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"code":400,"message":"` + msg + `","status":"FAILED_PRECONDITION","errors":[{"reason":"failedPrecondition","message":"` + msg + `"}]}}`))
+		}))
+		if _, err := c.Profile(context.Background()); errors.Is(err, provider.ErrNoMailbox) != want {
+			t.Errorf("%q: err = %v, no mailbox = %v, want %v", msg, err, !want, want)
+		}
+	}
+}

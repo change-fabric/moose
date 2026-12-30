@@ -1,20 +1,23 @@
 package connect_test
 
 import (
-	"reflect"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"golang.org/x/oauth2"
 
 	"github.com/change-fabric/moose/internal/accounts/connect"
 	"github.com/change-fabric/moose/internal/accounts/scopes"
 	"github.com/change-fabric/moose/internal/accounts/store"
+	"github.com/change-fabric/moose/internal/email/provider"
 )
 
 // calRig is a rig whose Gmail profile lookup counts calls and whose calendar
@@ -112,7 +115,8 @@ func TestCalendarOnlyThenGmailMerges(t *testing.T) {
 	r.connectCalendarOnly("pat@example.com", nil)
 	before := r.accounts()[0]
 
-	r.scope = connect.ScopeReadonly + " " + connect.ScopeCompose
+	// Google reports the earlier calendar grant too (include_granted_scopes).
+	r.scope = mailScopes + " " + calScopes
 	res, _ := r.connectAccount("pat@example.com", nil)
 	r.wantStatus(res, http.StatusSeeOther)
 
@@ -183,7 +187,7 @@ func TestCalendarOnlyHiddenFromMailTools(t *testing.T) {
 	}
 }
 
-func TestCalendarOnlyEntryInPicker(t *testing.T) {
+func TestPickerHasOneGoogleEntry(t *testing.T) {
 	r, _ := calRig(t)
 	res, body := r.get(connect.APIPrefix + "accounts")
 	r.wantStatus(res, http.StatusOK)
@@ -191,28 +195,158 @@ func TestCalendarOnlyEntryInPicker(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &out); err != nil {
 		t.Fatal(err)
 	}
-	var e *connect.Entry
-	for i := range out.Catalog {
-		if out.Catalog[i].ID == connect.ProviderGoogleCalendar {
-			e = &out.Catalog[i]
+	var ids []string
+	for _, e := range out.Catalog {
+		if strings.HasPrefix(e.ID, connect.ProviderGoogle) {
+			ids = append(ids, e.ID)
 		}
 	}
-	if e == nil {
-		t.Fatal("no Google calendar only entry")
+	if len(ids) != 1 || ids[0] != connect.ProviderGoogle {
+		t.Errorf("Google entries = %v, want one", ids)
 	}
-	if e.Label != "Google calendar only" || e.Availability != connect.Active || !e.Capabilities.Calendar || e.Capabilities.Read {
-		t.Errorf("entry = %+v", e)
+	if _, page := r.get(connect.PagePath); strings.Contains(page, connect.StartPathFor(connect.ProviderGoogleCalendar)) {
+		t.Error("the plain page still offers a calendar-only button")
 	}
-	for _, id := range []string{connect.StateUnverifiedApp, connect.StateGoogle403} {
-		if _, ok := e.State(id); !ok {
-			t.Errorf("no %s copy", id)
+}
+
+const calScopes = scopes.GoogleCalendarEvents + " " + scopes.GoogleCalendarReadonly
+
+// noGmail makes the rig's Gmail profile lookup answer err.
+func noGmail(t *testing.T, err error) *rig {
+	t.Helper()
+	return newRigWith(t, true, func(d *connect.Deps) {
+		d.Profile = func(context.Context, oauth2.TokenSource) (connect.Profile, error) { return connect.Profile{}, err }
+		d.CalendarProfile = func(_ context.Context, ts oauth2.TokenSource) (connect.Profile, error) {
+			tok, err := ts.Token()
+			if err != nil {
+				return connect.Profile{}, err
+			}
+			id := strings.TrimPrefix(tok.AccessToken, "at|")
+			return connect.Profile{Address: id, ProviderUID: id}, nil
+		}
+	})
+}
+
+func TestGoogleConnectAsksForMailAndCalendarOnce(t *testing.T) {
+	r, _ := calRig(t)
+	_, loc := r.startConnect(nil)
+	if got := loc.Query().Get("scope"); got != mailScopes+" "+calScopes {
+		t.Errorf("scope = %q, want mail and calendar", got)
+	}
+	for _, reported := range []string{mailScopes + " " + calScopes, "-"} {
+		r, _ := calRig(t)
+		r.scope = reported
+		res, _ := r.connectAccount("pat@example.com", nil)
+		r.wantStatus(res, http.StatusSeeOther)
+		a := r.accounts()[0]
+		if len(a.Services[store.ServiceMail].Scopes) != 2 || len(a.Services[store.ServiceCalendar].Scopes) != 2 {
+			t.Errorf("reported %q: services = %+v, want mail and calendar", reported, a.Services)
 		}
 	}
-	// Off without the calendar service or without an identity lookup.
-	r2 := newRigCalendar(t, true)
-	_, body = r2.get(connect.APIPrefix + "accounts")
-	if strings.Contains(body, connect.ProviderGoogleCalendar) {
-		t.Error("entry offered without a calendar identity lookup")
+}
+
+func TestGoogleConnectFollowsWhatWasGranted(t *testing.T) {
+	for name, tc := range map[string]struct {
+		noGmail        bool
+		scope          string
+		services, says string
+	}{
+		"no Gmail":          {true, mailScopes + " " + calScopes, "calendar", "Connected the calendar for pat@example.com. This account has no Gmail."},
+		"mail unticked":     {false, calScopes, "calendar", "Connected the calendar for pat@example.com. Mail was not allowed"},
+		"calendar unticked": {false, mailScopes, "mail", "Connected pat@example.com. Sending is off"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, _ := calRig(t)
+			if tc.noGmail {
+				r = noGmail(t, fmt.Errorf("wrapped: %w", provider.ErrNoMailbox))
+			}
+			r.scope = tc.scope
+			res, body := r.connectAccount("pat@example.com", nil)
+			if res.StatusCode != http.StatusSeeOther {
+				t.Fatalf("status %d: %s", res.StatusCode, body)
+			}
+			a := r.accounts()[0]
+			if got := strings.Join(a.ServiceNames(), ","); got != tc.services {
+				t.Errorf("services = %q, want %q", got, tc.services)
+			}
+			if tc.services == "calendar" && strings.Contains(strings.Join(a.Scopes, " "), "gmail") {
+				t.Errorf("recorded a Gmail scope: %v", a.Scopes)
+			}
+			if _, page := r.get(res.Header.Get("Location")); !strings.Contains(page, tc.says) {
+				t.Errorf("page lacks %q", tc.says)
+			}
+		})
+	}
+}
+
+func TestGoogleConnectSavesNothingWhenItCannotTell(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err         error
+		scope, says string
+	}{
+		"Gmail is down":             {provider.ErrUnavailable, mailScopes + " " + calScopes, "Could not read the mailbox"},
+		"no Gmail and no calendar":  {provider.ErrNoMailbox, mailScopes, "This account has no Gmail"},
+		"everything unticked":       {nil, "openid", "Permissions missing"},
+		"half the calendar, alone":  {nil, scopes.GoogleCalendarReadonly, "Permissions missing"},
+		"half the mail permissions": {nil, connect.ScopeReadonly + " " + calScopes, "Permissions missing"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := noGmail(t, tc.err)
+			r.scope = tc.scope
+			res, body := r.connectAccount("pat@example.com", nil)
+			if res.StatusCode < 400 || !strings.Contains(body, tc.says) {
+				t.Errorf("status %d, body %q, want %q", res.StatusCode, body, tc.says)
+			}
+			if n := len(r.accounts()); n != 0 {
+				t.Errorf("%d accounts stored", n)
+			}
+		})
+	}
+}
+
+func TestGoogleReconnectAsksForWhatTheAccountHolds(t *testing.T) {
+	r, _ := calRig(t)
+	r.scope = mailScopes + " " + calScopes
+	r.connectAccount("pat@example.com", nil)
+	a := r.accounts()[0]
+	_, loc := r.startConnect(url.Values{"account_id": {a.ID}})
+	if got := loc.Query().Get("scope"); got != mailScopes+" "+calScopes {
+		t.Errorf("reconnect scope = %q, want mail and calendar", got)
+	}
+	// The new token has no calendar, so the record must not claim it.
+	r.scope = mailScopes
+	r.connectAccount("pat@example.com", url.Values{"account_id": {a.ID}})
+	a = r.accounts()[0]
+	if got := strings.Join(a.ServiceNames(), ","); got != "mail" {
+		t.Errorf("services = %q after calendar was unticked, want mail", got)
+	}
+	_, loc = r.startConnect(url.Values{"account_id": {a.ID}})
+	if got := loc.Query().Get("scope"); got != mailScopes {
+		t.Errorf("mail-only reconnect scope = %q", got)
+	}
+	r.scope = "-" // Google omits scope when it equals the request, mail alone here
+	r.connectAccount("pat@example.com", url.Values{"account_id": {a.ID}})
+	if got := strings.Join(r.accounts()[0].ServiceNames(), ","); got != "mail" {
+		t.Errorf("services = %q, want no calendar the request never named", got)
+	}
+}
+
+func TestDisconnectedMailAccountCanReturnCalendarOnly(t *testing.T) {
+	r, _ := calRig(t)
+	r.scope = mailScopes + " " + calScopes
+	r.connectAccount("pat@example.com", nil)
+	a := r.accounts()[0]
+	if err := r.st.DisconnectAccount(context.Background(), owner, a.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	r.scope = calScopes
+	res, body := r.connectAccount("pat@example.com", nil)
+	if res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("status %d: %s", res.StatusCode, body)
+	}
+	got := r.accounts()[0]
+	if strings.Join(got.ServiceNames(), ",") != "calendar" || strings.Contains(strings.Join(got.Scopes, " "), "gmail") {
+		t.Errorf("account = %+v, want calendar alone", got)
 	}
 }
 

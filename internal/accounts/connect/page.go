@@ -229,6 +229,22 @@ func sendingSentence(a store.Account) string {
 	return "Sending is off; turn it on below, approved on your phone."
 }
 
+// calendarSentence is the banner for an account connected without mail. why is
+// one of the noMail reasons; any other value adds nothing.
+func calendarSentence(key, address, why string) string {
+	out := "Connected the calendar for " + address + "."
+	if key == "reconnected" {
+		out = "Reconnected the calendar for " + address + "."
+	}
+	switch why {
+	case noMailNoGmail:
+		out += " This account has no Gmail."
+	case noMailDeclined:
+		out += " Mail was not allowed, so moose cannot read it."
+	}
+	return out
+}
+
 // summary counts the rows by what they can do, for the page header.
 func summary(rs []rowView) string {
 	if len(rs) == 0 {
@@ -339,6 +355,9 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	v := pageView{CSRF: csrf, Rows: rows(store.Connected(accts), s.d.Approver != nil, s.d.CalendarEnabled, s.adapters)}
 	v.Summary = summary(v.Rows)
 	for _, name := range s.order {
+		if name == ProviderGoogleCalendar {
+			continue // reached through Google, never picked
+		}
 		if ad, err := s.adapters.Get(name); err == nil {
 			help := ad.Help()
 			if e, ok := s.adapters.CatalogEntry(name); ok {

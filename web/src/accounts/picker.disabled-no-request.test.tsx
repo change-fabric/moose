@@ -7,25 +7,6 @@ import { renderAccounts } from "./harness";
 
 const fix = activeFixture();
 
-// withCalendarOnly is the fixture plus the Google calendar-only entry, which
-// the server lists only when the calendar profile is on.
-function withCalendarOnly() {
-  const withCal = JSON.parse(JSON.stringify(fix)) as typeof fix;
-  withCal.catalog.splice(1, 0, {
-    id: "google_calendar",
-    label: "Google calendar only",
-    availability: "active",
-    mark: "",
-    capabilities: { read: false, send: "unsupported", calendar: true },
-    help: "",
-    states: [
-      { id: "unverified_app", kind: "auth", title: "Unverified app warning", help: "Check." },
-      { id: "google_403", kind: "auth", title: "Google shows a 403 access denied page", help: "Owner checks consent." },
-    ],
-  } as never);
-  return withCal;
-}
-
 async function openPicker() {
   const api = await renderAccounts(fix);
   const connect = screen.getByRole("button", { name: "Connect" });
@@ -168,20 +149,6 @@ describe("provider picker", () => {
     expect(within(more).getByText(/Unverified app warning\./)).toBeTruthy();
     expect(within(more).getByText(/note the address of this page/)).toBeTruthy();
     expect(more.querySelector("summary")?.textContent).toBe("Full address check and what to expect");
-  });
-
-  it("never shows the Google 403 guidance in a step", async () => {
-    await renderAccounts(withCalendarOnly());
-    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /Google calendar only/ }));
-    expect(screen.getByRole("dialog").textContent).not.toMatch(/403|access denied/i);
-  });
-
-  it("says the calendar-only entry offers calendar only, never mail", async () => {
-    await renderAccounts(withCalendarOnly());
-    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
-    const row = within(screen.getByRole("dialog")).getByRole("button", { name: /Google calendar only/ });
-    expect(row.querySelector(".provider-sub")?.textContent).toBe("Calendar only");
   });
 
   it("an empty mark still renders the placeholder tile", () => {

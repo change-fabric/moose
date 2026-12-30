@@ -38,7 +38,8 @@ Docker, Terraform 1.11 or later, and a phone with a passkey authenticator.
    Applying for Google verification also requires a home page on a verified
    domain you own.
 3. Scopes: `gmail.readonly`, `gmail.compose`, and for calendar
-   `calendar.events` and `calendar.readonly` (requested only at Grant calendar).
+   `calendar.events` and `calendar.readonly`. With calendar on, Connect asks for
+   all four at once.
 4. Create a Web application client with redirect URI
    `https://<domain_name>/connect/google/callback` (`terraform output
    google_redirect_uri` prints it).
@@ -177,7 +178,9 @@ approver. Apply this route before the code that uses it.
 2. `AWS_PROFILE=<your profile> make build approver-enroll` prints a single-use link (15 minutes). Open it
    on the phone and register the passkey. Passkeys are the only approval method.
 3. Open `terraform output -raw connect_url`, sign in with the passkey, and
-   connect each Google account. Press Grant calendar per account for calendar.
+   connect each Google account. moose connects the mail and calendar you allow;
+   an account with no Gmail connects for its calendar alone. An account
+   connected for mail only gets calendar later with Grant calendar.
 4. Add custom connectors for `terraform output -raw mcp_url` and
    `calendar_mcp_url`. Each signs in separately.
 5. `email_list_accounts` should list every account with `send_enabled: false`.
