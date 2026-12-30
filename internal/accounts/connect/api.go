@@ -271,7 +271,7 @@ func (s *Server) apiList(w http.ResponseWriter, r *http.Request) {
 	csrf := s.csrfToken(w, r)
 	listed := store.Connected(accts)
 	rs := rows(listed, s.d.Approver != nil, s.d.CalendarEnabled, s.adapters)
-	n := notice(r.URL.Query(), accts, s.adapters)
+	n := notice(r.URL.Query(), accts, s.adapters, s.d.CalendarEnabled)
 	resp := AccountsResponse{
 		Accounts: s.accountViews(rs, listed), Catalog: s.adapters.Catalog(), CSRF: csrf,
 		ApproverReady: s.d.Approver != nil, CalendarEnabled: s.d.CalendarEnabled,
@@ -408,7 +408,7 @@ func calendarCap(rv rowView, entry Entry, off bool) CapabilityView {
 		// Offered by the provider, switched off in this moose's config.
 		c.State, c.Summary, c.Note = "unavailable", "Not turned on", "Calendar is not turned on for this moose."
 	default:
-		c.State = map[string]string{calendarConnected: "granted", "Partly connected": "partial", "Not connected": "not_granted", calendarNeedsReconnect: "needs_reconnect"}[rv.Calendar]
+		c.State = map[string]string{calendarConnected: "granted", calendarPartly: "partial", calendarNone: "not_granted", calendarNeedsReconnect: "needs_reconnect"}[rv.Calendar]
 		c.Summary, c.Note = rv.Calendar, rv.CalendarNote
 		if rv.CanGrantCalendar {
 			c.Actions = append(c.Actions, Action{ID: ActGrantCalendar, Label: rv.GrantLabel})

@@ -211,7 +211,7 @@ test.describe("accounts: SMTP and IMAP", () => {
 
     await fill(dialog, stack, "bob@qa.test");
     await dialog.getByRole("button", { name: "Connect and verify" }).click();
-    await expect(page.getByRole("status").filter({ hasText: "bob@qa.test" })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "bob@qa.test" }).filter({ hasText: /Mail (and calendar )?connected/ })).toBeVisible();
     const bob = page.getByRole("list", { name: "Connected accounts" }).locator("li", { hasText: "bob@qa.test" });
     await expect(bob).toBeVisible();
     await bob.getByRole("button", { name: /bob@qa\.test/ }).click();
@@ -313,7 +313,7 @@ test.describe("accounts: Proton Mail through Bridge", () => {
     const before = (await (await page.request.get("/connect/api/accounts")).json()) as { accounts: { address: string }[] };
     expect(before.accounts.some((a) => a.address === login && a.address !== "")).toBe(false);
     await dialog.getByRole("button", { name: "Trust this Bridge and connect" }).click();
-    await expect(page.getByRole("status").filter({ hasText: login })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: login }).filter({ hasText: /Mail (and calendar )?connected/ })).toBeVisible();
     const api = await (await page.request.get("/connect/api/accounts")).text();
     expect(api).not.toContain(password);
     expect(await page.content()).not.toContain(password);

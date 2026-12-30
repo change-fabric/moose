@@ -253,7 +253,7 @@ func TestGoogleConnectFollowsWhatWasGranted(t *testing.T) {
 	}{
 		"no Gmail":          {true, mailScopes + " " + calScopes, "calendar", "Calendar connected|Google · pat@example.com|You are all set. This account has no Gmail."},
 		"mail unticked":     {false, calScopes, "calendar", "Calendar connected|Google · pat@example.com|You are all set. Mail is not connected. If this account uses Gmail"},
-		"calendar unticked": {false, mailScopes, "mail", "Mail connected|Google · pat@example.com|Sending is off."},
+		"calendar unticked": {false, mailScopes, "mail", "Mail connected|Google · pat@example.com|Calendar is not connected. Use Grant calendar to add it. Sending is off."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r, _ := calRig(t)

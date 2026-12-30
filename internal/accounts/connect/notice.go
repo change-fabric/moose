@@ -32,7 +32,8 @@ func (n *NoticeParts) String() string {
 }
 
 // notice reads the outcome from a redirect's query, or nil when it has none.
-func notice(q url.Values, accts []store.Account, reg *Registry) *NoticeParts {
+// calendarOn is whether this moose serves calendars at all.
+func notice(q url.Values, accts []store.Account, reg *Registry, calendarOn bool) *NoticeParts {
 	for _, key := range []string{"connected", "reconnected", "granted", "sendoff", "disconnected"} {
 		a, ok := findByID(accts, q.Get(key))
 		if !ok {
@@ -49,20 +50,24 @@ func notice(q url.Values, accts []store.Account, reg *Registry) *NoticeParts {
 				n.Detail = "moose deleted its tokens. Google did not confirm that it removed moose's access. Remove it at myaccount.google.com/connections."
 			}
 		default:
-			n.signedIn(key, a, q)
+			n.signedIn(key, a, q, calendarOn)
 		}
 		return n
 	}
 	return nil
 }
 
-// signedIn words a sign-in or a calendar grant that was saved.
-func (n *NoticeParts) signedIn(key string, a store.Account, q url.Values) {
+// signedIn words a sign-in or a calendar grant that was saved. What works is
+// read from the stored account; the query only adds what it cannot show.
+func (n *NoticeParts) signedIn(key string, a store.Account, q url.Values, calendarOn bool) {
 	verb := "connected"
 	if key == "reconnected" {
 		verb = "reconnected"
 	}
 	mail, cal := hasMail(a), calendarLine(a)
+	if mail && !calendarOn {
+		cal = "" // an old grant says nothing while calendar is off
+	}
 	switch {
 	case cal == calendarNeedsReconnect:
 		n.Title, n.bad = "Calendar not working yet", true
@@ -72,8 +77,11 @@ func (n *NoticeParts) signedIn(key string, a store.Account, q url.Values) {
 		}
 		n.Detail += " Reconnect to try again."
 		return
-	case key == "granted" && q.Get("partial") == "1":
+	case cal == calendarPartly:
 		n.Title, n.bad = "Calendar only partly connected", true
+		if key != "granted" && mail {
+			n.Title = "Mail " + verb + ", calendar only partly connected"
+		}
 		n.Detail = "Use Grant missing calendar access to finish."
 		return
 	case key == "granted":
@@ -88,8 +96,14 @@ func (n *NoticeParts) signedIn(key string, a store.Account, q url.Values) {
 		}
 	case cal == calendarConnected:
 		n.Title, n.Detail = "Mail and calendar "+verb, sendingSentence(a)
+	case q.Get("nocal") == noCalendarLost:
+		n.Title, n.bad = "Mail "+verb+", calendar no longer connected", true
+		n.Detail = "This sign-in came back without calendar permission. Use Grant calendar to add it again."
 	default:
 		n.Title, n.Detail = "Mail "+verb, sendingSentence(a)
+		if q.Get("nocal") == noCalendarGiven {
+			n.Detail = "Calendar is not connected. Use Grant calendar to add it. " + n.Detail
+		}
 	}
 	if q.Get("calendar") == calendarUnchecked {
 		if n.Detail != "" {

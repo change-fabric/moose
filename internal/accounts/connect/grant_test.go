@@ -122,7 +122,7 @@ func TestGrantMergesCalendarAndKeepsMail(t *testing.T) {
 	state, _ := r.startGrant(a.ID)
 	res, body := r.finishGrant(state, "pat@gmail.example", mailScopes+" "+calEvents+" "+calReadonly)
 	r.wantStatus(res, http.StatusSeeOther)
-	if loc := res.Header.Get("Location"); !strings.Contains(loc, "granted="+a.ID) || strings.Contains(loc, "partial") {
+	if loc := res.Header.Get("Location"); !strings.Contains(loc, "granted="+a.ID) {
 		t.Fatalf("redirect = %q (%s)", loc, body)
 	}
 	got := r.account(a.ID)
@@ -216,8 +216,8 @@ func TestGrantPartialRecordsOnlyWhatWasGranted(t *testing.T) {
 	state, _ := r.startGrant(a.ID)
 	res, _ := r.finishGrant(state, "pat@gmail.example", mailScopes+" "+calReadonly)
 	r.wantStatus(res, http.StatusSeeOther)
-	if loc := res.Header.Get("Location"); !strings.Contains(loc, "partial=1") {
-		t.Errorf("redirect %q does not flag the partial grant", loc)
+	if _, page := r.get(res.Header.Get("Location")); !strings.Contains(page, `notice bad" role="status"><b>Calendar only partly connected</b>`) {
+		t.Errorf("the page does not say the grant is partial")
 	}
 	got := r.account(a.ID)
 	cal := got.Services[store.ServiceCalendar]
@@ -463,8 +463,8 @@ func TestMicrosoftPersonalAccountIsNotAskedForSharedCalendars(t *testing.T) {
 	m.mu.Unlock()
 	res, _ := m.finishMS(state)
 	m.wantStatus(res, http.StatusSeeOther)
-	if loc := res.Header.Get("Location"); strings.Contains(loc, "partial") {
-		t.Errorf("a personal account with ReadWrite is a full grant, got %q", loc)
+	if _, page := m.get(res.Header.Get("Location")); !strings.Contains(page, "<b>Calendar connected</b>") {
+		t.Error("a personal account with ReadWrite is a full grant")
 	}
 }
 
@@ -476,8 +476,8 @@ func TestMicrosoftPartialGrantRecordsWhatWasGranted(t *testing.T) {
 	state, _, _ := m.grantMS(a.ID)
 	res, _ := m.finishMS(state)
 	m.wantStatus(res, http.StatusSeeOther)
-	if !strings.Contains(res.Header.Get("Location"), "partial=1") {
-		t.Errorf("redirect %q does not flag the partial grant", res.Header.Get("Location"))
+	if _, page := m.get(res.Header.Get("Location")); !strings.Contains(page, "<b>Calendar only partly connected</b>") {
+		t.Errorf("the page does not say the grant is partial")
 	}
 	got := m.account(a.ID)
 	cal := got.Services[store.ServiceCalendar]

@@ -111,10 +111,10 @@ type rowView struct {
 func calendarView(a store.Account, usable bool) (value, tone, note, label string, can bool) {
 	grant, has := a.Services[store.ServiceCalendar]
 	if !has || len(grant.Scopes) == 0 {
-		return "Not connected", "off", "", "Grant calendar", usable
+		return calendarNone, "off", "", "Grant calendar", usable
 	}
 	if missing := scopes.Missing(accountProvider(a), store.ServiceCalendar, a.ProviderUID, grant.Scopes); len(missing) > 0 {
-		return "Partly connected", "bad", "Calendar is partly connected, missing " + strings.Join(missing, ", ") + ".", "Grant missing calendar access", usable
+		return calendarPartly, "bad", "Calendar is partly connected, missing " + strings.Join(missing, ", ") + ".", "Grant missing calendar access", usable
 	}
 	if a.ServiceError(store.ServiceCalendar) != "" {
 		note = "The provider refused moose access to this calendar. Reconnect and allow the calendar permissions to fix it."
@@ -126,8 +126,12 @@ func calendarView(a store.Account, usable bool) (value, tone, note, label string
 	return calendarConnected, "ok", "", "", false
 }
 
-// calendarConnected is the calendar line of a working calendar.
-const calendarConnected = "Connected"
+// The calendar lines calendarView answers, with calendarNeedsReconnect.
+const (
+	calendarConnected = "Connected"
+	calendarPartly    = "Partly connected"
+	calendarNone      = "Not connected"
+)
 
 // calendarNeedsReconnect is the calendar line of an account whose grant is on
 // record but whose provider refuses calendar calls. Reconnect asks for mail and
@@ -377,7 +381,7 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	if s.d.Approver == nil {
 		v.SendNote = "Every account is read-only for now. Turning on send with your passkey comes in a later update."
 	}
-	v.Notice = notice(r.URL.Query(), accts, s.adapters)
+	v.Notice = notice(r.URL.Query(), accts, s.adapters, s.d.CalendarEnabled)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := pageTmpl.Execute(w, v); err != nil {
 		s.d.Log.Warn("connect: render page", "err", err.Error())

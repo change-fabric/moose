@@ -655,6 +655,11 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, http.StatusBadGateway, "Could not read the mailbox", label+" accepted the code but the mailbox profile could not be read. Start again.")
 		return
 	}
+	askedCal, hadCal, err := s.calendarBefore(ctx, owner, ad, st, prof)
+	if err != nil {
+		s.internal(w, "list accounts", err)
+		return
+	}
 	all, mail := ad.Grant(granted)
 	acct, err := s.saveAccount(ctx, owner, ad, st, prof, tok.RefreshToken, all, mail)
 	switch {
@@ -675,6 +680,13 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 	dest := PagePath + "?" + key + "=" + url.QueryEscape(acct.ID)
 	if noMail != "" {
 		dest += "&nomail=" + noMail
+	}
+	if _, has := acct.Services[store.ServiceCalendar]; askedCal && !has {
+		reason := noCalendarGiven
+		if hadCal {
+			reason = noCalendarLost
+		}
+		dest += "&nocal=" + reason
 	}
 	if !isCalendarOnly(ad) { // that sign-in read the calendar to identify the account
 		dest = s.checkCalendar(ctx, owner, acct.ID, tok, dest)
