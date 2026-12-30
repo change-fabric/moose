@@ -20,6 +20,20 @@ Docker, Terraform 1.11 or later, and a phone with a passkey authenticator.
    for calendar).
 2. OAuth consent screen: External, published "In production", unverified. The
    owner clicks through the unverified-app warning once per account.
+   On the Branding page:
+   - App domain, for an unmodified deployment, uses the shared Change Fabric
+     pages: home page `https://www.changefabric.org/moose`, privacy policy
+     `https://www.changefabric.org/privacy`, terms
+     `https://www.changefabric.org/terms`.
+   - Authorized domains: `changefabric.org` and your own registrable domain
+     (`example.com` for `moose.example.com`).
+   - Support and developer contact emails are yours, not Change Fabric's.
+
+   The shared policy names you, the operator, as responsible for the data. Tell
+   your users who you are, how to reach you and where moose is hosted. If you
+   change what moose collects or keeps, link to your own policy instead. Google
+   verification needs domains you can prove you own, so a tenant that applies
+   for it must host its own pages.
 3. Scopes: `gmail.readonly`, `gmail.compose`, and for calendar
    `calendar.events` and `calendar.readonly` (requested only at Grant calendar).
 4. Create a Web application client with redirect URI
