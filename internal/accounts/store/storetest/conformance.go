@@ -652,7 +652,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		}
 	})
 
-	t.Run("ServiceErrorTouchesOneServiceAndOneCredential", func(t *testing.T) {
+	t.Run("ServiceErrorTouchesOneServiceAndOneGrant", func(t *testing.T) {
 		s := newStore(t)
 		a := newAcct("pat", "Work", "a@x.example", 0)
 		a.RefreshToken = []byte("sealed-1")
@@ -680,9 +680,25 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		if got = read(); len(got.ServiceErrors()) != 0 {
 			t.Fatalf("after a call that worked: %v", got.ServiceErrors())
 		}
-		// A call that began before the credential was replaced says nothing about
-		// the new one, and an unknown service is not created.
+		// A call that rotated the refresh token itself still holds the account as
+		// it was loaded, and records both a failure and a recovery.
 		must(t, s.SetAccountCredential(ctx, "pat", a.ID, []byte("sealed-2"), old.Version))
+		store.MarkServiceFailing(ctx, s, old, store.ServiceCalendar, store.FailAuth)
+		if got = read(); got.ServiceError(store.ServiceCalendar) != store.FailAuth {
+			t.Fatal("a failure was dropped because its own call rotated the refresh token")
+		}
+		must(t, s.SetAccountCredential(ctx, "pat", a.ID, []byte("sealed-3"), got.Version))
+		store.ClearServiceFailing(ctx, s, got, store.ServiceCalendar)
+		if got = read(); len(got.ServiceErrors()) != 0 {
+			t.Fatal("a recovery was dropped because its own call rotated the refresh token")
+		}
+		// A call that began before the calendar was granted again says nothing
+		// about the new grant, and an unknown service is not created.
+		again := map[string]store.ServiceGrant{
+			store.ServiceMail:     got.Services[store.ServiceMail],
+			store.ServiceCalendar: {Scopes: []string{"scope-calendar"}, GrantedAt: now.Add(time.Minute)},
+		}
+		must(t, s.UpdateAccount(ctx, "pat", a.ID, store.AccountPatch{Services: &again}))
 		store.MarkServiceFailing(ctx, s, old, store.ServiceCalendar, store.FailAuth)
 		store.MarkServiceFailing(ctx, s, read(), "files", store.FailAuth)
 		if got = read(); len(got.ServiceErrors()) != 0 || len(got.Services) != 2 {

@@ -323,8 +323,8 @@ func applyPatch(a *Account, p AccountPatch, nickname string) {
 	if p.Services != nil {
 		a.Services = *p.Services
 	}
-	if e := p.ServiceError; e != nil && a.Version == e.Version {
-		if g, ok := a.Services[e.Service]; ok {
+	if e := p.ServiceError; e != nil {
+		if g, ok := a.Services[e.Service]; ok && g.GrantedAt.Equal(e.Grant) {
 			g.LastError = e.Reason
 			a.Services = maps.Clone(a.Services)
 			a.Services[e.Service] = g

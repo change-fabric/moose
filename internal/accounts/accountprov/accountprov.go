@@ -15,6 +15,7 @@
 package accountprov
 
 import (
+	"bytes"
 	"context"
 	"crypto/x509"
 	"encoding/json"
@@ -348,7 +349,9 @@ func revoked(re *oauth2.RetrieveError) bool {
 
 // writeBack stores a rotated refresh token. The write is conditional on the
 // credential version read with the old token; on a conflict it reloads and
-// tries once more. A failure is logged and never fails the call: the access
+// tries once more, but only while the stored credential is still the one this
+// refresh used: another one, from a reconnect or another refresh, is newer and
+// stays. A failure is logged and never fails the call: the access
 // token just minted is good, and the worst case is a needs_reauth on a later
 // refresh. It returns the credential version now stored, as far as it knows.
 func (s *Source) writeBack(ctx context.Context, a store.Account, refresh string) int64 {
@@ -366,6 +369,9 @@ func (s *Source) writeBack(ctx context.Context, a store.Account, refresh string)
 		cur, gerr := s.Store.GetAccount(ctx, a.Owner, a.ID)
 		if gerr != nil || cur.Status == store.StatusDisconnected {
 			return a.Version // disconnected meanwhile: do not revive it
+		}
+		if !bytes.Equal(cur.RefreshToken, a.RefreshToken) {
+			return a.Version // newer than ours, so the next caller refreshes with it
 		}
 		version = cur.Version
 	}

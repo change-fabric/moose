@@ -755,7 +755,7 @@ func mergeMailGrant(have map[string]store.ServiceGrant, scopes []string, now tim
 // keepCoveredCalendar narrows a Microsoft calendar grant to the scopes the new
 // token holds, and removes it when there are none. A refresh names every
 // recorded scope, and Microsoft refuses all of them if the token lacks one.
-func keepCoveredCalendar(services map[string]store.ServiceGrant, granted []string) {
+func keepCoveredCalendar(services map[string]store.ServiceGrant, granted []string, now time.Time) {
 	cal, ok := services[store.ServiceCalendar]
 	if !ok {
 		return
@@ -764,7 +764,7 @@ func keepCoveredCalendar(services map[string]store.ServiceGrant, granted []strin
 		delete(services, store.ServiceCalendar)
 		return
 	}
-	cal.LastError = "" // the new token covers it
+	cal.GrantedAt, cal.LastError = now, "" // the new token covers it: a new grant
 	services[store.ServiceCalendar] = cal
 }
 
@@ -851,7 +851,7 @@ func (s *Server) saveAccount(ctx context.Context, owner string, ad Adapter, st s
 		} else {
 			services := mergeMailGrant(existing.Services, mailScopes, now)
 			if name == ProviderMicrosoft {
-				keepCoveredCalendar(services, allScopes)
+				keepCoveredCalendar(services, allScopes, now)
 			}
 			if asksCalendar(ad) {
 				setCalendar(services, allScopes, now)

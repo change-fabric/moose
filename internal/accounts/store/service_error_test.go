@@ -4,6 +4,7 @@ import (
 	"context"
 	"reflect"
 	"testing"
+	"time"
 )
 
 // updates records the patches a helper writes. Any other call panics.
@@ -30,8 +31,9 @@ func TestServiceErrorsNameOnlyWhatFailsOnAWorkingAccount(t *testing.T) {
 
 func TestServiceErrorIsWrittenOnlyWhenItChanges(t *testing.T) {
 	ctx, u := context.Background(), &updates{}
-	fine := Account{Version: 3, Services: map[string]ServiceGrant{ServiceCalendar: {}}}
-	failing := Account{Version: 3, Services: map[string]ServiceGrant{ServiceCalendar: {LastError: FailAuth}}}
+	at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	fine := Account{Services: map[string]ServiceGrant{ServiceCalendar: {GrantedAt: at}}}
+	failing := Account{Services: map[string]ServiceGrant{ServiceCalendar: {GrantedAt: at, LastError: FailAuth}}}
 
 	ClearServiceFailing(ctx, u, fine, ServiceCalendar)
 	MarkServiceFailing(ctx, u, failing, ServiceCalendar, FailAuth)
@@ -41,7 +43,7 @@ func TestServiceErrorIsWrittenOnlyWhenItChanges(t *testing.T) {
 	}
 	MarkServiceFailing(ctx, u, fine, ServiceCalendar, FailAuth)
 	ClearServiceFailing(ctx, u, failing, ServiceCalendar)
-	want := []ServiceErrorPatch{{ServiceCalendar, FailAuth, 3}, {ServiceCalendar, "", 3}}
+	want := []ServiceErrorPatch{{ServiceCalendar, FailAuth, at}, {ServiceCalendar, "", at}}
 	if len(u.got) != 2 || *u.got[0].ServiceError != want[0] || *u.got[1].ServiceError != want[1] {
 		t.Fatalf("patches = %+v, want %+v", u.got, want)
 	}

@@ -326,3 +326,31 @@ func TestCalendarCheckReadsTheProvider(t *testing.T) {
 		t.Errorf("a provider with no calendar: %v", err)
 	}
 }
+
+// A calendar call that began before a Microsoft reconnect cannot mark the grant
+// the reconnect renewed, even when its scopes did not change.
+func TestMicrosoftReconnectRenewsTheCalendarGrant(t *testing.T) {
+	m := newMSRig(t)
+	m.scope = msMail + " " + msCal + " openid profile email"
+	m.connectMS(nil)
+	a := m.accounts()[0]
+	services := map[string]store.ServiceGrant{
+		store.ServiceMail:     a.Services[store.ServiceMail],
+		store.ServiceCalendar: {Scopes: strings.Fields(msCal), GrantedAt: epoch},
+	}
+	if err := m.st.UpdateAccount(context.Background(), a.Owner, a.ID, store.AccountPatch{Services: &services}); err != nil {
+		t.Fatal(err)
+	}
+	before := m.accounts()[0]
+
+	res, _ := m.connectMS(url.Values{"account_id": {a.ID}})
+	m.wantStatus(res, http.StatusSeeOther)
+	store.MarkServiceFailing(context.Background(), m.st, before, store.ServiceCalendar, store.FailAuth)
+	after := m.accounts()[0]
+	if g := after.Services[store.ServiceCalendar]; !g.GrantedAt.After(epoch) || len(g.Scopes) != 2 {
+		t.Errorf("calendar grant after reconnecting = %+v", g)
+	}
+	if got := after.ServiceErrors(); got != nil {
+		t.Errorf("a call from before the reconnect marked the new grant: %v", got)
+	}
+}

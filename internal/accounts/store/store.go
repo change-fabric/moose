@@ -553,12 +553,15 @@ type AccountPatch struct {
 }
 
 // ServiceErrorPatch records how a call on one service went. It applies only
-// while the account still holds the credential version the call used, so a call
-// that began before a reconnect cannot mark the new grant as failing.
+// while the service still has the grant the call was made under, named by its
+// GrantedAt, which every reconnect and grant of the service renews. So a call
+// that began before a reconnect cannot mark the new grant as failing. The
+// credential version would be too strict: a call can rotate the refresh token
+// itself and still has a result to record.
 type ServiceErrorPatch struct {
 	Service string
 	Reason  string // empty clears it
-	Version int64
+	Grant   time.Time
 }
 
 // Ptr returns a pointer to v, for building an AccountPatch.
@@ -975,7 +978,7 @@ func setServiceError(ctx context.Context, s Store, a Account, service, reason st
 	if s == nil || a.Services[service].LastError == reason {
 		return
 	}
-	_ = s.UpdateAccount(ctx, a.Owner, a.ID, AccountPatch{ServiceError: &ServiceErrorPatch{Service: service, Reason: reason, Version: a.Version}})
+	_ = s.UpdateAccount(ctx, a.Owner, a.ID, AccountPatch{ServiceError: &ServiceErrorPatch{Service: service, Reason: reason, Grant: a.Services[service].GrantedAt}})
 }
 
 // normalizeLook validates and canonicalises the stored color and pattern. Empty

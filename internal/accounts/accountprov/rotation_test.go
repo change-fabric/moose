@@ -348,6 +348,31 @@ func TestWriteBackRetriesOnceAfterAVersionConflict(t *testing.T) {
 	}
 }
 
+func TestWriteBackKeepsACredentialStoredMeanwhile(t *testing.T) {
+	f := newMSFixture(t, grants(split(mailScopes), nil))
+	f.ms.consent(mailScopes, baseScopes)
+	w := &flaky{Store: f.st}
+	w.beforeSet = func(owner, id string) {
+		// The owner reconnects while our refresh is in flight.
+		ctx := context.Background()
+		cur, _ := f.st.GetAccount(ctx, owner, id)
+		sealed, err := f.seal.Seal(ctx, []byte("rt-reconnected"), envelope.Context{Owner: owner, AccountID: id})
+		if err != nil {
+			t.Error(err)
+		}
+		if err := f.st.SetAccountCredential(ctx, owner, id, sealed, cur.Version); err != nil {
+			t.Error(err)
+		}
+	}
+	f.src.Store = w
+	if _, err := f.src.Token(context.Background(), f.acct); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.storedCredential(t); got != "rt-reconnected" {
+		t.Fatalf("stored credential = %q, want the one the owner just signed in with", got)
+	}
+}
+
 func TestWriteBackFailureDoesNotFailTheCall(t *testing.T) {
 	f := newMSFixture(t, grants(split(mailScopes), nil))
 	f.ms.consent(mailScopes, baseScopes)
