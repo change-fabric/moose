@@ -381,6 +381,16 @@ func TestBridgeCountsAShortMessageItCannotDecode(t *testing.T) {
 	}
 }
 
+// A text search covers headers the envelope match does not look at.
+func TestBridgeTextSearchCoversHeaders(t *testing.T) {
+	f := newFixture(t, func(o *fixtureOpts) { o.imapPlain = true })
+	f.file(t, "INBOX", "Reply-To: desk@needle.test\r\n"+note("a@qa.test", "replies", "hi"), time.Now())
+	bp := newBridgeCostProxy(t, f)
+	if got := bp.follow(t, bp.provider(t, f), provider.Query{Text: "needle.test", Mailbox: "INBOX"}, 5*time.Second, 1); len(got) != 1 {
+		t.Errorf("got %v, want the message with that Reply-To", got)
+	}
+}
+
 // A forwarded message is decoded like any other, and its headers count as text.
 func TestBridgeForwardedMessageText(t *testing.T) {
 	f := newFixture(t, func(o *fixtureOpts) { o.imapPlain = true })

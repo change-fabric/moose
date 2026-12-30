@@ -178,8 +178,8 @@ func (s *session) matchText(uids []imap.UID, want string, size int64, batch int)
 	return hits, cut, bad, nil
 }
 
-// searchableText is the decoded text of every text part of raw, forwarded
-// messages included, and the attachment names. whole is false when some of it
+// searchableText is the headers and the decoded text of every text part of raw,
+// forwarded messages included, and the attachment names. whole is false when some of it
 // could not be read, as when raw is cut short.
 func searchableText(raw []byte) (text string, whole bool) {
 	var b strings.Builder
@@ -193,6 +193,9 @@ func writeText(b *strings.Builder, raw []byte, depth int) (whole bool) {
 		b.Write(raw)
 		return false
 	}
+	// TEXT covers the headers too, such as Reply-To or Message-ID.
+	header, _, _ := bytes.Cut(raw, []byte("\r\n\r\n"))
+	b.WriteString(decodeHeader(string(header)) + "\n")
 	whole = true
 	err = e.Walk(func(path []int, p *message.Entity, err error) error {
 		if err != nil {
@@ -216,8 +219,6 @@ func writeText(b *strings.Builder, raw []byte, depth int) (whole bool) {
 		case "text/html":
 			b.WriteString(htmltext.Convert(string(body)))
 		case "message/rfc822":
-			header, _, _ := bytes.Cut(body, []byte("\r\n\r\n"))
-			b.WriteString(decodeHeader(string(header)) + "\n")
 			whole = writeText(b, body, depth+len(path)+1) && whole
 		default:
 			b.Write(body)
