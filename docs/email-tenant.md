@@ -32,10 +32,11 @@ Docker, Terraform 1.11 or later, and a phone with a passkey authenticator.
 
    The shared policy covers an unmodified moose and names you, the operator, as
    responsible for the data. You must still tell your users who you are, how to
-   reach you, where moose is hosted and any setting you changed. If you change
-   what moose collects or keeps, link to your own policy instead. To apply for
-   Google verification you need a home page on a verified domain you own, with
-   the privacy policy on the same domain.
+   reach you, where moose is hosted and anything you changed, added or set
+   differently. If you change what moose collects or keeps, link to your own
+   policy instead. To apply for Google verification you need a home page on a
+   verified domain you own; Google says the privacy policy should be on that
+   domain too.
 3. Scopes: `gmail.readonly`, `gmail.compose`, and for calendar
    `calendar.events` and `calendar.readonly` (requested only at Grant calendar).
 4. Create a Web application client with redirect URI
