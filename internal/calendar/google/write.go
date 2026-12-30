@@ -144,7 +144,8 @@ func (c *Client) CreateEvent(ctx context.Context, calendarID string, in provider
 		}
 		return provider.Event{}, provider.AsRejected(err)
 	}
-	ev, err := c.toEvent(calendarID, g, nil, c.zoneOf(ctx, calendarID), c.identity(ctx, calendarID))
+	who, _ := c.identity(ctx, calendarID) // the event is written: never fail here
+	ev, err := c.toEvent(calendarID, g, nil, c.zoneOf(ctx, calendarID), who)
 	if err != nil {
 		return provider.Event{}, err
 	}
@@ -270,7 +271,8 @@ func (c *Client) UpdateEvent(ctx context.Context, ref provider.EventRef, scope p
 	if g.RecurringEventID != "" && len(g.Recurrence) == 0 {
 		rec = c.seriesRecurrence(ctx, tref.CalendarID, g.RecurringEventID)
 	}
-	return c.toEvent(tref.CalendarID, g, rec, c.zoneOf(ctx, tref.CalendarID), c.identity(ctx, tref.CalendarID))
+	who, _ := c.identity(ctx, tref.CalendarID) // the change is written: never fail here
+	return c.toEvent(tref.CalendarID, g, rec, c.zoneOf(ctx, tref.CalendarID), who)
 }
 
 // seriesStart is the start an RRULE's UNTIL is anchored to: the patch's own
@@ -338,7 +340,11 @@ func (c *Client) Respond(ctx context.Context, ref provider.EventRef, resp provid
 	status := map[provider.Response]string{
 		provider.RespondAccept: "accepted", provider.RespondTentative: "tentative", provider.RespondDecline: "declined",
 	}[resp]
-	who, found := c.identity(ctx, ref.CalendarID), false
+	who, err := c.identity(ctx, ref.CalendarID)
+	if err != nil {
+		return err
+	}
+	found := false
 	for _, a := range raw.Attendees {
 		var p gPerson
 		p.Email, _ = a["email"].(string)

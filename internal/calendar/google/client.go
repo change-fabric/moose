@@ -339,38 +339,43 @@ func (c *Client) zoneOf(ctx context.Context, calendarID string) string {
 // identity is who the account is on one calendar. Google's self flag marks the
 // calendar an event copy is on, not the signed-in account, so it names the
 // account only on the account's primary calendar. Anywhere else, such as a
-// colleague's calendar shared for writing, people are matched by address. When
-// the calendar list cannot be read, nobody is the account.
+// colleague's calendar shared for writing, people are matched by address. The
+// zero identity is nobody.
 type identity struct {
 	primary bool
 	addr    string
 }
 
-func (c *Client) identity(ctx context.Context, calendarID string) identity {
+// identity fails when the calendar list, which names the primary, cannot be read.
+func (c *Client) identity(ctx context.Context, calendarID string) (identity, error) {
 	who := identity{primary: calendarID == "primary"}
-	cals, _ := c.calendars(ctx)
+	cals, err := c.calendars(ctx)
+	if err != nil && !who.primary {
+		return identity{}, err
+	}
 	for _, cal := range cals {
 		if cal.Primary {
 			who.primary = who.primary || cal.ID == calendarID
 			who.addr = cal.ID
 		}
 	}
-	return who
+	return who, nil
 }
 
 func (w identity) is(p gPerson) bool {
 	return w.primary && p.Self || w.addr != "" && strings.EqualFold(strings.TrimSpace(p.Email), w.addr)
 }
 
-// organizer maps g's organizer. A secondary calendar organizes its own events
-// under its own address; such an event counts as the account's when the account
-// created it. A missing organizer is reported as the calendar.
+// organizer maps g's organizer. An event made on a calendar other than the
+// primary is organized by that calendar, whoever made it; it counts as the
+// account's when the account created it. A missing organizer is reported as the
+// calendar.
 func (w identity) organizer(calendarID string, g gEvent) provider.Attendee {
 	org := provider.Attendee{Email: g.Organizer.Email, Name: g.Organizer.DisplayName, Self: w.is(g.Organizer)}
 	if !w.primary && org.Email == "" {
 		org.Email = calendarID
 	}
-	if strings.EqualFold(org.Email, calendarID) && strings.HasSuffix(calendarID, "@group.calendar.google.com") {
+	if !w.primary && strings.EqualFold(org.Email, calendarID) {
 		org.Self = w.is(g.Creator)
 	}
 	return org
@@ -619,7 +624,7 @@ func (c *Client) listOne(ctx context.Context, calendarID string, q provider.List
 	if calZone == "" {
 		calZone = c.zoneOf(ctx, calendarID)
 	}
-	who := c.identity(ctx, calendarID)
+	who, _ := c.identity(ctx, calendarID) // a listing decides no write: leave Self unset
 	masters := map[string]*provider.Recurrence{}
 	lookups := 0
 	out := provider.EventPage{Events: make([]provider.Event, 0, len(list.Items)), NextPageToken: list.NextPageToken}
@@ -679,11 +684,15 @@ func (c *Client) GetEvent(ctx context.Context, ref provider.EventRef) (provider.
 	if g.Status == "cancelled" {
 		return provider.Event{}, fmt.Errorf("%w: the event was cancelled", provider.ErrNotFound)
 	}
+	who, err := c.identity(ctx, ref.CalendarID)
+	if err != nil {
+		return provider.Event{}, err
+	}
 	var rec *provider.Recurrence
 	if g.RecurringEventID != "" && len(g.Recurrence) == 0 {
 		rec = c.seriesRecurrence(ctx, ref.CalendarID, g.RecurringEventID)
 	}
-	return c.toEvent(ref.CalendarID, g, rec, c.zoneOf(ctx, ref.CalendarID), c.identity(ctx, ref.CalendarID))
+	return c.toEvent(ref.CalendarID, g, rec, c.zoneOf(ctx, ref.CalendarID), who)
 }
 
 // FreeBusy asks Google's freeBusy endpoint, which merges each calendar's busy

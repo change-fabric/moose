@@ -2,6 +2,7 @@ package tools_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -25,6 +26,12 @@ const (
 // writes it received.
 func googleSelf(t *testing.T, r *inviteRig, cal, creator, organizer string, attendees ...string) *[]string {
 	t.Helper()
+	return googleSelfListing(t, r, http.StatusOK, cal, creator, organizer, attendees...)
+}
+
+// googleSelfListing is googleSelf with the status the calendar list answers.
+func googleSelfListing(t *testing.T, r *inviteRig, listStatus int, cal, creator, organizer string, attendees ...string) *[]string {
+	t.Helper()
 	person := func(addr string) map[string]any {
 		return map[string]any{"email": addr, "self": addr == cal, "responseStatus": "needsAction"}
 	}
@@ -41,6 +48,10 @@ func googleSelf(t *testing.T, r *inviteRig, cal, creator, organizer string, atte
 	writes := &[]string{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if strings.HasSuffix(req.URL.Path, "/calendarList") {
+			if listStatus != http.StatusOK {
+				w.WriteHeader(listStatus)
+				return
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{
 				{"id": me, "primary": true, "accessRole": "owner"}, {"id": colleague, "accessRole": "owner"}, {"id": teamCal, "accessRole": "owner"},
 			}})
@@ -77,6 +88,8 @@ func TestAnEventOnASharedCalendarIsNotTheAccountsOwn(t *testing.T) {
 		"event with no organizer":                 {colleague, colleague, "", nil, "organizer_only"},
 		"account organizes, colleague attends":    {colleague, me, me, []string{colleague}, tools.StatusNeedsApproval},
 		"account alone on the shared calendar":    {colleague, me, me, []string{me}, direct},
+		"account created, calendar organizes":     {colleague, me, colleague, nil, direct},
+		"account created, a guest was added":      {colleague, me, colleague, []string{"bob@other.example"}, tools.StatusNeedsApproval},
 		"own event on a secondary calendar":       {teamCal, me, teamCal, nil, direct},
 		"own secondary event with a guest":        {teamCal, me, teamCal, []string{colleague}, tools.StatusNeedsApproval},
 		"someone else's event on a team calendar": {teamCal, colleague, teamCal, nil, "organizer_only"},
@@ -105,6 +118,56 @@ func TestAnEventOnASharedCalendarIsNotTheAccountsOwn(t *testing.T) {
 				}
 				if got := out.Status + errText; !strings.Contains(got, tc.want) {
 					t.Fatalf("got %q, want %s", got, tc.want)
+				}
+			})
+		}
+	}
+}
+
+func TestAnEventCreatedOnASharedCalendarCanBeChangedAndDeleted(t *testing.T) {
+	r := newInviteRig(t)
+	writes := googleSelf(t, r, colleague, me, colleague)
+	made, errText := run[tools.WriteOut](t, r.d, tools.ToolCreateEvent, map[string]any{
+		"account": me, "calendar_id": "acc_full:" + colleague, "title": "Plan",
+		"start": map[string]any{"date_time": "2026-03-04T09:00:00+01:00", "zone": "Europe/Berlin"},
+		"end":   map[string]any{"date_time": "2026-03-04T10:00:00+01:00", "zone": "Europe/Berlin"},
+	})
+	if errText != "" || made.Event == nil {
+		t.Fatalf("create = %+v %q", made, errText)
+	}
+	if _, errText = run[tools.WriteOut](t, r.d, tools.ToolUpdateEvent, map[string]any{"id": made.Event.ID, "title": "Moved"}); errText != "" {
+		t.Fatalf("update: %s", errText)
+	}
+	if _, errText = run[tools.WriteOut](t, r.d, tools.ToolDeleteEvent, map[string]any{"id": made.Event.ID}); errText != "" {
+		t.Fatalf("delete: %s", errText)
+	}
+	if len(*writes) != 3 {
+		t.Fatalf("writes = %v", *writes)
+	}
+}
+
+// Without the calendar list moose cannot tell whose calendar the event is on:
+// the caller sees why, and nobody is taken for the account.
+func TestAFailedCalendarListOnASharedCalendarIsReported(t *testing.T) {
+	for status, want := range map[int]string{
+		http.StatusTooManyRequests: "rate_limited", http.StatusUnauthorized: "needs_reauth", http.StatusServiceUnavailable: "provider_error",
+	} {
+		for _, cal := range []string{me, colleague} {
+			t.Run(fmt.Sprintf("%d/%s", status, cal), func(t *testing.T) {
+				r := newInviteRig(t)
+				writes := googleSelfListing(t, r, status, cal, "boss@example.com", "boss@example.com", cal)
+				id := "acc_full:" + cal + "|e1"
+				_, respond := run[tools.RespondOut](t, r.d, tools.ToolRespondToInvite, map[string]any{"id": id, "response": "decline"})
+				_, get := run[tools.EventOut](t, r.d, tools.ToolGetEvent, map[string]any{"id": id})
+				if !strings.Contains(respond, want) || !strings.Contains(get, want) {
+					t.Errorf("respond %q, get %q; want %s", respond, get, want)
+				}
+				if len(*writes) != 0 {
+					t.Errorf("writes = %v", *writes)
+				}
+				ref := provider.EventRef{CalendarID: cal, EventID: "e1"}
+				if err := r.src.wrap("", nil).Respond(t.Context(), ref, provider.RespondDecline, ""); err == nil || errors.Is(err, provider.ErrRejected) {
+					t.Errorf("Respond = %v, want the list's own error", err)
 				}
 			})
 		}
