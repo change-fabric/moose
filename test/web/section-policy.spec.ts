@@ -68,7 +68,7 @@ for (const p of PROVIDERS) {
       expect((await request.post(`/__fixture/oauth/next?provider=${p.id}&address=${p.address}`)).ok()).toBe(true);
       await go(page);
       await pressContinue(page, p.name);
-      await expect(page.getByText(`Connected ${p.address}`, { exact: false })).toBeVisible();
+      await expect(page.getByRole("status").filter({ hasText: p.address }).filter({ hasText: /Mail (and calendar )?connected/ })).toBeVisible();
     });
   }
 }
@@ -153,5 +153,5 @@ test("a blocked move to the provider says so, and loading the page again recover
   await again.click();
   await accountsShown(page);
   await pressContinue(page, /Google(?! calendar)/);
-  await expect(page.getByText("Connected hop@example.com", { exact: false })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "hop@example.com" }).filter({ hasText: /Mail (and calendar )?connected/ })).toBeVisible();
 });

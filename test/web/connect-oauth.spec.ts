@@ -32,7 +32,7 @@ test("connecting a Google account stores it, with sending off", async ({ page, s
   expect(await stored(page.request, "fresh@example.com")).toBeUndefined();
 
   await connectWith(page, /Google/);
-  await expect(page.getByText("Connected fresh@example.com. Sending is off", { exact: false })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "fresh@example.com" }).filter({ hasText: "Sending is off." })).toBeVisible();
   expect(await stored(page.request, "fresh@example.com")).toBeTruthy();
 });
 
@@ -55,7 +55,7 @@ test("Reconnect on an account that lost access restores it", async ({ page, stac
   await expect(row.getByText("Needs reconnect", { exact: false }).first()).toBeVisible();
 
   await row.getByRole("button", { name: /Reconnect/ }).click();
-  await expect(page.getByText("Reconnected bookings@whitfield.example.", { exact: false })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "reconnected" }).filter({ hasText: "bookings@whitfield.example" })).toBeVisible();
   await expect(page.locator('[data-account="acct-reauth"]').getByText("Needs reconnect", { exact: false })).toHaveCount(0);
 });
 
@@ -109,8 +109,8 @@ test.describe("a calendar that stopped working while mail is fine", () => {
 
         await nextSignIn(request, "google", { address: "dana@gmail.example" });
         await line.getByRole("button", { name: "Reconnect", exact: true }).click();
-        await expect(page.getByText("Reconnected dana@gmail.example.", { exact: false })).toBeVisible();
-        await expect(r.getByText("Calendar: Granted", { exact: true })).toBeVisible();
+        await expect(page.getByRole("status").filter({ hasText: "Mail and calendar reconnected" }).filter({ hasText: "dana@gmail.example" })).toBeVisible();
+        await expect(r.getByText("Calendar: Connected", { exact: true })).toBeVisible();
         await expect(r.getByText("Working", { exact: true })).toBeVisible();
         await shot("recovered");
 
@@ -130,7 +130,7 @@ test.describe("a calendar that stopped working while mail is fine", () => {
     await request.post("/__fixture/calendar-check?answer=refused");
     await nextSignIn(request, "google", { address: "dana@gmail.example" });
     await row(page).getByRole("button", { name: "Reconnect", exact: true }).click();
-    await expect(page.getByRole("status").filter({ hasText: "Signed in to dana@gmail.example, but its calendar still refuses moose." })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "Calendar not working yet" }).filter({ hasText: "dana@gmail.example" })).toBeVisible();
     await expect(row(page).getByText("Calendar: Needs reconnect", { exact: true })).toBeVisible();
   });
 
@@ -151,13 +151,13 @@ test("connecting a Microsoft work account stores it", async ({ page, stack, requ
   await openAccounts(page);
 
   await connectWith(page, /Microsoft/);
-  await expect(page.getByText("Connected fresh@contoso.example. Sending is off", { exact: false })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "fresh@contoso.example" }).filter({ hasText: "Sending is off." })).toBeVisible();
   expect(await stored(page.request, "fresh@contoso.example")).toBeTruthy();
 });
 
 for (const c of [
-  { name: "an account with no Gmail connects its calendar", address: "pat@nogmail.example", says: "This account has no Gmail." },
-  { name: "unticking mail connects the calendar alone", address: "cal.only@example.com", without: "gmail", says: "Mail was not allowed" },
+  { name: "an account with no Gmail connects its calendar", address: "pat@nogmail.example", says: "You are all set. This account has no Gmail." },
+  { name: "unticking mail connects the calendar alone", address: "cal.only@example.com", without: "gmail", says: "You are all set. Mail is not connected." },
 ]) {
   test(c.name, async ({ page, stack, request }) => {
     await stack.signIn();
@@ -165,7 +165,12 @@ for (const c of [
     await openAccounts(page);
     await connectWith(page, /Google/);
 
-    await expect(page.getByText(`Connected the calendar for ${c.address}. ${c.says}`, { exact: false })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "Calendar connected" }).filter({ hasText: c.address }).filter({ hasText: c.says })).toBeVisible();
+    await expect(page.getByRole("listitem").filter({ hasText: c.address }).getByText("Email: Not connected", { exact: true })).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.screenshot({ path: test.info().outputPath("connected.png") });
     const { accounts } = (await (await page.request.get("/connect/api/accounts")).json()) as { accounts: { address: string; services: string[] }[] };
     expect(accounts.find((x) => x.address === c.address)?.services).toEqual(["calendar"]);
   });

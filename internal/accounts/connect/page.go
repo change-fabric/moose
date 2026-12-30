@@ -111,10 +111,10 @@ type rowView struct {
 func calendarView(a store.Account, usable bool) (value, tone, note, label string, can bool) {
 	grant, has := a.Services[store.ServiceCalendar]
 	if !has || len(grant.Scopes) == 0 {
-		return "Not granted", "off", "", "Grant calendar", usable
+		return calendarNone, "off", "", "Grant calendar", usable
 	}
 	if missing := scopes.Missing(accountProvider(a), store.ServiceCalendar, a.ProviderUID, grant.Scopes); len(missing) > 0 {
-		return "Partly granted", "bad", "Calendar is partly granted, missing " + strings.Join(missing, ", ") + ".", "Grant missing calendar access", usable
+		return calendarPartly, "bad", "Calendar is partly connected, missing " + strings.Join(missing, ", ") + ".", "Grant missing calendar access", usable
 	}
 	if a.ServiceError(store.ServiceCalendar) != "" {
 		note = "The provider refused moose access to this calendar. Reconnect and allow the calendar permissions to fix it."
@@ -123,8 +123,15 @@ func calendarView(a store.Account, usable bool) (value, tone, note, label string
 		}
 		return calendarNeedsReconnect, "bad", note, "", false
 	}
-	return "Granted", "ok", "", "", false
+	return calendarConnected, "ok", "", "", false
 }
+
+// The calendar lines calendarView answers, with calendarNeedsReconnect.
+const (
+	calendarConnected = "Connected"
+	calendarPartly    = "Partly connected"
+	calendarNone      = "Not connected"
+)
 
 // calendarNeedsReconnect is the calendar line of an account whose grant is on
 // record but whose provider refuses calendar calls. Reconnect asks for mail and
@@ -138,7 +145,7 @@ type pageView struct {
 	CSRF      string
 	Providers []providerView
 	Rows      []rowView
-	Notice    string
+	Notice    *NoticeParts
 	// Summary counts the accounts by what they can do.
 	Summary string
 	// SendNote explains why Enable send is unavailable, when it is.
@@ -240,30 +247,6 @@ func rows(accts []store.Account, approverReady, calendarEnabled bool, reg *Regis
 	}
 	// accts arrive in connect order and the sort is stable.
 	sort.SliceStable(out, func(i, j int) bool { return out[i].NeedsReauth && !out[j].NeedsReauth })
-	return out
-}
-
-// sendingSentence states the account's real sending state for the banner.
-func sendingSentence(a store.Account) string {
-	if a.SendEnabled {
-		return "Sending is on."
-	}
-	return "Sending is off; turn it on below, approved on your phone."
-}
-
-// calendarSentence is the banner for an account connected without mail. why is
-// one of the noMail reasons; any other value adds nothing.
-func calendarSentence(key, address, why string) string {
-	out := "Connected the calendar for " + address + "."
-	if key == "reconnected" {
-		out = "Reconnected the calendar for " + address + "."
-	}
-	switch why {
-	case noMailNoGmail:
-		out += " This account has no Gmail."
-	case noMailDeclined:
-		out += " Mail was not allowed, so moose cannot read it."
-	}
 	return out
 }
 
@@ -398,7 +381,7 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	if s.d.Approver == nil {
 		v.SendNote = "Every account is read-only for now. Turning on send with your passkey comes in a later update."
 	}
-	v.Notice = notice(r.URL.Query(), accts)
+	v.Notice = notice(r.URL.Query(), accts, s.adapters, s.d.CalendarEnabled)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := pageTmpl.Execute(w, v); err != nil {
 		s.d.Log.Warn("connect: render page", "err", err.Error())
@@ -433,7 +416,7 @@ ul.accts .card{margin:0;padding:0;overflow:hidden}
 ul.accts .card.attn{border-color:var(--error);border-left-width:.25rem}
 .swatch{display:inline-grid;place-items:center;flex:none;width:2.75rem;height:2.75rem;border-radius:50%;font-weight:700;font-size:1.2rem;border:1px solid var(--border)}
 ` + palette.PatternCSS(".pat-", "--pat") + `.badge{display:inline-block;padding:0 .5rem;border:1px solid var(--control-edge);border-radius:1rem;font-size:.833rem;font-weight:400;color:var(--muted);vertical-align:.1rem;font-family:var(--font)}
-.notice{border-color:var(--success);color:var(--success);font-weight:600}
+.notice{border-color:var(--success)}.notice b{color:var(--success)}.notice p{margin:4px 0 0}.notice.bad{border-color:var(--error)}.notice.bad b{color:var(--error)}
 .err{color:var(--error);font-weight:600;margin:0}
 details.help{margin:1rem 0}
 details.help>summary{display:inline-flex;align-items:center;min-height:var(--target);cursor:pointer;color:var(--accent)}
@@ -491,7 +474,7 @@ var pageTmpl = template.Must(template.New("page").Parse(`<!doctype html>
  <p class="note">{{if .Summary}}{{.Summary}}{{else}}The mail accounts Claude can reach through moose.{{end}}</p></div>
  <div class="group">{{range .Providers}}<form method="post" action="/connect/{{.Name}}/start"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="primary" type="submit">Connect {{.Label}} account</button></form>{{end}}<form method="post" action="/connect/signout"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" id="signout">Sign out</button></form></div>
 </header>
-{{if .Notice}}<p class="card notice" role="status">{{.Notice}}</p>{{end}}
+{{with .Notice}}<div class="card notice{{if .Bad}} bad{{end}}" role="status"><b>{{.Title}}</b><p>{{.Account}}</p>{{if .Detail}}<p>{{.Detail}}</p>{{end}}</div>{{end}}
 {{if .SendNote}}<p class="note">{{.SendNote}}</p>{{end}}
 {{if gt (len .Rows) 1}}<nav class="card glance" aria-label="Accounts at a glance"><table><thead><tr><th scope="col">Account</th><th scope="col">Access</th><th scope="col">Sending</th></tr></thead><tbody>
 {{range .Rows}}<tr><th scope="row"><a href="#a-{{.ID}}">{{if .Nickname}}{{.Nickname}}{{else}}{{.Address}}{{end}}</a></th><td class="{{.AccessTone}}">{{.Access}}</td><td class="{{.SendTone}}">{{.Send}}</td></tr>

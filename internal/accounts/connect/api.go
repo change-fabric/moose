@@ -132,9 +132,13 @@ type AccountsResponse struct {
 	ApproverReady   bool   `json:"approver_ready"`
 	CalendarEnabled bool   `json:"calendar_enabled"`
 	Summary         string `json:"summary,omitempty"`
-	Notice          string `json:"notice,omitempty"`
+	// Notice is the outcome of the redirect as one string; NoticeParts is the
+	// same outcome in the order the page shows it.
+	Notice      string       `json:"notice,omitempty"`
+	NoticeParts *NoticeParts `json:"notice_parts,omitempty"`
 	// NoticeBad marks a notice that still needs the owner: the sign-in worked
-	// but the calendar refused moose, or a disconnect that Google did not confirm.
+	// but the calendar is refused or only partly allowed, or Google did not
+	// confirm a disconnect.
 	NoticeBad bool `json:"notice_bad,omitempty"`
 	// SendNote says why Enable send is unavailable everywhere, when it is.
 	SendNote string `json:"send_note,omitempty"`
@@ -267,10 +271,11 @@ func (s *Server) apiList(w http.ResponseWriter, r *http.Request) {
 	csrf := s.csrfToken(w, r)
 	listed := store.Connected(accts)
 	rs := rows(listed, s.d.Approver != nil, s.d.CalendarEnabled, s.adapters)
+	n := notice(r.URL.Query(), accts, s.adapters, s.d.CalendarEnabled)
 	resp := AccountsResponse{
 		Accounts: s.accountViews(rs, listed), Catalog: s.adapters.Catalog(), CSRF: csrf,
 		ApproverReady: s.d.Approver != nil, CalendarEnabled: s.d.CalendarEnabled,
-		Summary: summary(rs), Notice: notice(r.URL.Query(), accts), NoticeBad: noticeBad(r.URL.Query(), accts),
+		Summary: summary(rs), Notice: n.String(), NoticeParts: n, NoticeBad: n != nil && n.bad,
 	}
 	for _, p := range palette.Presets {
 		resp.Presets = append(resp.Presets, Preset{Name: p.Name, Hex: p.Hex, Ink: p.Ink})
@@ -403,7 +408,7 @@ func calendarCap(rv rowView, entry Entry, off bool) CapabilityView {
 		// Offered by the provider, switched off in this moose's config.
 		c.State, c.Summary, c.Note = "unavailable", "Not turned on", "Calendar is not turned on for this moose."
 	default:
-		c.State = map[string]string{"Granted": "granted", "Partly granted": "partial", "Not granted": "not_granted", calendarNeedsReconnect: "needs_reconnect"}[rv.Calendar]
+		c.State = map[string]string{calendarConnected: "granted", calendarPartly: "partial", calendarNone: "not_granted", calendarNeedsReconnect: "needs_reconnect"}[rv.Calendar]
 		c.Summary, c.Note = rv.Calendar, rv.CalendarNote
 		if rv.CanGrantCalendar {
 			c.Actions = append(c.Actions, Action{ID: ActGrantCalendar, Label: rv.GrantLabel})
@@ -413,53 +418,6 @@ func calendarCap(rv rowView, entry Entry, off bool) CapabilityView {
 		}
 	}
 	return c
-}
-
-// notice words the outcome a redirect carries in its query string.
-func notice(q url.Values, accts []store.Account) string {
-	for key, tmpl := range map[string]string{
-		"connected": "Connected %s.", "reconnected": "Reconnected %s.", "sendoff": "Send is off for %s.",
-		"disconnected": "Disconnected %s. Its tokens were deleted.",
-		"granted":      "Calendar access granted for %s.",
-	} {
-		id := q.Get(key)
-		if id == "" {
-			continue
-		}
-		a, ok := findByID(accts, id)
-		if !ok {
-			continue
-		}
-		out := strings.Replace(tmpl, "%s", a.Address, 1)
-		if key == "connected" || key == "reconnected" {
-			if !hasMail(a) {
-				out = calendarSentence(key, a.Address, q.Get("nomail"))
-			} else {
-				out += " " + sendingSentence(a)
-			}
-		}
-		if key == "granted" && q.Get("partial") == "1" {
-			out = "Only part of the calendar access was granted for " + a.Address + ". Use Grant missing calendar access to finish."
-		}
-		if key == "disconnected" && q.Get("access") == googleKept {
-			out += " Google did not confirm that it removed moose's access. Remove it at myaccount.google.com/connections."
-		}
-		if key != "connected" && key != "reconnected" && key != "granted" {
-			return out
-		}
-		if calendarRefused(a) {
-			out = "Signed in to " + a.Address + ", but its calendar still refuses moose."
-			if hasMail(a) {
-				out += " Mail is not affected."
-			}
-			return out + " Reconnect to try again."
-		}
-		if q.Get("calendar") == calendarUnchecked {
-			out += " The calendar could not be checked just now."
-		}
-		return out
-	}
-	return ""
 }
 
 // calendarRefused reports a calendar whose grant is complete but whose provider
@@ -472,20 +430,6 @@ func calendarRefused(a store.Account) bool {
 func calendarLine(a store.Account) string {
 	v, _, _, _, _ := calendarView(a, false)
 	return v
-}
-
-// noticeBad reports a banner that says a sign-in left the calendar refused, or
-// that Google did not confirm a disconnect.
-func noticeBad(q url.Values, accts []store.Account) bool {
-	if _, ok := findByID(accts, q.Get("disconnected")); ok && q.Get("access") == googleKept {
-		return true
-	}
-	for _, key := range []string{"connected", "reconnected", "granted"} {
-		if a, ok := findByID(accts, q.Get(key)); ok && calendarRefused(a) {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *Server) apiDisableSend(w http.ResponseWriter, r *http.Request) {

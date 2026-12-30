@@ -94,6 +94,8 @@ export interface AccountsResponse {
   calendar_enabled: boolean;
   summary?: string;
   notice?: string;
+  // The same outcome in reading order. title stands alone.
+  notice_parts?: { title: string; account: string; detail?: string };
   // The notice says something still needs the owner.
   notice_bad?: boolean;
   send_note?: string;

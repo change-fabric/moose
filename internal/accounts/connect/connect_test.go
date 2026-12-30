@@ -750,10 +750,10 @@ func TestPageBannerFollowsTheRealSendingState(t *testing.T) {
 	on := r.seed("Alpha", "alpha@x.example", 0, store.StatusOK)
 	_ = r.st.UpdateAccount(context.Background(), on.Owner, on.ID, store.AccountPatch{SendEnabled: store.Ptr(true)})
 	off := r.seed("Bravo", "bravo@x.example", 1, store.StatusOK)
-	if _, body := r.get(connect.PagePath + "?reconnected=" + on.ID); !strings.Contains(body, "Reconnected alpha@x.example. Sending is on.") || strings.Contains(body, "read-only until") {
+	if _, body := r.get(connect.PagePath + "?reconnected=" + on.ID); !strings.Contains(body, "<b>Mail reconnected</b><p>Google · alpha@x.example</p><p>Sending is on.") || strings.Contains(body, "read-only until") {
 		t.Error("banner for a sending account does not say sending is on")
 	}
-	if _, body := r.get(connect.PagePath + "?connected=" + off.ID); !strings.Contains(body, "Connected bravo@x.example. Sending is off; turn it on below, approved on your phone.") {
+	if _, body := r.get(connect.PagePath + "?connected=" + off.ID); !strings.Contains(body, "<b>Mail connected</b><p>Google · bravo@x.example</p><p>Sending is off. You can turn it on below and approve it on your phone.") {
 		t.Error("banner for a read-only account does not say sending is off")
 	}
 }

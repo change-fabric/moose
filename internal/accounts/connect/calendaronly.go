@@ -21,6 +21,8 @@ import (
 const ProviderGoogleCalendar = "google-calendar"
 
 // Why a Google sign-in ended up calendar-only, carried to the page's banner.
+// noMailDeclined says only that no mail permission came back: the owner may have
+// unticked it, or Google may have left it out for an account with no Gmail.
 const (
 	noMailNoGmail  = "no_gmail"
 	noMailDeclined = "declined"
@@ -33,6 +35,32 @@ type accountProviderNamer interface{ AccountProvider() string }
 // calendarOnly marks an adapter that asks for calendar scopes alone and never
 // reads a mailbox.
 type calendarOnly interface{ CalendarOnly() bool }
+
+// A Google sign-in that asked for calendar and came back without it, carried to
+// the page's banner: never given, or taken from an account that had it.
+const (
+	noCalendarGiven = "1"
+	noCalendarLost  = "lost"
+)
+
+// calendarBefore reports whether a sign-in to p asked for calendar, and whether
+// the account it lands on holds calendar now. A reconnect asks only for what the
+// account holds.
+func (s *Server) calendarBefore(ctx context.Context, owner string, ad Adapter, st store.ConnectState, p Profile) (asked, held bool, err error) {
+	if !asksCalendar(ad) {
+		return false, false, nil
+	}
+	accts, err := s.d.Store.ListAccounts(ctx, owner)
+	if err != nil {
+		return false, false, err
+	}
+	for _, a := range store.Connected(accts) {
+		if a.ID == st.ReconnectID || accountProvider(a) == ProviderGoogle && strings.EqualFold(a.Address, p.Address) {
+			_, held = a.Services[store.ServiceCalendar]
+		}
+	}
+	return st.ReconnectID == "" || held, held, nil
+}
 
 // providerOf is the provider name an adapter's accounts are stored under.
 func providerOf(ad Adapter) string {

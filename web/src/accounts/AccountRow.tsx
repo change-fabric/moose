@@ -151,6 +151,7 @@ export function AccountRow({ account, entry, presets, csrf, primary = false, onC
               </span>
             </span>
             <span className="acct-caps">
+              {account.status !== "disconnected" && account.services && !account.services.includes("mail") && <span className="cap-ind">Email: Not connected</span>}
               {capsFor(account).map((c) => (
                 <span key={c.id} className={c.state === "needs_reconnect" ? "cap-ind bad" : "cap-ind"}>
                   {CAP_TITLE[c.id]}: {c.summary}

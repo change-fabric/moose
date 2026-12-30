@@ -110,7 +110,7 @@ func TestCalendarFailsWithErrAuthWhileMailWorks(t *testing.T) {
 	}
 	check := func(when string, failing bool) {
 		t.Helper()
-		want := struct{ cal, lastError, label, capState, capSummary string }{"granted", "", "Working", "granted", "Granted"}
+		want := struct{ cal, lastError, label, capState, capSummary string }{"granted", "", "Working", "granted", "Connected"}
 		if failing {
 			want = struct{ cal, lastError, label, capState, capSummary string }{"needs_reconnect", "provider_auth_failed", "Calendar needs reconnect", "needs_reconnect", "Needs reconnect"}
 		}
@@ -226,7 +226,7 @@ func TestCalendarIsReadOnceAfterSignIn(t *testing.T) {
 		says, not string
 	}{
 		"works":       {nil, false, "example.com.", "checked"},
-		"refused":     {refused, true, "but its calendar still refuses moose", "Reconnected"},
+		"refused":     {refused, true, "the calendar still refuses moose", "reconnected"},
 		"unavailable": {errors.New("google calendar: 503"), false, "The calendar could not be checked just now.", "refuses"},
 		"timed out":   {context.DeadlineExceeded, false, "The calendar could not be checked just now.", "refuses"},
 	} {
