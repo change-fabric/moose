@@ -34,9 +34,9 @@ Docker, Terraform 1.11 or later, and a phone with a passkey authenticator.
    responsible for the data. You must still tell your users who you are, how to
    reach you, where moose is hosted and anything you changed, added or set
    differently. If you change what moose collects or keeps, link to your own
-   policy instead. To apply for Google verification you need a home page on a
-   verified domain you own; Google says the privacy policy should be on that
-   domain too.
+   policy instead, on the same domain as your home page, as Google advises.
+   Applying for Google verification also requires a home page on a verified
+   domain you own.
 3. Scopes: `gmail.readonly`, `gmail.compose`, and for calendar
    `calendar.events` and `calendar.readonly` (requested only at Grant calendar).
 4. Create a Web application client with redirect URI
