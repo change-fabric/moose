@@ -146,7 +146,7 @@ func TestCalendarOnlyOverConnectedMailIsRejected(t *testing.T) {
 	r.scope = scopes.GoogleCalendarEvents + " " + scopes.GoogleCalendarReadonly
 	res, body, _ := r.connectCalendarOnly("pat@example.com", nil)
 	r.wantStatus(res, http.StatusConflict)
-	if !strings.Contains(body, "already has mail connected") {
+	if !strings.Contains(body, "allow both mail permissions") || strings.Contains(body, "Reconnect") {
 		t.Errorf("body = %q", body)
 	}
 	after := r.accounts()
@@ -328,6 +328,80 @@ func TestGoogleReconnectAsksForWhatTheAccountHolds(t *testing.T) {
 	r.connectAccount("pat@example.com", url.Values{"account_id": {a.ID}})
 	if got := strings.Join(r.accounts()[0].ServiceNames(), ","); got != "mail" {
 		t.Errorf("services = %q, want no calendar the request never named", got)
+	}
+}
+
+func TestReconnectAfterGmailIsTurnedOffKeepsTheCalendar(t *testing.T) {
+	off := false
+	r := newRigWith(t, true, func(d *connect.Deps) {
+		inner := d.Profile
+		d.Profile = func(ctx context.Context, ts oauth2.TokenSource) (connect.Profile, error) {
+			if off {
+				return connect.Profile{}, provider.ErrNoMailbox
+			}
+			return inner(ctx, ts)
+		}
+		d.CalendarProfile = func(context.Context, oauth2.TokenSource) (connect.Profile, error) {
+			return connect.Profile{Address: "pat@example.com", ProviderUID: "pat@example.com"}, nil
+		}
+	})
+	r.scope = mailScopes
+	r.connectAccount("pat@example.com", nil)
+	a := r.accounts()[0]
+	if err := r.st.UpdateAccount(context.Background(), owner, a.ID, store.AccountPatch{SendEnabled: store.Ptr(true)}); err != nil {
+		t.Fatal(err)
+	}
+	off = true
+	// Mail alone was asked for, so the advice is to connect again, not to retry.
+	form := url.Values{"account_id": {a.ID}}
+	res, body := r.connectAccount("pat@example.com", form)
+	if res.StatusCode != http.StatusBadRequest || !strings.Contains(body, "press Connect on the accounts page") {
+		t.Fatalf("mail-only reconnect: %d %q", res.StatusCode, body)
+	}
+	if got := r.accounts()[0]; !got.SendEnabled || strings.Join(got.ServiceNames(), ",") != "mail" {
+		t.Errorf("a refused reconnect changed the account: %+v", got)
+	}
+	r.scope = mailScopes + " " + calScopes
+	res, body = r.connectAccount("pat@example.com", nil)
+	if res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("status %d: %s", res.StatusCode, body)
+	}
+	got := r.accounts()
+	if len(got) != 1 || got[0].ID != a.ID || strings.Join(got[0].ServiceNames(), ",") != "calendar" || got[0].SendEnabled || strings.Contains(strings.Join(got[0].Scopes, " "), "gmail") {
+		t.Errorf("account = %+v, want the same account with calendar alone and sending off", got)
+	}
+	// From here Reconnect asks for the calendar alone.
+	if _, loc := r.startConnect(form); loc.Query().Get("scope") != calScopes {
+		t.Errorf("reconnect scope = %q", loc.Query().Get("scope"))
+	}
+}
+
+func TestMailDeclinedOnAConnectedAccountSaysWhatToAllow(t *testing.T) {
+	r, _ := calRig(t)
+	r.scope = mailScopes + " " + calScopes
+	r.connectAccount("pat@example.com", nil)
+	before := r.accounts()[0]
+	r.scope = calScopes
+	for name, form := range map[string]url.Values{"Connect": nil, "Reconnect": {"account_id": {before.ID}}} {
+		res, body := r.connectAccount("pat@example.com", form)
+		if res.StatusCode != http.StatusConflict || !strings.Contains(body, "allow both mail permissions") {
+			t.Errorf("%s: %d %q", name, res.StatusCode, body)
+		}
+		if got := r.accounts()[0]; !reflect.DeepEqual(got, before) {
+			t.Errorf("%s changed the account: %+v", name, got)
+		}
+	}
+}
+
+func TestNoGmailWithCalendarOffGivesNoCalendarAdvice(t *testing.T) {
+	r := newRigWith(t, false, func(d *connect.Deps) {
+		d.Profile = func(context.Context, oauth2.TokenSource) (connect.Profile, error) {
+			return connect.Profile{}, provider.ErrNoMailbox
+		}
+	})
+	res, body := r.connectAccount("pat@example.com", nil)
+	if res.StatusCode != http.StatusBadRequest || !strings.Contains(body, "This account has no Gmail") || strings.Contains(body, "calendar") {
+		t.Errorf("status %d, body %q", res.StatusCode, body)
 	}
 }
 

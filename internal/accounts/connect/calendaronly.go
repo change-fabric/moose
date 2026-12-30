@@ -54,6 +54,19 @@ func asksCalendar(ad Adapter) bool {
 	return ok && g.calendar != nil
 }
 
+// noGmailAdvice says what to do about an account with no Gmail whose sign-in
+// brought no calendar either: only a sign-in that asked for calendar can be
+// repeated with it allowed.
+func noGmailAdvice(g *GoogleAdapter, st store.ConnectState) string {
+	switch {
+	case g.calendar == nil:
+		return ""
+	case st.ReconnectID != "":
+		return " To connect its calendar, press Connect on the accounts page, choose Google and allow both calendar permissions."
+	}
+	return " Connect again and allow both calendar permissions to connect its calendar."
+}
+
 // setCalendar makes the calendar grant match the scopes the new token carries.
 func setCalendar(services map[string]store.ServiceGrant, granted []string, now time.Time) {
 	cal := scopes.Of(scopes.Google, scopes.Calendar, granted)

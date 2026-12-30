@@ -92,6 +92,9 @@ type Profile struct {
 	// tid.oid). Empty means the lowercased address is the identity (Google).
 	ProviderUID string
 	Caps        provider.Capabilities
+	// NoMail means the provider said this account has no mailbox, so mail access
+	// it was once stored with is gone.
+	NoMail bool
 }
 
 // ProfileFunc looks up the mailbox behind a token source.
@@ -633,11 +636,12 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 	if errors.Is(err, provider.ErrNoMailbox) && gmail != nil {
 		ca := gmail.calendarFor(granted)
 		if ca == nil {
-			s.fail(w, http.StatusBadRequest, "This account has no Gmail", "Google says this account has no Gmail, and calendar access was not allowed, so there was nothing to connect. Connect again and allow both calendar permissions. Nothing was saved.")
+			s.fail(w, http.StatusBadRequest, "This account has no Gmail", "Google says this account has no Gmail. Nothing was changed."+noGmailAdvice(gmail, st))
 			return
 		}
 		ad, noMail = ca, noMailNoGmail
 		prof, err = ad.Profile(xctx, tok)
+		prof.NoMail = true
 	}
 	if err != nil || prof.Address == "" {
 		s.d.Log.Warn("connect: profile lookup failed", "provider", ad.Name(), "err", fmt.Sprint(err))
@@ -802,11 +806,11 @@ func (s *Server) saveAccount(ctx context.Context, owner string, ad Adapter, st s
 				errWrongAccount, ad.Label(), p.Address, target.Nickname, target.Address)
 		}
 	}
-	// A disconnected account has no credential left to lose, only the record of
-	// what it once granted.
-	gone := existing != nil && existing.Status == store.StatusDisconnected
+	// A disconnected account, or one whose Gmail is gone, has no mail access left
+	// to lose, only the record of what it once granted.
+	gone := existing != nil && (existing.Status == store.StatusDisconnected || p.NoMail)
 	if calOnly && existing != nil && hasMail(*existing) && !gone {
-		return store.Account{}, fmt.Errorf("%w: %s already has mail connected. A calendar-only sign-in would replace its credential and drop Gmail access, so nothing was changed. Calendar access comes with the full Google connection; use Reconnect on the account instead.",
+		return store.Account{}, fmt.Errorf("%w: %s already has mail connected, and mail was not allowed this time. Saving that would drop its Gmail access, so nothing was changed. Sign in with Google again and allow both mail permissions.",
 			errCalendarOnlyOverMail, existing.Address)
 	}
 	now := s.d.Now().UTC()
@@ -833,6 +837,9 @@ func (s *Server) saveAccount(ctx context.Context, owner string, ad Adapter, st s
 			patch = store.AccountPatch{
 				Status: store.Ptr(store.StatusOK), LastError: store.Ptr(""),
 				Scopes: store.Ptr(unionServiceScopes(held, services)), Services: store.Ptr(services),
+			}
+			if gone {
+				patch.SendEnabled = store.Ptr(false)
 			}
 		} else {
 			services := mergeMailGrant(existing.Services, mailScopes, now)

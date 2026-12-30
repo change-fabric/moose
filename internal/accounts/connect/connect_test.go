@@ -782,8 +782,8 @@ func TestPageShowsAnOkAccountWhoseCallsFailAsAnError(t *testing.T) {
 	if !strings.Contains(body, ">Error</dd>") || strings.Contains(body, ">Working</dd>") {
 		t.Error("a failing account is not shown as an error")
 	}
-	if !strings.Contains(body, "has no mailbox for it") {
-		t.Error("page lacks the no-mailbox explanation")
+	if !strings.Contains(body, "has no mailbox for it") || !strings.Contains(body, "Workspace admin") || strings.Contains(body, "Exchange") {
+		t.Error("page lacks the no-mailbox explanation for Google")
 	}
 }
 

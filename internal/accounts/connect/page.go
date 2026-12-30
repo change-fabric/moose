@@ -293,6 +293,9 @@ func problemText(code, label string) string {
 // form names the password its Reconnect form asks for: for Proton that is the
 // Bridge password, which owners confuse with their Proton password.
 func problemFor(code, prov, label string, byForm bool) string {
+	if code == store.FailNoMailbox && prov == ProviderGoogle {
+		return "Google signed this account in but has no mailbox for it. Press Connect and choose Google to keep only its calendar. On a work account, the Workspace admin can turn Gmail on."
+	}
 	if byForm && code != "" && code != store.FailProviderError {
 		if prov == ProviderProton {
 			return "moose cannot log in to Proton Mail Bridge for this address. Reconnect with the password Bridge shows for it, not your Proton password."
