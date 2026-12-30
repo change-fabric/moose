@@ -54,7 +54,8 @@ const (
 	StatusError       = "error"
 	StatusNeedsReauth = "needs_reauth"
 	StatusSkipped     = "skipped"
-	// StatusPartial marks an account that ran out of time but returned the
+	// StatusPartial marks an account whose page may miss matches: it passed
+	// over items it had not read in full, or it ran out of time but returned the
 	// hits it had, with a cursor for the rest (reason search_timed_out).
 	StatusPartial = "partial"
 	// StatusProviderDisabled marks an account whose provider is switched off in
@@ -72,6 +73,8 @@ type AccountReport struct {
 	// Reason is a short machine-readable cause for timeout, error and skipped:
 	// rate_limited, provider_error, deadline, account_disconnected, and so on.
 	Reason string `json:"reason,omitempty"`
+	// Incomplete counts items passed over without being read in full.
+	Incomplete int `json:"incomplete,omitempty"`
 }
 
 // PerAccountResult is what one account's run returns.
@@ -82,6 +85,9 @@ type PerAccountResult[T any] struct {
 	// Partial is set when the account stopped for want of time and Items are
 	// only what it found so far.
 	Partial bool
+	// Incomplete counts items passed over without being read in full; any of
+	// them may match. Next does not go back to them.
+	Incomplete int
 }
 
 type outcome[T any] struct {
@@ -153,6 +159,9 @@ func Run[T any](ctx context.Context, lim Limits, accts []store.Account,
 		if o.err == nil {
 			results[o.acct.ID] = o.res
 			reports[i].Returned, reports[i].HasMore = len(o.res.Items), o.res.Next != ""
+			if reports[i].Incomplete = o.res.Incomplete; o.res.Incomplete > 0 {
+				reports[i].Status, reports[i].Reason = StatusPartial, "not_fully_read"
+			}
 			if o.res.Partial {
 				reports[i].Status, reports[i].Reason, reports[i].HasMore = StatusPartial, "search_timed_out", o.res.Next != ""
 				if o.res.Next == "" {

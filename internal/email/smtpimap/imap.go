@@ -11,6 +11,7 @@ import (
 	"log"
 	"net/mail"
 	"net/textproto"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -348,8 +349,7 @@ func (p *Provider) Search(ctx context.Context, q provider.Query) (provider.Searc
 	if err != nil {
 		return provider.SearchResult{}, err
 	}
-	// Envelopes hold no text or attachments, so only header filters match here.
-	local := p.cfg.MatchHeadersLocally && q.Text == "" && !q.HasAttachment && (q.From != "" || q.To != "" || q.Subject != "")
+	local := p.cfg.MatchLocally && (dated(q) || filtersInMessage(q))
 	crit := &imap.SearchCriteria{}
 	addHeader := func(k, v string) {
 		if v != "" {
@@ -426,16 +426,37 @@ func (p *Provider) Search(ctx context.Context, q provider.Query) (provider.Searc
 			}
 			top = r.pos.last - 1
 		}
-		step := s.waitSearch
+		run, plan := s.waitSearch, stagePlan{top: top, floor: 1, window: r.pos.window, minWindow: minSearchWindow}
 		if local {
-			step = func(c *imap.SearchCriteria, until time.Time) ([]imap.UID, bool, error) {
-				return s.matchHeaders(q, c.UID, until)
-			}
 			if top == 0 {
 				return provider.SearchResult{}, fmt.Errorf("smtpimap: imap: %s reports no UIDNEXT", name)
 			}
+			var among []imap.UID
+			unread := func(n int) { r.incomplete += n }
+			if dated(q) || readsMessages(q) {
+				var ok bool
+				among, ok, lost, err = s.searchDates(name, q, top, until)
+				switch {
+				case err != nil:
+					return provider.SearchResult{}, err
+				case lost:
+					res.Partial, r.skipped = true, true
+					continue
+				case ok && len(among) == 0:
+					r.pos.done, progress = true, true
+					continue
+				}
+			}
+			run = s.localStep(q, among, unread)
+			plan.minWindow, plan.maxWindow = 1, maxLocalWindow
+			if among != nil {
+				plan.among, plan.floor = among, among[0]
+			}
+			if readsMessages(q) && plan.window == 0 {
+				plan.window = min(messageWindow, searchWindow)
+			}
 		}
-		if r.sr, err = s.searchNewest(name, *crit, top, limit, r.pos.window, until, step); err != nil {
+		if r.sr, err = s.searchNewest(name, *crit, plan, limit, until, run); err != nil {
 			return provider.SearchResult{}, err
 		}
 		sort.Slice(r.sr.uids, func(i, j int) bool { return r.sr.uids[i] > r.sr.uids[j] })
@@ -450,6 +471,7 @@ func (p *Provider) Search(ctx context.Context, q provider.Query) (provider.Searc
 			continue
 		}
 		progress = progress || r.sr.progress
+		res.Incomplete += r.incomplete
 		msgs, err := s.fetchMessages(name, r.sd.UIDValidity, r.sr.uids, snippetFetchCap, false, false)
 		if err != nil {
 			return provider.SearchResult{}, err
@@ -532,6 +554,8 @@ type boxRun struct {
 	msgs     []provider.Message
 	overflow bool // more hits than the page holds
 	skipped  bool // no time was left to search it
+	// incomplete counts messages passed over without all their text read.
+	incomplete int
 }
 
 // boxPos is where one mailbox's search resumes: UIDs below last.
@@ -607,7 +631,7 @@ func parseSearchCursor(c string, n int) ([]boxPos, error) {
 		win := imap.UID(w)
 		if win != 0 {
 			// A cursor is client-held: keep its window in a sane range.
-			win = min(max(win, minSearchWindow), maxSearchWindow)
+			win = min(win, maxSearchWindow)
 		}
 		return boxPos{set: true, validity: uint32(v), last: imap.UID(u), window: win}, true
 	}
@@ -680,18 +704,50 @@ type stagedSearch struct {
 	lost bool
 }
 
-// searchNewest runs crit over the newest UIDs first, from top down, in steps
-// that grow fourfold from window (searchWindow when 0). A cold Proton Bridge
-// reads every message a search covers, so one search over a 20,000 message
-// mailbox can outlast the deadline and return nothing. searchNewest stops once
-// it has more than limit hits, has reached UID 1, or the next step would not
-// finish before until. A step still running at until is abandoned (the
-// connection is closed and reopened) and the hits of earlier steps are
-// returned with partial set; the next call starts with a quarter of that
-// step, so repeated tries make progress instead of redoing the same cold
-// work. top 0 searches all at once. A zero until means no time limit.
-func (s *session) searchNewest(name string, crit imap.SearchCriteria, top imap.UID, limit int, window imap.UID, until time.Time, run searchStep) (sr stagedSearch, err error) {
-	if top == 0 {
+// stagePlan is the UID range searchNewest covers and the size of its steps.
+type stagePlan struct {
+	top   imap.UID // newest UID to search; 0 searches all at once
+	floor imap.UID // oldest UID to search
+	// window is the first step (searchWindow when 0). Later steps stay within
+	// minWindow and maxWindow (no limit when 0).
+	window, minWindow, maxWindow imap.UID
+	// among, when not nil, holds the only UIDs worth reading, ascending. A step
+	// then counts these, not the UIDs between them, which cost nothing.
+	among []imap.UID
+}
+
+// step is the range of the step of size w that starts at hi or just below, and
+// how many UIDs it reads.
+func (p stagePlan) step(hi, w imap.UID) (r imap.UIDRange, n imap.UID) {
+	if p.among == nil {
+		lo := p.floor
+		if hi >= p.floor+w {
+			lo = hi - w + 1
+		}
+		return imap.UIDRange{Start: lo, Stop: hi}, hi - lo + 1
+	}
+	end := sort.Search(len(p.among), func(i int) bool { return p.among[i] > hi })
+	hi = p.among[end-1] // floor is in among, and hi is never below it
+	start := max(0, end-int(w))
+	// A step over scattered UIDs may read all between them: bound that too.
+	for p.maxWindow != 0 && hi-p.among[start] >= p.maxWindow {
+		start++
+	}
+	return imap.UIDRange{Start: p.among[start], Stop: hi}, imap.UID(end - start)
+}
+
+// searchNewest runs crit over the newest UIDs first, from plan.top down, in
+// steps that grow up to fourfold. A server that reads every message a search
+// covers can outlast the deadline on one search over a 20,000 message mailbox
+// and return nothing. searchNewest stops once it has more than limit hits, has
+// reached plan.floor, or has no time for another step; each step is sized from
+// the pace of the one before to take at most half the time left. A step still
+// running at until is abandoned (the connection is closed and reopened) and
+// the hits of earlier steps are returned with partial set; the next call starts
+// with a quarter of that step, so repeated tries make progress instead of
+// redoing the same cold work. A zero until means no time limit.
+func (s *session) searchNewest(name string, crit imap.SearchCriteria, plan stagePlan, limit int, until time.Time, run searchStep) (sr stagedSearch, err error) {
+	if plan.top == 0 {
 		uids, timedOut, err := run(&crit, until)
 		switch {
 		case err != nil:
@@ -705,17 +761,16 @@ func (s *session) searchNewest(name string, crit imap.SearchCriteria, top imap.U
 		}
 		return sr, nil
 	}
-	if window == 0 {
-		window = searchWindow
+	w := plan.window
+	if w == 0 {
+		w = searchWindow
 	}
-	sr.window = window
-	for hi, w := top, window; ; w *= 4 {
-		lo := imap.UID(1)
-		if hi > w {
-			lo = hi - w + 1
-		}
+	sr.window = w
+	for hi := plan.top; ; {
+		rng, n := plan.step(hi, w)
+		lo := rng.Start
 		step := crit
-		step.UID = []imap.UIDSet{{imap.UIDRange{Start: lo, Stop: hi}}}
+		step.UID = []imap.UIDSet{{rng}}
 		start := time.Now()
 		uids, timedOut, err := run(&step, until)
 		if err != nil {
@@ -725,42 +780,85 @@ func (s *session) searchNewest(name string, crit imap.SearchCriteria, top imap.U
 			// A failed reconnect keeps the hits found; later mailboxes are skipped.
 			sr.lost = s.reconnect(name) != nil
 			sr.partial, sr.below = true, hi+1
-			sr.window = max(w/4, minSearchWindow)
+			sr.window = max(w/4, plan.minWindow)
 			sr.progress = sr.progress || sr.window < w
 			return sr, nil
 		}
 		sr.uids = append(sr.uids, uids...)
-		sr.progress = true
-		if lo == 1 {
+		sr.progress, sr.window = true, max(sr.window, w)
+		if lo <= plan.floor {
 			return sr, nil
 		}
 		if len(sr.uids) > limit {
 			sr.below = lo
 			return sr, nil
 		}
-		if !until.IsZero() && time.Since(start)*4 > time.Until(until) {
-			sr.below, sr.partial = lo, true
-			return sr, nil
+		next := w * 4
+		if plan.maxWindow != 0 {
+			next = min(next, plan.maxWindow)
 		}
-		hi = lo - 1
+		if !until.IsZero() {
+			took := max(time.Since(start), time.Microsecond)
+			if fits := float64(n) * float64(time.Until(until)/2) / float64(took); fits < float64(next) {
+				if fits < float64(plan.minWindow) {
+					sr.below, sr.partial = lo, true
+					return sr, nil
+				}
+				next = imap.UID(fits)
+			}
+		}
+		hi, w = lo-1, next
 	}
 }
 
-// searchStep finds the hits of one stage; waitSearch and matchHeaders are the
-// two kinds.
+// searchDates asks the server which UIDs up to top exist and match q's dates
+// and unread flag, in one SEARCH: on Bridge its cost does not depend on the UID range. ok
+// is false when that took more than half the time left; the caller then checks
+// dates message by message, unless the connection was lost on the way.
+func (s *session) searchDates(name string, q provider.Query, top imap.UID, until time.Time) (uids []imap.UID, ok, lost bool, err error) {
+	crit := &imap.SearchCriteria{Since: q.After, Before: q.Before, UID: []imap.UIDSet{{imap.UIDRange{Start: 1, Stop: top}}}}
+	if q.Unread {
+		crit.NotFlag = []imap.Flag{imap.FlagSeen}
+	}
+	if !until.IsZero() {
+		until = time.Now().Add(time.Until(until) / 2)
+	}
+	uids, timedOut, err := s.waitSearch(crit, until)
+	if err != nil {
+		return nil, false, false, err
+	}
+	if timedOut {
+		return nil, false, s.reconnect(name) != nil, nil
+	}
+	slices.Sort(uids)
+	return uids, true, false, nil
+}
+
+// searchStep finds the hits of one stage; waitSearch and localStep are the two
+// kinds.
 type searchStep func(crit *imap.SearchCriteria, until time.Time) ([]imap.UID, bool, error)
 
-// waitSearch runs one UID SEARCH and waits for it until until (no limit when
-// zero). A search still running then is abandoned: the connection is closed,
+// waitSearch runs one UID SEARCH, bounded by within.
+func (s *session) waitSearch(crit *imap.SearchCriteria, until time.Time) ([]imap.UID, bool, error) {
+	return s.within(until, func() ([]imap.UID, error) {
+		d, err := s.c.UIDSearch(crit, nil).Wait()
+		if err != nil {
+			return nil, err
+		}
+		return d.AllUIDs(), nil
+	})
+}
+
+// within waits for run, which uses the connection, until until (no limit when
+// zero). A run still going then is abandoned: the connection is closed,
 // timedOut is set, and the caller reopens it.
-func (s *session) waitSearch(crit *imap.SearchCriteria, until time.Time) (uids []imap.UID, timedOut bool, err error) {
-	cmd := s.c.UIDSearch(crit, nil)
+func (s *session) within(until time.Time, run func() ([]imap.UID, error)) (uids []imap.UID, timedOut bool, err error) {
 	type waited struct {
-		d   *imap.SearchData
-		err error
+		uids []imap.UID
+		err  error
 	}
 	ch := make(chan waited, 1)
-	go func() { d, e := cmd.Wait(); ch <- waited{d, e} }()
+	go func() { u, e := run(); ch <- waited{u, e} }()
 	var timeout <-chan time.Time
 	if !until.IsZero() {
 		t := time.NewTimer(time.Until(until))
@@ -772,7 +870,7 @@ func (s *session) waitSearch(crit *imap.SearchCriteria, until time.Time) (uids [
 		if r.err != nil {
 			return nil, false, s.err(r.err)
 		}
-		return r.d.AllUIDs(), false, nil
+		return r.uids, false, nil
 	case <-timeout:
 		_ = s.c.Close()
 		<-ch

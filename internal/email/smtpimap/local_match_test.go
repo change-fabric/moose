@@ -11,7 +11,7 @@ import (
 	"github.com/change-fabric/moose/internal/email/provider"
 )
 
-// With MatchHeadersLocally a sender or subject search sends no filtered UID
+// With MatchLocally a sender or subject search sends no filtered UID
 // SEARCH, so a server too slow to run one still answers, page by page.
 func TestLocalHeaderMatchPagesWithoutSearch(t *testing.T) {
 	defer func(w imap.UID) { searchWindow = w }(searchWindow)
@@ -27,7 +27,7 @@ func TestLocalHeaderMatchPagesWithoutSearch(t *testing.T) {
 	sp := newSlowSearchProxy(t, f, time.Second, 30)
 	cfg := f.config()
 	cfg.IMAPPort = sp.port
-	cfg.MatchHeadersLocally = true
+	cfg.MatchLocally = true
 	p, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)

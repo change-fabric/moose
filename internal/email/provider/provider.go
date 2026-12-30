@@ -228,6 +228,10 @@ type SearchResult struct {
 	// Partial is set when the search stopped for want of time: Messages are
 	// the hits found so far (possibly none) and NextCursor resumes it.
 	Partial bool `json:"partial,omitempty"`
+	// Incomplete counts the messages this call passed over although it had not
+	// read all their text, so any of them may match. NextCursor does not go
+	// back to them.
+	Incomplete int `json:"incomplete,omitempty"`
 }
 
 // DraftInput carries a complete RFC822 message. Building the message belongs to
