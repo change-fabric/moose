@@ -178,7 +178,7 @@ func buildConnect(ctx context.Context, cfg config.Config, log *slog.Logger, load
 	deps := connect.Deps{
 		Store: st, Seal: seal, Adapters: adapters, Auth: auth, Owner: owner, Guard: guard, ServiceSecret: key, Approver: enableAp,
 		BaseURL: e.BaseURL, InsecureCookies: base.Scheme != "https", Log: log,
-		CalendarEnabled: e.Calendar.Enabled,
+		CalendarEnabled: e.Calendar.Enabled, CalendarCheck: connect.CalendarCheck(log),
 	}
 	if e.SMTPIMAPEnabled() {
 		deps.SMTPIMAP = &connect.SMTPIMAPDeps{AllowedHost: e.SMTPIMAPHostAllowed}

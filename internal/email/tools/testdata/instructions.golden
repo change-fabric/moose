@@ -2,7 +2,7 @@ INSTRUCTIONS
 Many accounts may be connected. Always name the account by its address when you show or act on mail. Never guess an account for a write; if needs_account or account_not_found is returned, ask the user and show the candidates. Restate from_address exactly. Default for replies is the receiving account.
 
 TOOL email_list_accounts readOnly=true
-List the connected email accounts: address, status, whether sending is enabled and, when it is, the hourly send cap and sends this hour, plus what the provider supports. Sending is off until the owner enables it per account, with email_account_enable_send or on the moose accounts page, approved by passkey either way. Pass account (an id or exact address, "group:<tag>", or a list) to look at some accounts.
+List the connected email accounts: address, status, whether sending is enabled and, when it is, the hourly send cap and sends this hour, plus what the provider supports. service_errors names a service, such as calendar, that needs the owner to press Reconnect while mail still works. Sending is off until the owner enables it per account, with email_account_enable_send or on the moose accounts page, approved by passkey either way. Pass account (an id or exact address, "group:<tag>", or a list) to look at some accounts.
 
 TOOL email_list_mailboxes readOnly=true
 List the mailboxes (labels or folders) of the connected accounts, so a search can be limited to one. Omit account to cover every account that is ok; accounts that need reconnecting are reported in `accounts` and skipped.

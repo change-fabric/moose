@@ -326,6 +326,17 @@ func (s *Service) aim(ctx context.Context, p provider.Provider, ref provider.Eve
 	return out, nil
 }
 
+// noteCalendar records on the account's calendar service whether the provider
+// accepted its credential. Any other failure says nothing about it.
+func (s *Service) noteCalendar(ctx context.Context, a store.Account, err error) {
+	switch {
+	case err == nil:
+		store.ClearServiceFailing(ctx, s.Store, a, store.ServiceCalendar)
+	case errors.Is(err, provider.ErrAuth):
+		store.MarkServiceFailing(ctx, s.Store, a, store.ServiceCalendar, store.FailAuth)
+	}
+}
+
 func (s *Service) providerErr(a store.Account, err error) *Error {
 	switch {
 	case errors.Is(err, provider.ErrNotFound):
@@ -380,6 +391,7 @@ func (s *Service) RequestInvite(ctx context.Context, in RequestIn) (RequestOut, 
 		}
 		am, err := s.aim(ctx, p, in.Ref, in.Scope)
 		if err != nil {
+			s.noteCalendar(ctx, a, err)
 			return RequestOut{}, s.providerErr(a, err)
 		}
 		if in.Scope == provider.ScopeInstance && isMaster(am.cur) {

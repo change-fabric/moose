@@ -94,6 +94,8 @@ export interface AccountsResponse {
   calendar_enabled: boolean;
   summary?: string;
   notice?: string;
+  // The notice says something still needs the owner.
+  notice_bad?: boolean;
   send_note?: string;
 }
 

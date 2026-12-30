@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -49,6 +50,8 @@ type Client struct {
 	BaseURL string
 	// HTTP performs the requests. New wires bearer auth into it.
 	HTTP *http.Client
+	// Log, when set, records the status and reason of a refused authorization.
+	Log *slog.Logger
 
 	mu   sync.Mutex
 	cals []provider.Calendar // cached ListCalendars answer for this client's lifetime
@@ -116,7 +119,13 @@ func (c *Client) doH(ctx context.Context, method, path string, q url.Values, hdr
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return mapResponse(resp)
+		err := mapResponse(resp)
+		var se *statusError
+		if c.Log != nil && errors.Is(err, provider.ErrAuth) && errors.As(err, &se) {
+			// Codes only: Google's message can name the calendar or the account.
+			c.Log.WarnContext(ctx, "google calendar: authorization refused", "status", se.Status, "reason", se.Reason)
+		}
+		return err
 	}
 	if out == nil {
 		return nil

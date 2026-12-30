@@ -119,8 +119,8 @@ export function Accounts() {
 
       {blocked > 0 && <Blocked key={blocked} />}
       {blocked === 0 && data.notice && (
-        <p className="notice" role="status">
-          <CheckIcon /> {data.notice}
+        <p className={data.notice_bad ? "notice bad" : "notice"} role="status">
+          {data.notice_bad ? <WarningIcon /> : <CheckIcon />} {data.notice}
         </p>
       )}
       {data.send_note && <p className="muted">{data.send_note}</p>}

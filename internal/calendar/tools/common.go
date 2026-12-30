@@ -236,6 +236,22 @@ func (d Deps) providerError(ctx context.Context, err error) *sdk.CallToolResult 
 	return mcpkit.ErrorResult(ctx, "provider_error", "the provider returned an error")
 }
 
+// noteResult records what a calendar call says about the account and returns
+// err unchanged. A refused credential is recorded on the calendar service
+// alone, never as the account's status: mail may still work with it.
+func (d Deps) noteResult(ctx context.Context, a store.Account, err error) error {
+	switch reason := fanout.FailureReason(err); {
+	case err == nil:
+		store.ClearFailing(ctx, d.Store, a)
+		store.ClearServiceFailing(ctx, d.Store, a, store.ServiceCalendar)
+	case errors.Is(err, provider.ErrAuth):
+		store.MarkServiceFailing(ctx, d.Store, a, store.ServiceCalendar, store.FailAuth)
+	case reason != "":
+		store.MarkFailing(ctx, d.Store, a, reason)
+	}
+	return err
+}
+
 // fanRun runs run for every account in picked that can be read, under the
 // shared fan-out limits, and reports every picked account in order. An account
 // that is ok but has not granted calendar access is reported skipped with
@@ -256,13 +272,7 @@ func fanRun[T any](ctx context.Context, d Deps, picked []store.Account,
 		if err == nil {
 			res, err = run(ctx, a, p)
 		}
-		switch reason := fanout.FailureReason(err); {
-		case err == nil:
-			store.ClearFailing(ctx, d.Store, a)
-		case reason != "":
-			store.MarkFailing(ctx, d.Store, a, reason)
-		}
-		return res, err
+		return res, d.noteResult(ctx, a, err)
 	})
 	byID := map[string]fanout.AccountReport{}
 	for _, r := range reports {

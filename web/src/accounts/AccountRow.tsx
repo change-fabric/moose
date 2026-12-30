@@ -29,6 +29,12 @@ export function capsFor(account: Pick<Account, "capabilities" | "services">): Ca
   return s && !s.includes("mail") ? account.capabilities.filter((c) => c.id === "calendar") : account.capabilities;
 }
 
+function blurb(c: Capability): string {
+  if (GOOD.has(c.state)) return CAP_BLURB[c.id].now;
+  if (c.id === "calendar" && c.state === "needs_reconnect") return "Once reconnected, Claude can read and manage this calendar.";
+  return CAP_BLURB[c.id].then;
+}
+
 const GOOD = new Set(["ok", "on", "granted"]);
 const BAD = new Set(["needs_reconnect", "error", "partial"]);
 
@@ -92,7 +98,7 @@ export function AccountRow({ account, entry, presets, csrf, primary = false, onC
   const [reconnecting, setReconnecting] = useState(false);
   // A form-connected provider has no OAuth start: its Reconnect opens the
   // provider's connect form for this address.
-  const startForm = (action: { id: string; label: string; form?: boolean }, quiet = false) =>
+  const startForm = (action: { id: string; label: string; form?: boolean }) =>
     action.form && entry ? (
       <div key={action.id} className="inline-form">
         <button type="button" className={primary ? "btn primary" : "btn"} aria-haspopup="dialog" onClick={() => setReconnecting(true)}>
@@ -103,12 +109,14 @@ export function AccountRow({ account, entry, presets, csrf, primary = false, onC
     <form key={action.id} method="post" action={`/connect/${encodeURIComponent(account.provider)}/start`} className="inline-form">
       <input type="hidden" name="csrf" value={csrf} />
       <input type="hidden" name="account_id" value={account.id} />
-      <button type="submit" className={quiet ? "btn quiet" : primary && action.id === "reconnect" ? "btn primary" : "btn"}>
+      <button type="submit" className={primary && action.id === "reconnect" ? "btn primary" : "btn"}>
         {action.label}
       </button>
     </form>
   );
   const reconnect = account.actions.find((a) => a.id === "reconnect");
+  // A service that lost access carries Reconnect on its own line.
+  const onLine = capsFor(account).some((c) => c.actions.some((a) => a.id === "reconnect"));
   const refresh = account.actions.find((a) => a.id === "refresh-consent");
 
   const confirmDisconnect = async () => {
@@ -142,7 +150,7 @@ export function AccountRow({ account, entry, presets, csrf, primary = false, onC
             </span>
             <span className="acct-caps">
               {capsFor(account).map((c) => (
-                <span key={c.id} className="cap-ind">
+                <span key={c.id} className={c.state === "needs_reconnect" ? "cap-ind bad" : "cap-ind"}>
                   {CAP_TITLE[c.id]}: {c.summary}
                 </span>
               ))}
@@ -163,7 +171,7 @@ export function AccountRow({ account, entry, presets, csrf, primary = false, onC
               <WarningIcon /> {account.problem}
             </p>
           )}
-          {reconnect && <div className="row-action">{startForm(reconnect)}</div>}
+          {reconnect && !onLine && <div className="row-action">{startForm(reconnect)}</div>}
           {account.states.map((id) => {
             const s = entry?.states.find((x) => x.id === id);
             // The problem line above already says access was lost; its
@@ -195,11 +203,12 @@ export function AccountRow({ account, entry, presets, csrf, primary = false, onC
                   <p className={`cap-summary ${GOOD.has(c.state) ? "ok" : BAD.has(c.state) ? "bad" : ""}`}>
                     <StateMark state={c.state} /> {c.summary}
                   </p>
-                  <p className="muted">{GOOD.has(c.state) ? CAP_BLURB[c.id].now : CAP_BLURB[c.id].then}</p>
+                  <p className="muted">{blurb(c)}</p>
                   {c.note && c.note !== account.problem && <p className="muted">{c.note}</p>}
                 </div>
                 <div className="cap-actions">
                   {c.actions.map((a) => {
+                    if (a.id === "reconnect") return startForm(a);
                     const h = handlers[a.id];
                     return h ? (
                       <button key={a.id} type="button" className="btn" disabled={busy !== null} onClick={() => void run(a.id, h)}>
@@ -212,7 +221,7 @@ export function AccountRow({ account, entry, presets, csrf, primary = false, onC
             ))}
           </ul>
 
-          {refresh && <div className="row-action">{startForm(refresh, true)}</div>}
+          {refresh && <div className="row-action">{startForm(refresh)}</div>}
 
           <ColorPicker account={account} presets={presets} csrf={csrf} onChange={onChange} />
           {account.status !== "disconnected" && <LogoPicker account={account} csrf={csrf} onChange={onChange} />}

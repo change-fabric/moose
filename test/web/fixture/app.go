@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"github.com/go-webauthn/webauthn/protocol"
+	"golang.org/x/oauth2"
 
 	"github.com/change-fabric/moose/internal/accounts/accountprov"
 	"github.com/change-fabric/moose/internal/accounts/connect"
@@ -31,6 +33,7 @@ import (
 	"github.com/change-fabric/moose/internal/approver/store"
 	"github.com/change-fabric/moose/internal/approver/webauthn"
 	"github.com/change-fabric/moose/internal/approver/webauthn/webauthntest"
+	"github.com/change-fabric/moose/internal/email/provider"
 	"github.com/change-fabric/moose/internal/email/sendflow"
 	"github.com/change-fabric/moose/internal/email/smtpimap"
 	"github.com/change-fabric/moose/internal/email/smtpimap/smtpimaptest"
@@ -101,18 +104,21 @@ type stack struct {
 	clk    *clock
 
 	emailSt estore.Store
-	apprSt  *store.Store
-	secret  []byte
-	guard   *session.Guard
-	auth    *webauthntest.Authenticator
-	client  *api.Client
-	send    *sendflow.Service
-	provs   *fakeProviders
-	seal    envelope.Sealer
-	mail    *smtpimaptest.Server
-	bridge  *smtpimaptest.Server
-	handler http.Handler
-	closers []func()
+	// calCheck is how the calendar answers the read after a sign-in: "" works,
+	// "refused" or "unavailable".
+	calCheck atomic.Value
+	apprSt   *store.Store
+	secret   []byte
+	guard    *session.Guard
+	auth     *webauthntest.Authenticator
+	client   *api.Client
+	send     *sendflow.Service
+	provs    *fakeProviders
+	seal     envelope.Sealer
+	mail     *smtpimaptest.Server
+	bridge   *smtpimaptest.Server
+	handler  http.Handler
+	closers  []func()
 
 	mu      sync.Mutex
 	pending map[string]string
@@ -234,6 +240,15 @@ func newStack(opts Options, origin string, auth authOrigins) (*stack, error) {
 		Store: s.emailSt, Seal: seal, Adapters: adapters, BaseURL: origin, InsecureCookies: true,
 		Approver: approverBridge{sendflow.ConnectApprover{Approver: s.client}}, Auth: connect.SessionAuth{Guard: s.guard}, Owner: owner,
 		Guard: s.guard, ServiceSecret: s.secret, CalendarEnabled: true, Now: s.clk.Now, Bundle: bundle, Enables: s.send,
+		CalendarCheck: func(context.Context, estore.Account, oauth2.TokenSource) error {
+			switch s.calCheck.Load() {
+			case "refused":
+				return provider.ErrAuth
+			case "unavailable":
+				return errors.New("google calendar: 503")
+			}
+			return nil
+		},
 	}
 	if smtp {
 		deps.SMTPIMAP = &connect.SMTPIMAPDeps{

@@ -145,6 +145,7 @@ func (s *Server) grantCallback(w http.ResponseWriter, r *http.Request, ad Adapte
 	if len(scopes.Missing(ad.Name(), st.Service, acct.ProviderUID, granted)) > 0 {
 		dest += "&partial=1"
 	}
+	dest = s.checkCalendar(ctx, owner, acct.ID, tok, dest)
 	http.Redirect(w, r, dest, http.StatusSeeOther)
 }
 

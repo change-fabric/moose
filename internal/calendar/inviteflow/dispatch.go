@@ -308,6 +308,9 @@ func (s *Service) dispatch(ctx context.Context, ap store.Approval, a store.Accou
 		// Re-read: the approval is for the event at the version it was approved
 		// against, with the people it named.
 		cur, err := p.GetEvent(sctx, ref)
+		if err != nil {
+			s.noteCalendar(ctx, a, err)
+		}
 		switch {
 		case errors.Is(err, provider.ErrNotFound):
 			return s.failDispatching(ctx, ap, a, "", "The event no longer exists, so nothing was changed.")
@@ -339,6 +342,7 @@ func (s *Service) dispatch(ctx context.Context, ap store.Approval, a store.Accou
 		err = p.DeleteEvent(sctx, ref, snap.Scope, snap.Version)
 		eventID = snap.EventID
 	}
+	s.noteCalendar(ctx, a, err)
 	if err != nil {
 		switch {
 		case errors.Is(err, provider.ErrPreconditionFailed):

@@ -1,5 +1,5 @@
 import type { APIRequestContext, Page } from "@playwright/test";
-import { expect, openAccounts, test, WIDE } from "./lib";
+import { expect, NARROW, openAccounts, SCHEMES, type Stack, test, WIDE } from "./lib";
 
 // The connect flow end to end: the browser leaves for the provider's authorize
 // page, comes back with a code, and moose exchanges it (state, PKCE) and stores
@@ -57,6 +57,91 @@ test("Reconnect on an account that lost access restores it", async ({ page, stac
   await row.getByRole("button", { name: /Reconnect/ }).click();
   await expect(page.getByText("Reconnected bookings@whitfield.example.", { exact: false })).toBeVisible();
   await expect(page.locator('[data-account="acct-reauth"]').getByText("Needs reconnect", { exact: false })).toHaveCount(0);
+});
+
+test.describe("a calendar that stopped working while mail is fine", () => {
+  const row = (page: Page) => page.locator('[data-account="acct-sending"]');
+
+  async function broken(page: Page, stack: Stack, request: APIRequestContext) {
+    await stack.signIn();
+    expect((await request.post("/__fixture/calendar-refused?id=acct-sending")).ok()).toBe(true);
+    await openAccounts(page);
+  }
+
+  // Nothing in the row is cut off or pushes the page sideways, and the address
+  // keeps one line with Reconnect below it.
+  async function fits(page: Page) {
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    const box = (await row(page).boundingBox())!;
+    const addr = (await row(page).locator(".addr").boundingBox())!;
+    expect(addr.height).toBeLessThan(30);
+    for (const btn of await row(page).getByRole("button", { name: /^Reconnect/ }).all()) {
+      const b = (await btn.boundingBox())!;
+      expect(b.x).toBeGreaterThanOrEqual(box.x);
+      expect(b.x + b.width).toBeLessThanOrEqual(box.x + box.width);
+      expect(b.y).toBeGreaterThanOrEqual(addr.y + addr.height);
+      expect(b.height).toBeGreaterThanOrEqual(44);
+    }
+  }
+
+  for (const width of [320, NARROW]) {
+    for (const scheme of SCHEMES) {
+      test(`${width} ${scheme}: the closed and open row offer Reconnect, and it restores the calendar`, async ({ page, stack, request }, info) => {
+        await page.setViewportSize({ width, height: 844 });
+        await page.emulateMedia({ colorScheme: scheme });
+        const shot = (state: string) => page.screenshot({ path: `results/calendar/${info.project.name}-${width}-${scheme}-${state}.png` });
+        await broken(page, stack, request);
+
+        const r = row(page);
+        await expect(r.getByText("Calendar needs reconnect", { exact: true })).toBeVisible();
+        await expect(r.getByText("Calendar: Needs reconnect", { exact: true })).toBeVisible();
+        await expect(r.getByText("Read email: Working", { exact: true })).toBeVisible();
+        await expect(r.getByRole("button", { name: "Reconnect", exact: true })).toBeVisible();
+        await fits(page);
+        await shot("closed");
+
+        await r.getByRole("button", { name: /dana@gmail\.example/ }).click();
+        const line = r.locator("li.cap", { hasText: "Calendar" });
+        await expect(r.getByRole("button", { name: "Reconnect", exact: true })).toHaveCount(1);
+        await fits(page);
+        await line.scrollIntoViewIfNeeded();
+        await shot("open");
+
+        await nextSignIn(request, "google", { address: "dana@gmail.example" });
+        await line.getByRole("button", { name: "Reconnect", exact: true }).click();
+        await expect(page.getByText("Reconnected dana@gmail.example.", { exact: false })).toBeVisible();
+        await expect(r.getByText("Calendar: Granted", { exact: true })).toBeVisible();
+        await expect(r.getByText("Working", { exact: true })).toBeVisible();
+        await shot("recovered");
+
+        // A healthy row still offers a plain, bordered Reconnect once open.
+        await r.getByRole("button", { name: /dana@gmail\.example/ }).click();
+        const again = r.getByRole("button", { name: "Reconnect with Google", exact: true });
+        await again.scrollIntoViewIfNeeded();
+        expect(await again.evaluate((e) => getComputedStyle(e).borderTopColor)).not.toBe("rgba(0, 0, 0, 0)");
+        await fits(page);
+        await shot("healthy-open");
+      });
+    }
+  }
+
+  test("a sign-in the calendar still refuses says so", async ({ page, stack, request }) => {
+    await broken(page, stack, request);
+    await request.post("/__fixture/calendar-check?answer=refused");
+    await nextSignIn(request, "google", { address: "dana@gmail.example" });
+    await row(page).getByRole("button", { name: "Reconnect", exact: true }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Signed in to dana@gmail.example, but its calendar still refuses moose." })).toBeVisible();
+    await expect(row(page).getByText("Calendar: Needs reconnect", { exact: true })).toBeVisible();
+  });
+
+  test("a calendar that cannot be checked is not called broken or checked", async ({ page, stack, request }) => {
+    await broken(page, stack, request);
+    await request.post("/__fixture/calendar-check?answer=unavailable");
+    await nextSignIn(request, "google", { address: "dana@gmail.example" });
+    await row(page).getByRole("button", { name: "Reconnect", exact: true }).click();
+    await expect(page.getByText("The calendar could not be checked just now.", { exact: false })).toBeVisible();
+    await expect(row(page).getByText("Calendar: Needs reconnect", { exact: true })).toHaveCount(0);
+  });
 });
 
 test("connecting a Microsoft work account stores it", async ({ page, stack, request }) => {

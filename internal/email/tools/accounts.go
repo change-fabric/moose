@@ -46,6 +46,9 @@ type AccountOut struct {
 	Capabilities provider.Capabilities `json:"capabilities"`
 	// Services lists what the account granted: "mail", "calendar".
 	Services []string `json:"services"`
+	// ServiceErrors names each service the provider refuses while the account
+	// itself works, and why; the owner fixes it with Reconnect.
+	ServiceErrors map[string]string `json:"service_errors,omitempty"`
 }
 
 // ListAccountsOut is the email_list_accounts output.
@@ -57,7 +60,7 @@ func (d Deps) registerListAccounts(s *sdk.Server) {
 	mcpkit.AddTool(s, &sdk.Tool{
 		Name: ToolListAccounts,
 		Description: "List the connected email accounts: address, status, whether sending is enabled and, when it is, " +
-			"the hourly send cap and sends this hour, plus what the provider supports. " +
+			"the hourly send cap and sends this hour, plus what the provider supports. service_errors names a service, such as calendar, that needs the owner to press Reconnect while mail still works. " +
 			"Sending is off until the owner enables it per account, with email_account_enable_send or " + accountspage.At(d.AccountsURL) + ", approved by passkey either way. " +
 			"Pass account (an id or exact address, \"group:<tag>\", or a list) to look at some accounts.",
 		InputSchema: &jsonschema.Schema{
@@ -134,6 +137,7 @@ func accountOut(a store.Account, sent int) AccountOut {
 		AccountID: a.ID, Provider: a.Provider, Address: a.Address, DisplayName: a.DisplayName,
 		Groups: groups, IsDefault: a.IsDefault, ColorIndex: a.ColorIndex, ColorHex: c.Hex, ColorName: c.Name, Status: a.Status,
 		LastSyncAt: a.LastSyncAt, LastError: a.LastError, SendEnabled: a.SendEnabled, Capabilities: a.Caps, Services: a.ServiceNames(),
+		ServiceErrors: a.ServiceErrors(),
 	}
 	if store.Failing(a) {
 		// Stored ok so calls keep trying it, but its last call failed.
