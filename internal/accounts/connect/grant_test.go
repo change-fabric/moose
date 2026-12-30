@@ -149,7 +149,7 @@ func TestGrantMergesCalendarAndKeepsMail(t *testing.T) {
 	}
 	// The page reflects it and no longer offers the button.
 	_, page := r.get(res.Header.Get("Location"))
-	if !strings.Contains(page, `<dt>Calendar</dt><dd class="ok">Granted</dd>`) || strings.Contains(page, grantPath(a.ID)) || !strings.Contains(page, "Calendar access granted for") {
+	if !strings.Contains(page, `<dt>Calendar</dt><dd class="ok">Connected</dd>`) || strings.Contains(page, grantPath(a.ID)) || !strings.Contains(page, "Calendar connected") {
 		t.Errorf("page after grant: %s", page)
 	}
 }
@@ -228,7 +228,7 @@ func TestGrantPartialRecordsOnlyWhatWasGranted(t *testing.T) {
 		t.Errorf("missing = %v, want calendar.events", miss)
 	}
 	_, page := r.get(connect.PagePath)
-	if !strings.Contains(page, "partly granted, missing calendar.events") || !strings.Contains(page, "Grant missing calendar access") {
+	if !strings.Contains(page, "partly connected, missing calendar.events") || !strings.Contains(page, "Grant missing calendar access") {
 		t.Errorf("page does not offer to finish the grant: %s", page)
 	}
 	// Finishing it merges onto what was already granted.

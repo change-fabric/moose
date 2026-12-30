@@ -1,6 +1,6 @@
 {
   "index.html": {
-    "file": "assets/index-CZ8QtC5J.js",
+    "file": "assets/index-BBoLcdR5.js",
     "name": "index",
     "src": "index.html",
     "isEntry": true,
@@ -8,7 +8,7 @@
       "node_modules/minisearch/dist/es/index.js"
     ],
     "css": [
-      "assets/index-pXfiDB9m.css"
+      "assets/index-D0lhy9L3.css"
     ],
     "assets": [
       "assets/google-g-BjDmu-lX.svg"

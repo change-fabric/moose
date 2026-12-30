@@ -28,7 +28,7 @@
           "actions": [],
           "id": "calendar",
           "state": "not_granted",
-          "summary": "Not granted"
+          "summary": "Not connected"
         }
       ],
       "color": {
@@ -91,7 +91,7 @@
           "actions": [],
           "id": "calendar",
           "state": "granted",
-          "summary": "Granted"
+          "summary": "Connected"
         }
       ],
       "color": {
@@ -157,7 +157,7 @@
           ],
           "id": "calendar",
           "state": "not_granted",
-          "summary": "Not granted"
+          "summary": "Not connected"
         }
       ],
       "color": {
@@ -217,7 +217,7 @@
           ],
           "id": "calendar",
           "state": "not_granted",
-          "summary": "Not granted"
+          "summary": "Not connected"
         }
       ],
       "color": {
@@ -280,9 +280,9 @@
             }
           ],
           "id": "calendar",
-          "note": "Calendar is partly granted, missing calendar.readonly.",
+          "note": "Calendar is partly connected, missing calendar.readonly.",
           "state": "partial",
-          "summary": "Partly granted"
+          "summary": "Partly connected"
         }
       ],
       "color": {

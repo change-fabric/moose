@@ -214,9 +214,11 @@ describe("accounts list", () => {
 
   it("shows the redirect notice once and clears it from the address bar", async () => {
     const withNotice = copy(fix);
-    withNotice.notice = "Connected dana@gmail.example. Sending is on.";
+    withNotice.notice = "Mail connected: Google · dana@gmail.example. Sending is on.";
+    withNotice.notice_parts = { title: "Mail connected", account: "Google · dana@gmail.example", detail: "Sending is on." };
     await renderAccounts(withNotice, {}, "?connected=acct-sending");
-    expect(screen.getByRole("status").textContent).toContain("Connected dana@gmail.example.");
+    const lines = [...screen.getByRole("status").querySelectorAll("p")].map((p) => p.textContent);
+    expect(lines).toEqual(["Mail connected", "Google · dana@gmail.example", "Sending is on."]);
     expect(window.location.search).toBe("");
   });
 

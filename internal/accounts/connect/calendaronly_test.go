@@ -251,9 +251,9 @@ func TestGoogleConnectFollowsWhatWasGranted(t *testing.T) {
 		scope          string
 		services, says string
 	}{
-		"no Gmail":          {true, mailScopes + " " + calScopes, "calendar", "Connected the calendar for pat@example.com. This account has no Gmail."},
-		"mail unticked":     {false, calScopes, "calendar", "Connected the calendar for pat@example.com. Mail was not allowed"},
-		"calendar unticked": {false, mailScopes, "mail", "Connected pat@example.com. Sending is off"},
+		"no Gmail":          {true, mailScopes + " " + calScopes, "calendar", "Calendar connected|Google · pat@example.com|You are all set. This account has no Gmail."},
+		"mail unticked":     {false, calScopes, "calendar", "Calendar connected|Google · pat@example.com|You are all set. Mail is not connected. If this account uses Gmail"},
+		"calendar unticked": {false, mailScopes, "mail", "Mail connected|Google · pat@example.com|Sending is off."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r, _ := calRig(t)
@@ -272,8 +272,14 @@ func TestGoogleConnectFollowsWhatWasGranted(t *testing.T) {
 			if tc.services == "calendar" && strings.Contains(strings.Join(a.Scopes, " "), "gmail") {
 				t.Errorf("recorded a Gmail scope: %v", a.Scopes)
 			}
-			if _, page := r.get(res.Header.Get("Location")); !strings.Contains(page, tc.says) {
-				t.Errorf("page lacks %q", tc.says)
+			_, page := r.get(res.Header.Get("Location"))
+			for _, line := range strings.Split(tc.says, "|") {
+				if !strings.Contains(page, line) {
+					t.Errorf("page lacks %q", line)
+				}
+			}
+			if strings.Contains(page, "not allowed") {
+				t.Error("the page blames a permission moose cannot know about")
 			}
 		})
 	}

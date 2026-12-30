@@ -21,6 +21,8 @@ import (
 const ProviderGoogleCalendar = "google-calendar"
 
 // Why a Google sign-in ended up calendar-only, carried to the page's banner.
+// noMailDeclined says only that no mail permission came back: the owner may have
+// unticked it, or Google may have left it out for an account with no Gmail.
 const (
 	noMailNoGmail  = "no_gmail"
 	noMailDeclined = "declined"
