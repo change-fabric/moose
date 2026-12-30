@@ -284,7 +284,8 @@ type Attendee struct {
 	// External marks an address outside the account's own domain. Providers
 	// leave it false; moose's tools set it, because it needs the account's address.
 	External bool `json:"external,omitempty"`
-	// Self marks the account itself among the attendees.
+	// Self marks the account itself, not the calendar the event is on: writes to
+	// a Self-only event skip the owner's approval.
 	Self bool `json:"self,omitempty"`
 }
 

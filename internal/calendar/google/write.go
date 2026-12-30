@@ -144,7 +144,7 @@ func (c *Client) CreateEvent(ctx context.Context, calendarID string, in provider
 		}
 		return provider.Event{}, provider.AsRejected(err)
 	}
-	ev, err := c.toEvent(calendarID, g, nil, c.zoneOf(ctx, calendarID))
+	ev, err := c.toEvent(calendarID, g, nil, c.zoneOf(ctx, calendarID), c.identity(ctx, calendarID))
 	if err != nil {
 		return provider.Event{}, err
 	}
@@ -270,7 +270,7 @@ func (c *Client) UpdateEvent(ctx context.Context, ref provider.EventRef, scope p
 	if g.RecurringEventID != "" && len(g.Recurrence) == 0 {
 		rec = c.seriesRecurrence(ctx, tref.CalendarID, g.RecurringEventID)
 	}
-	return c.toEvent(tref.CalendarID, g, rec, c.zoneOf(ctx, tref.CalendarID))
+	return c.toEvent(tref.CalendarID, g, rec, c.zoneOf(ctx, tref.CalendarID), c.identity(ctx, tref.CalendarID))
 }
 
 // seriesStart is the start an RRULE's UNTIL is anchored to: the patch's own
@@ -310,7 +310,7 @@ func (c *Client) DeleteEvent(ctx context.Context, ref provider.EventRef, scope p
 }
 
 // Respond sets the account's own answer. Google has no RSVP endpoint: the
-// answer is the self attendee's responseStatus, set with a patch that presents
+// answer is the account's attendee entry's responseStatus, set with a patch that presents
 // the etag just read, so an RSVP never overwrites a concurrent change to the
 // guest list. sendUpdates=all tells the organizer.
 func (c *Client) Respond(ctx context.Context, ref provider.EventRef, resp provider.Response, comment string) error {
@@ -338,9 +338,12 @@ func (c *Client) Respond(ctx context.Context, ref provider.EventRef, resp provid
 	status := map[provider.Response]string{
 		provider.RespondAccept: "accepted", provider.RespondTentative: "tentative", provider.RespondDecline: "declined",
 	}[resp]
-	found := false
+	who, found := c.identity(ctx, ref.CalendarID), false
 	for _, a := range raw.Attendees {
-		if self, _ := a["self"].(bool); self {
+		var p gPerson
+		p.Email, _ = a["email"].(string)
+		p.Self, _ = a["self"].(bool)
+		if who.is(p) {
 			a["responseStatus"] = status
 			if comment != "" {
 				a["comment"] = comment
