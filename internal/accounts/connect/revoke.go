@@ -29,7 +29,8 @@ type RevokeFunc func(ctx context.Context, refresh string) error
 
 // GoogleRevoke is the production RevokeFunc. Google drops every scope the person
 // granted to the Google Cloud project, whichever of its clients asked. A token
-// Google no longer knows counts as revoked. endpoint "" is Google's own.
+// Google no longer knows is an error: a password change or Google's token limit
+// also kills a token, and leaves the grant in place. endpoint "" is Google's own.
 func GoogleRevoke(hc *http.Client, endpoint string) RevokeFunc {
 	if endpoint == "" {
 		endpoint = googleRevokeURL
@@ -52,9 +53,6 @@ func GoogleRevoke(hc *http.Client, endpoint string) RevokeFunc {
 			Error string `json:"error"`
 		}
 		_ = json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&e)
-		if e.Error == "invalid_token" {
-			return nil
-		}
 		return fmt.Errorf("google revoke: status %d, error %q", res.StatusCode, e.Error)
 	}
 }
@@ -64,8 +62,11 @@ func GoogleRevoke(hc *http.Client, endpoint string) RevokeFunc {
 // new, so a calendar granted earlier is missing from it. It reports whether the
 // grant may still be there. A closed browser tab does not stop it.
 func (s *Server) revokeGrant(ctx context.Context, a store.Account) (kept bool) {
-	if s.d.RevokeGoogle == nil || accountProvider(a) != ProviderGoogle || len(a.RefreshToken) == 0 {
+	if accountProvider(a) != ProviderGoogle || len(a.RefreshToken) == 0 {
 		return false
+	}
+	if s.d.RevokeGoogle == nil {
+		return true
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), revokeTimeout)
 	defer cancel()

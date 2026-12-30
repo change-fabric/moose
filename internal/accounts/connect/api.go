@@ -134,7 +134,7 @@ type AccountsResponse struct {
 	Summary         string `json:"summary,omitempty"`
 	Notice          string `json:"notice,omitempty"`
 	// NoticeBad marks a notice that still needs the owner: the sign-in worked
-	// but the calendar refused moose.
+	// but the calendar refused moose, or a disconnect that Google did not confirm.
 	NoticeBad bool `json:"notice_bad,omitempty"`
 	// SendNote says why Enable send is unavailable everywhere, when it is.
 	SendNote string `json:"send_note,omitempty"`
@@ -474,8 +474,12 @@ func calendarLine(a store.Account) string {
 	return v
 }
 
-// noticeBad reports a banner that says a sign-in left the calendar refused.
+// noticeBad reports a banner that says a sign-in left the calendar refused, or
+// that Google did not confirm a disconnect.
 func noticeBad(q url.Values, accts []store.Account) bool {
+	if _, ok := findByID(accts, q.Get("disconnected")); ok && q.Get("access") == googleKept {
+		return true
+	}
 	for _, key := range []string{"connected", "reconnected", "granted"} {
 		if a, ok := findByID(accts, q.Get(key)); ok && calendarRefused(a) {
 			return true

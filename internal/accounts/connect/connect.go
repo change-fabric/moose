@@ -182,7 +182,8 @@ type Deps struct {
 	// Nil skips the check. See CalendarCheck.
 	CalendarCheck CalendarCheckFunc
 	// RevokeGoogle withdraws a Google account's grant when it is disconnected.
-	// Nil only deletes the tokens held here. See GoogleRevoke.
+	// Nil only deletes the tokens held here and says that the grant was kept.
+	// See GoogleRevoke.
 	RevokeGoogle RevokeFunc
 	// BaseURL is the public origin, used for origin checks and to confine approval redirects.
 	BaseURL string

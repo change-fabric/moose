@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"golang.org/x/oauth2"
+
 	"github.com/change-fabric/moose/internal/accounts/connect"
 	"github.com/change-fabric/moose/internal/accounts/store"
 )
@@ -55,6 +57,12 @@ func TestDisconnectRevokesTheGoogleGrant(t *testing.T) {
 			if strings.Contains(page, "Google did not confirm") != tc.kept {
 				t.Errorf("page says the grant was kept = %v, want %v", !tc.kept, tc.kept)
 			}
+			_, query, _ := strings.Cut(res.Header.Get("Location"), "?")
+			_, b := r.get("/connect/api/accounts?" + query)
+			var list connect.AccountsResponse
+			if err := json.Unmarshal([]byte(b), &list); err != nil || list.NoticeBad != tc.kept {
+				t.Errorf("notice_bad = %v (%v), want %v", list.NoticeBad, err, tc.kept)
+			}
 		})
 	}
 }
@@ -89,10 +97,10 @@ func TestGoogleRevoke(t *testing.T) {
 		body   string
 		ok     bool
 	}{
-		"revoked":      {200, "{}", true},
-		"already gone": {400, `{"error":"invalid_token"}`, true},
-		"refused":      {400, `{"error":"invalid_request"}`, false},
-		"down":         {503, "busy", false},
+		"revoked":    {200, "{}", true},
+		"dead token": {400, `{"error":"invalid_token"}`, false},
+		"refused":    {400, `{"error":"invalid_request"}`, false},
+		"down":       {503, "busy", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var method, token, query string
@@ -113,5 +121,39 @@ func TestGoogleRevoke(t *testing.T) {
 				t.Errorf("sent %s token=%q query=%q, want the token in a POST body", method, token, query)
 			}
 		})
+	}
+}
+
+// The calendar-only account is the reported case: its calendar was missing from
+// Google's list on the next connect.
+func TestDisconnectRevokesACalendarOnlyAccount(t *testing.T) {
+	var got []string
+	r := newRigWith(t, true, func(d *connect.Deps) {
+		d.CalendarProfile = func(context.Context, oauth2.TokenSource) (connect.Profile, error) {
+			return connect.Profile{Address: "pat@example.com", ProviderUID: "pat@example.com"}, nil
+		}
+		d.RevokeGoogle = func(_ context.Context, refresh string) error {
+			got = append(got, refresh)
+			return nil
+		}
+	})
+	r.scope = calScopes
+	r.connectAccount("pat@example.com", nil)
+	a := r.accounts()[0]
+	if strings.Join(a.ServiceNames(), ",") != "calendar" {
+		t.Fatalf("services = %v, want calendar only", a.ServiceNames())
+	}
+	r.post("/connect/accounts/"+a.ID+"/disconnect", url.Values{"confirm": {a.Address}})
+	if len(got) != 1 || got[0] != "1//refresh-for-pat@example.com" {
+		t.Errorf("revoked %q, want the account's refresh token once", got)
+	}
+}
+
+func TestDisconnectWithoutARevokerSaysTheGrantWasKept(t *testing.T) {
+	r := newRig(t)
+	r.connectAccount("pat@example.com", nil)
+	res, _ := r.post("/connect/accounts/"+r.accounts()[0].ID+"/disconnect", url.Values{"confirm": {"pat@example.com"}})
+	if !strings.Contains(res.Header.Get("Location"), "access=kept") {
+		t.Errorf("location = %q, want access=kept", res.Header.Get("Location"))
 	}
 }
